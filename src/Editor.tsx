@@ -1,4 +1,12 @@
-import { useState, useRef, useEffect, type DragEvent, type RefObject } from 'react'
+import {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  type ComponentProps,
+  type DragEvent,
+  type RefObject,
+} from 'react'
 import {
   Clapperboard,
   Play,
@@ -27,6 +35,7 @@ import {
 import { asset, tc, frame, duration, type Shot } from '../studio/types'
 import { useStudio, media, pad, num, ReviewBar, UploadButton, Add, Badge, Empty } from './ui'
 import { Generator } from './Generator'
+import { usePreviewAudio } from './usePreviewAudio'
 
 function Inspector({
   video,
@@ -218,11 +227,10 @@ function Wave({ file }: { file: string }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     if (!file) return
-    const ctx = new AudioContext()
     let live = true
     fetch(file)
       .then((r) => r.arrayBuffer())
-      .then((b) => ctx.decodeAudioData(b))
+      .then((b) => new OfflineAudioContext(1, 1, 24000).decodeAudioData(b))
       .then((data) => {
         if (!live) return
         const target = canvas.current!,
@@ -240,13 +248,22 @@ function Wave({ file }: { file: string }) {
         }
       })
       .catch(() => {})
-      .finally(() => ctx.close())
     return () => {
       live = false
     }
   }, [file])
   return <canvas ref={canvas} height={30} width={2048} />
 }
+// Even an identical seek can flush the decoder. Keep the prepared first frame on promotion.
+function cue(v: HTMLVideoElement, at: number) {
+  const position = () => {
+    if (Math.abs(v.currentTime - at) > 0.001) v.currentTime = at
+  }
+  if (v.readyState) position()
+  else v.addEventListener('loadedmetadata', position, { once: true })
+  return () => v.removeEventListener('loadedmetadata', position)
+}
+
 export function Editor() {
   const { p, s, show, select, act, notify, panel } = useStudio()
   const [zoom, setZoom] = useState(1),
@@ -255,12 +272,14 @@ export function Editor() {
     [running, play] = useState(false)
   const [filter, setFilter] = useState('全部')
   const video = useRef<HTMLVideoElement>(null),
+    standby = useRef<HTMLVideoElement>(null),
     music = useRef<HTMLAudioElement>(null),
     stage = useRef<HTMLDivElement>(null)
   const focus = useRef<HTMLButtonElement>(null)
-  const target = useRef<number | null>(null),
-    auto = useRef(false)
+  const routeAudio = usePreviewAudio()
+  const pending = useRef<{ id: string; take: string; at: number; resume: boolean } | null>(null)
   const index = p.shots.indexOf(s)
+  const upcoming = p.shots[index + 1]
   const total = p.shots.reduce((n, v) => n + duration(v), 0)
   const start = p.shots.slice(0, index).reduce((n, v) => n + duration(v), 0)
   const clock = start + Math.max(0, Math.min(time - s.trimIn, duration(s)))
@@ -280,10 +299,23 @@ export function Editor() {
   function songSync() {
     const el = music.current,
       v = video.current
-    if (!el || !el.duration || !v) return
+    if (!el || !el.duration || !v || v.seeking || v.readyState < 3) return
     const wanted = (start + Math.max(0, v.currentTime - s.trimIn)) % el.duration
-    if (Math.abs(el.currentTime - wanted) > 0.16) el.currentTime = wanted
+    const delta = Math.abs(el.currentTime - wanted)
+    if (Math.min(delta, el.duration - delta) > 0.16) el.currentTime = wanted
     if (!v.paused && el.paused) el.play().catch(() => {})
+  }
+  function stop() {
+    play(false)
+    music.current?.pause()
+  }
+  function resume(v: HTMLVideoElement) {
+    routeAudio(v, standby.current, music.current)
+    v.play().catch((error) => {
+      if (video.current !== v || error.name === 'AbortError') return
+      stop()
+      notify('无法播放，请检查浏览器解码支持')
+    })
   }
   function toggle() {
     const v = video.current
@@ -292,31 +324,29 @@ export function Editor() {
       v.pause()
       return
     }
-    if (v.currentTime < s.trimIn || v.currentTime >= s.trimOut - 0.012) seek(s.trimIn)
-    v.play().catch(() => notify('无法播放，请检查浏览器解码支持'))
+    if (v.currentTime < s.trimIn - 0.001 || v.currentTime >= s.trimOut - 0.012) seek(s.trimIn)
+    resume(v)
   }
   function jump(i: number, keep = false, at?: number) {
-    if (!p.shots[i]) return
+    const dest = p.shots[i]
+    if (!dest) return
     if (i === index) {
       seek(at ?? s.trimIn)
       return
     }
+    pending.current = { id: dest.id, take: dest.take, at: at ?? dest.trimIn, resume: keep }
     video.current?.pause()
-    music.current?.pause()
-    play(false)
-    auto.current = keep
-    target.current = at ?? null
-    select(p.shots[i].id)
+    if (!keep) stop()
+    select(dest.id)
   }
   function next() {
     const v = video.current
-    if (!v) return
-    v.pause()
-    if (p.shots[index + 1]?.take) jump(index + 1, true)
+    if (!v || pending.current || panel) return
+    if (upcoming?.take) jump(index + 1, true)
     else {
+      v.pause()
       seek(s.trimOut)
-      play(false)
-      music.current?.pause()
+      stop()
     }
   }
   function setAt(n: number) {
@@ -343,19 +373,39 @@ export function Editor() {
     onDragOver: (e: DragEvent) => e.preventDefault(),
     onDrop: (e: DragEvent) => drop(e, item),
   })
-  useEffect(() => {
-    focus.current?.scrollIntoView({ block: 'nearest' })
-    setTime(s.trimIn)
-    if (!s.take) {
-      play(false)
-      music.current?.pause()
-      auto.current = false
+  useLayoutEffect(() => {
+    const v = video.current
+    if (v) v.volume = Math.min(1, s.volume)
+    if (music.current) music.current.volume = Math.min(p.musicGain, 1)
+    if (v && !v.paused) routeAudio(v, standby.current, music.current)
+  }, [s.id, s.take, s.volume, p.musicGain, p.music])
+  useLayoutEffect(() => {
+    const v = standby.current
+    if (!v) return
+    v.pause()
+    return cue(v, upcoming.trimIn)
+  }, [upcoming?.id, upcoming?.take, upcoming?.trimIn, s.take])
+  useLayoutEffect(() => {
+    const v = video.current
+    const to = pending.current
+    pending.current = null
+    const move = to?.id === s.id && to.take === s.take ? to : null
+    const at = move?.at ?? s.trimIn
+    setTime(at)
+    if (!v) return stop()
+    const cleanup = cue(v, at)
+    if (move?.resume && !panel) {
+      if (v.readyState < 3 || v.seeking) music.current?.pause()
+      resume(v)
+    } else stop()
+    return () => {
+      cleanup()
+      v.pause()
     }
   }, [s.id, s.take])
   useEffect(() => {
-    if (video.current) video.current.volume = Math.min(1, s.volume)
-    if (music.current) music.current.volume = Math.min(p.musicGain, 1)
-  }, [s.volume, p.musicGain, s.take, p.music])
+    focus.current?.scrollIntoView({ block: 'nearest' })
+  }, [s.id])
   useEffect(() => {
     if (panel) {
       video.current?.pause()
@@ -390,7 +440,41 @@ export function Editor() {
       cancelAnimationFrame(raf)
       window.removeEventListener('keydown', press)
     }
-  }, [s.id, s.take, s.trimIn, s.trimOut, start, running, panel, p.music, p.shots.length])
+  }, [
+    s.id,
+    s.take,
+    s.trimIn,
+    s.trimOut,
+    start,
+    running,
+    panel,
+    p.music,
+    index,
+    upcoming?.id,
+    upcoming?.take,
+    upcoming?.trimIn,
+  ])
+  const activePlayer: ComponentProps<'video'> = {
+    ref: video,
+    muted,
+    onClick: toggle,
+    onPlay: () => play(true),
+    onPlaying: songSync,
+    onWaiting: () => music.current?.pause(),
+    onPause: ({ currentTarget: v }) => {
+      if (!pending.current && v.paused && !v.ended) stop()
+    },
+    onEnded: next,
+    onSeeked: ({ currentTarget: v }) => {
+      setTime(v.currentTime)
+      songSync()
+    },
+    onError: () => {
+      stop()
+      notify('当前浏览器无法解码该素材')
+    },
+  }
+  const preloader = { ref: standby, muted: true, 'aria-hidden': true }
   const step = total / zoom < 18 ? 1 : total / zoom < 60 ? 5 : 10
   return (
     <div className="workspace">
@@ -468,39 +552,18 @@ export function Editor() {
             />
           )}
           {a ? (
-            <video
-              ref={video}
-              key={s.id + a.id}
-              src={media(p, a.id)}
-              muted={muted}
-              playsInline
-              preload="auto"
-              onClick={toggle}
-              onLoadedMetadata={(e) => {
-                const v = e.currentTarget
-                v.volume = Math.min(1, s.volume)
-                v.currentTime = target.current ?? s.trimIn
-                target.current = null
-                if (auto.current) {
-                  auto.current = false
-                  v.play().catch(() => play(false))
-                }
-              }}
-              onPlay={() => {
-                play(true)
-                songSync()
-              }}
-              onPause={() => {
-                play(false)
-                music.current?.pause()
-              }}
-              onEnded={next}
-              onSeeked={(e) => {
-                setTime(e.currentTarget.currentTime)
-                songSync()
-              }}
-              onError={() => notify('当前浏览器无法解码该素材')}
-            />
+            [s, upcoming].map(
+              (clip) =>
+                clip?.take && (
+                  <video
+                    key={clip.id + ':' + clip.take}
+                    src={media(p, clip.take)}
+                    playsInline
+                    preload="auto"
+                    {...(clip === s ? activePlayer : preloader)}
+                  />
+                ),
+            )
           ) : still ? (
             <img src={media(p, still)} />
           ) : (

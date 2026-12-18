@@ -685,6 +685,12 @@ header h2 small {
   object-fit: contain;
   cursor: pointer;
 }
+.stage video[aria-hidden='true'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
 .stage:fullscreen {
   margin: 0;
   border-radius: 0;

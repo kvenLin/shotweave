@@ -1,6 +1,65 @@
 import { chromium } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
+
+// Check a real handoff without changing the project's edit or review state.
+async function checkCut(page, video, first, second) {
+  const preload = await page.locator('.stage video[aria-hidden=true]').elementHandle()
+  await page.waitForFunction(
+    ({ v, at }) => v.readyState >= 3 && !v.seeking && Math.abs(v.currentTime - at) < 0.001,
+    { v: preload, at: second.trimIn },
+  )
+  assert(await preload.evaluate((v, id) => v.paused && v.muted && v.src.endsWith('/' + id), second.take))
+  await video.evaluate(
+    (v, at) => {
+      v.currentTime = at
+    },
+    Math.max(first.trimIn, first.trimOut - 0.8),
+  )
+  await page.waitForFunction(() => {
+    const v = document.querySelector('.stage video:not([aria-hidden])')
+    return v.readyState >= 3 && !v.seeking
+  })
+  const result = await preload.evaluate(async (next) => {
+    const music = document.querySelector('.stage audio')
+    const interruptions = []
+    const record = (event) => interruptions.push(event.type)
+    for (const type of ['waiting', 'seeking']) next.addEventListener(type, record)
+    music?.addEventListener('pause', record)
+    const started = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error('镜头未连续播放')), 4500)
+      next.addEventListener(
+        'playing',
+        () => {
+          clearTimeout(timeout)
+          resolve({
+            reused: next === document.querySelector('.stage video:not([aria-hidden])'),
+            volume: next.volume,
+            muted: next.muted,
+            music: !music || !music.paused,
+            interruptions,
+          })
+        },
+        { once: true },
+      )
+    })
+    document.querySelector('.transport .play').click()
+    try {
+      return await started
+    } finally {
+      for (const type of ['waiting', 'seeking']) next.removeEventListener(type, record)
+      music?.removeEventListener('pause', record)
+    }
+  })
+  assert.deepEqual(result, {
+    reused: true,
+    volume: second.volume,
+    muted: false,
+    music: true,
+    interruptions: [],
+  })
+}
+
 mkdirSync('artifacts', { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
@@ -33,15 +92,23 @@ try {
     await page.locator('input[maxlength]').fill('小样')
     await esc()
   } else {
-    await page.waitForSelector('.stage video')
-    await page.waitForFunction(() => document.querySelector('video')?.readyState >= 2)
+    const video = page.locator('.stage video:not([aria-hidden])')
+    await video.waitFor()
+    await page.waitForFunction(
+      () => document.querySelector('.stage video:not([aria-hidden])')?.readyState >= 2,
+    )
     await page.waitForTimeout(600)
     await shot('edit')
     await click('播放')
     await page.waitForTimeout(650)
-    assert(await page.locator('video').evaluate((v) => !v.paused && v.currentTime > 0.2))
+    assert(await video.evaluate((v) => !v.paused && v.currentTime > 0.2))
     await click('暂停')
-    await click('下一镜')
+    const { project } = await (await page.request.get(base + '/state')).json()
+    const [first, second] = project.shots
+    if (second?.take) {
+      await checkCut(page, video, first, second)
+      await click('暂停')
+    } else await click('下一镜')
     await page.waitForTimeout(260)
     await click('画面生成')
     await shot('generator')
