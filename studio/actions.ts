@@ -26,9 +26,12 @@ import {
 import { inputs, tools, uiOnly, type ToolName } from './contracts'
 import { asset, blocks, newShot, type Project, type Shot, type Actor, type Scope } from './types'
 import { compose, guide, draft, authorBrief } from './prompts'
+import { bindingOf, ordered, refsFor, assetFilter } from './prep'
+import { assess, context, stillPlan } from './assessment'
 import { diagnostics, plan } from './environment'
 import { bridgeInfo } from './tela'
 import { ingest, still } from './media'
+import { library, filmFile } from './films'
 import { enqueue, choose, taskView, pending, cancel, pump, addMedia } from './queue'
 
 export const url = 'http://127.0.0.1:' + Number(process.env.SHOTWEAVE_PORT || 17873)
@@ -37,9 +40,9 @@ export function desktop(program: string, args: string[]) {
   child.on('error', () => log('worker', '无法打开', program))
   child.unref()
 }
-function open() {
-  if (process.platform === 'win32') desktop('rundll32.exe', ['url.dll,FileProtocolHandler', url])
-  else desktop(process.platform === 'darwin' ? 'open' : 'xdg-open', [url])
+function open(address: string) {
+  if (process.platform === 'win32') desktop('rundll32.exe', ['url.dll,FileProtocolHandler', address])
+  else desktop(process.platform === 'darwin' ? 'open' : 'xdg-open', [address])
 }
 const picker = String.raw`
 Add-Type -AssemblyName System.Windows.Forms
@@ -64,6 +67,7 @@ const summaries = (agent = false) =>
 export function state() {
   return {
     projects: summaries(),
+    films: library([...projects.values()]),
     project: projects.get(prefs.active) || null,
     config: cfg,
     guide,
@@ -79,8 +83,31 @@ function auth(scope: Scope, p?: Project) {
     guard(p.rights.includes('read') && p.rights.includes(scope), '当前项目未授权 ' + scope)
   }
 }
-const refCheck = (p: Project, s: Shot) =>
+function checkVoices(p: Project, voices: NonNullable<Project['cast']>) {
+  guard(new Set(voices.map((v) => v.role)).size === voices.length, '角色名不能重复')
+  guard(
+    voices.every((v) => !v.audio || asset(p, v.audio)?.kind === 'audio'),
+    '请选择本项目内的音频',
+  )
+}
+function refCheck(p: Project, s: Shot) {
+  if (s.binding) {
+    const b = ordered(s, s.binding)
+    checkVoices(p, b.voices)
+    guard(b.voices.length <= 9, '单镜角色数量过多')
+    for (const key of [b.first, b.last]) guard(!key || asset(p, key)?.kind === 'image', '首尾帧只能选图片')
+    guard(
+      b.extras.every((id) => ['video', 'image'].includes(asset(p, id)?.kind || '')),
+      '附加参考只能选图片或视频',
+    )
+    const all = refsFor('reference', b)
+    guard(new Set(all).size === all.length, '同一素材不能重复绑定')
+    s.binding = b
+    s.refs = refsFor(s.mode, b)
+  }
+  guard(s.refs.length <= 9, '单镜最多发送 9 份参考素材')
   guard(s.refs.every((x) => asset(p, x)) && new Set(s.refs).size === s.refs.length, '参考素材不存在或有重复')
+}
 const mkShot = (v: any): Shot => ({ ...structuredClone(newShot), ...inputs.parse(v), id: id() }) as Shot
 function newProject(a: any) {
   const p: Project = {
@@ -168,9 +195,25 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
   const a: any = parsed.data
   if (agent && tool) auth(tool.scope)
   switch (name) {
-    case 'open_studio':
-      if (a.show) open()
-      return { url }
+    case 'list_films': {
+      const list = a.project ? [findProject(a.project)] : summaries(agent).map((x) => findProject(x.id))
+      if (agent) list.forEach((p) => auth('read', p))
+      return library(list).filter((f) => a.archived || !f.archived)
+    }
+    case 'open_studio': {
+      if (a.shot) {
+        const active = findProject(prefs.active)
+        if (agent) auth('read', active)
+        guard(
+          active.shots.some((v) => v.id === a.shot),
+          '当前项目没有这个镜头',
+        )
+      }
+      const address =
+        a.page || a.shot ? url + '/?page=' + (a.page || 'prepare') + (a.shot ? '&shot=' + a.shot : '') : url
+      if (a.show) open(address)
+      return { url: address }
+    }
     case 'inspect_environment':
       return {
         ...(await diagnostics()),
@@ -267,13 +310,36 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
     return true
   }
   if (name === 'get_project') return { ...current, inbox: inbox(current), blockers: blocks(current) }
+  if (name === 'search_assets') {
+    const list = assetFilter(current, current.assets, a)
+    return { total: list.length, items: list.slice(a.offset, a.offset + 50).map(({ recipe, ...v }) => v) }
+  }
+  if (name === 'assess_shots') {
+    const shots = a.shot ? current.shots.filter((s) => s.id === a.shot) : current.shots
+    guard(!a.shot || shots.length, '镜头不存在')
+    return {
+      revision: current.rev,
+      script: current.script,
+      look: current.look,
+      shots: shots.map((s) => context(current, s)),
+    }
+  }
   if (name === 'inspect_frame') {
     const frame = await still(current, a.asset, a.time)
     if (agent) auth('read', current)
     return frame
   }
-  if (name === 'pending_work')
+  if (name === 'pending_work') {
+    const requests = current.shots.flatMap((s, index) =>
+      (s.requests || [])
+        .filter((n) => !n.closed)
+        .map((n) => ({ ...n, shot: s.id, index: index + 1, title: s.title, needsAnswer: !n.answer })),
+    )
+    if (a.requestsOnly) return { revision: current.rev, requests, feedback: current.scriptNote }
     return {
+      revision: current.rev,
+      requests,
+      assessments: current.shots.map((s) => assess(current, s)).filter((x) => x.attention || x.stale),
       idea: current.idea,
       script: current.script,
       feedback: current.scriptNote,
@@ -281,9 +347,10 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       inbox: inbox(current),
       guide,
       authorBrief,
-      shots: current.shots.filter((s) => s.review !== 'approved'),
+      shots: current.shots.filter((s) => s.review !== 'approved' || s.requests?.some((n) => !n.closed)),
       assets: current.assets.map(({ id, kind, name, review, note }) => ({ id, kind, name, review, note })),
     }
+  }
   if (name === 'attach_media') {
     guard(!/[\\/:*?"<>|]/.test(a.filename), '请直接指定文件名')
     const dir = inbox(current),
@@ -296,8 +363,7 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
     return importMedia(current, src, a.filename, a.shot, agent)
   }
   if (name === 'reveal') {
-    const file = current.exports.find((x) => x.id === a.export)?.path
-    guard(file && fs.existsSync(file), '未找到导出文件')
+    const file = filmFile(current, a.export)
     desktop('explorer.exe', ['/select,', file])
     return true
   }
@@ -307,8 +373,70 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
   if (a.shot) guard(s, '镜头不存在')
   let result = s?.id
   switch (name) {
+    case 'edit_film': {
+      const film = p.exports.find((v) => v.id === a.film)
+      guard(film, '作品不存在')
+      if (a.final === true) {
+        filmFile(p, film.id)
+        for (const item of p.exports) item.final = false
+        film.archived = false
+      }
+      if (a.label !== undefined) film.label = a.label
+      if (a.note !== undefined) film.note = a.note
+      if (a.final !== undefined) film.final = a.final
+      if (a.archived !== undefined) {
+        film.archived = a.archived
+        if (a.archived) film.final = false
+      }
+      break
+    }
+    case 'set_cast': {
+      checkVoices(p, a.cast)
+      p.cast = a.cast
+      if (a.apply)
+        for (const item of p.shots) {
+          const b = bindingOf(p, item)
+          const voices = b.voices.map((v) => (v.audio ? v : (p.cast?.find((c) => c.role === v.role) ?? v)))
+          if (voices.some((v, i) => v.audio !== b.voices[i].audio)) {
+            item.binding = { ...b, voices }
+            if (item.mode === 'text') item.mode = 'reference'
+            refCheck(p, item)
+            item.review = 'pending'
+          }
+        }
+      break
+    }
+    case 'request_changes': {
+      guard(s || a.area === 'assessment', '请指定镜头')
+      for (const item of s ? [s] : p.shots) {
+        const tasks = (item.requests ??= [])
+        if (!tasks.some((v) => !v.closed && !v.answer && v.area === a.area && v.body === a.body))
+          tasks.unshift({ id: id(), area: a.area, body: a.body, at: now() })
+      }
+      break
+    }
+    case 'respond_to_note':
+    case 'close_note': {
+      const note = s.requests?.find((n) => n.id === a.request)
+      guard(note, '此条意见不存在')
+      if (name === 'close_note') note.closed = a.closed
+      else {
+        guard(!note.closed, '此条意见已经关闭')
+        note.answer = a.answer
+      }
+      break
+    }
+    case 'write_assessment': {
+      guard(assess(p, s).fingerprint === a.fingerprint, '分镜或素材已更改，请重新评估')
+      s.assessment = { reason: a.reason, first: a.first, last: a.last, at: now(), fingerprint: a.fingerprint }
+      for (const note of s.requests || [])
+        if (note.area === 'assessment' && !note.closed && !note.answer) note.answer = a.reason
+      break
+    }
     case 'inspect_prompt':
-      return { ...compose(p, s, a.image), guide }
+      return a.image || a.target
+        ? { ...stillPlan(p, s, a.target), guide }
+        : { ...compose(p, s), guide, refs: s.refs, checks: assess(p, s) }
     case 'generate_shot':
       return { job: enqueue(actor, a.kind, p, s, a) }
     case 'export_film':
@@ -352,8 +480,22 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       const insert = after ? p.shots.findIndex((v) => v.id === after) + 1 : p.shots.length
       guard(!after || insert > 0, '找不到位置')
       const next = s
-        ? { ...structuredClone(s), id: id(), review: 'pending' as const, feedback: '' }
+        ? {
+            ...structuredClone(s),
+            id: id(),
+            review: 'pending' as const,
+            feedback: '',
+            requests: [],
+            assessment: undefined,
+          }
         : mkShot(a.values)
+      if (!s && !next.refs.length && !next.binding && p.cast?.length) {
+        const b = ordered(next, { first: '', last: '', extras: [], voices: [] }, p.cast)
+        if (b.voices.some((v) => v.audio)) {
+          next.binding = b
+          if (!a.values.mode) next.mode = 'reference'
+        }
+      }
       refCheck(p, next)
       p.shots.splice(insert, 0, next)
       p.scriptReview = 'pending'
@@ -379,7 +521,20 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
         )
       )
         p.scriptReview = 'pending'
+      guard(!(a.values.refs && a.values.binding), '请使用 binding 或旧版 refs 中的一种')
+      if (a.values.refs) delete s.binding
+      else if (!a.values.binding && a.values.dialogue !== undefined && !s.binding && s.refs.length)
+        s.binding = bindingOf(p, s)
       Object.assign(s, a.values)
+      if (!s.binding && a.values.dialogue !== undefined && !a.values.refs && p.cast?.length) {
+        const b = ordered(s, { first: '', last: '', extras: [], voices: [] }, p.cast)
+        if (b.voices.some((v) => v.audio)) {
+          s.binding = b
+          if (!a.values.mode && s.mode === 'text') s.mode = 'reference'
+        }
+      }
+      if (s.binding && !a.values.binding && a.values.dialogue !== undefined)
+        s.binding = ordered(s, s.binding, p.cast)
       refCheck(p, s)
       s.review = 'pending'
       break
@@ -424,6 +579,8 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
             s.takes.length ||
             s.images.length ||
             s.refs.length ||
+            (s.binding && refsFor('reference', s.binding).length) ||
+            s.requests?.some((n) => !n.closed) ||
             jobs.some((j) => j.shot === s.id && pending(j)),
         ),
         '已有镜头素材，请新建项目或逐镜修改',

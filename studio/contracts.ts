@@ -8,6 +8,14 @@ const title = z.string().trim().min(1).max(100),
   ver = { ...pid, revision: z.number().int().optional() },
   sid = { ...ver, shot: key }
 const level = z.number().min(0).max(1)
+const link = z.union([key, z.literal('')])
+const voice = z.object({ role: z.string().trim().min(1).max(32), audio: link }).strict()
+const binding = z
+  .object({ first: link, last: link, extras: z.array(key).max(9), voices: z.array(voice).max(9) })
+  .strict()
+const target = z.enum(['first', 'last', 'reference'])
+const advice = z.enum(['keep', 'redo', 'optional'])
+const message = z.string().trim().min(1).max(2400)
 export const profile = set(['ref', 'image', 'fl', 'nv', 'int8', 'sr', 'ffmpeg', 'cuda128', 'cuda134'])
 export const inputs = z
   .object({
@@ -25,6 +33,7 @@ export const inputs = z
     mode: set(['text', 'frames', 'reference']),
     model: set(['auto', 'fl', 'nv', 'int8']),
     refs: z.array(key).max(9),
+    binding: binding.describe('首帧、尾帧、其余图片或视频、逐角色音色。空位用空字符串。与 refs 互斥。'),
     prompt: text.describe('可选，手写 H3 六段提示。留空使用自动组装'),
   })
   .partial()
@@ -42,7 +51,11 @@ export const tools = {
   open_studio: tool(
     'read',
     '启动镜织，打开本机可见工作台并返回地址。用户希望查看时调用。',
-    z.object({ show: z.boolean().default(true) }),
+    z.object({
+      show: z.boolean().default(true),
+      page: z.enum(['script', 'board', 'prepare', 'generate', 'edit', 'films']).optional(),
+      shot: key.optional(),
+    }),
   ),
   inspect_environment: tool(
     'read',
@@ -60,6 +73,11 @@ export const tools = {
     z.object({ profile, confirm: z.literal(true) }),
   ),
   list_projects: tool('read', '列出已授权的项目、当前项目和权限。', z.object({})),
+  list_films: tool(
+    'read',
+    '列出授权项目的导出版本、备注、定稿、可用性与保存路径。',
+    z.object({ project: key.optional(), archived: z.boolean().default(false) }),
+  ),
   get_project: tool('read', '读取剧本、镜头、资产 ID、人工意见和导出阻碍。', z.object(pid)),
   inspect_frame: tool(
     'read',
@@ -95,9 +113,45 @@ export const tools = {
   inspect_prompt: tool(
     'read',
     '查看拼装后的 H3 提示词、经验与警告。',
-    z.object({ ...sid, image: z.boolean().default(false) }),
+    z.object({ ...sid, image: z.boolean().default(false), target: target.optional() }),
   ),
-  pending_work: tool('read', '获取人工提出的创作和扩写请求、待补拍镜头、参考资料与提示。', z.object(pid)),
+  assess_shots: tool(
+    'read',
+    '按镜头检查剧本、前后衔接、帧和音色。返回规则提示、人工请求、已存的 AI 判断与当前指纹。',
+    z.object({ ...pid, shot: key.optional() }),
+  ),
+  write_assessment: tool(
+    'write',
+    '核对台本和素材后写回专业判断。first/last 用 keep 保留、redo 重做、optional 可省。指纹来自 assess_shots。',
+    z.object({ ...sid, fingerprint: z.string().max(40), reason: message, first: advice, last: advice }),
+  ),
+  set_cast: tool(
+    'write',
+    '设置全片角色音色表。apply 为真时按角色名补齐未绑定的音色，不覆盖单镜指定。',
+    z.object({ ...ver, cast: z.array(voice).max(80), apply: z.boolean().default(false) }),
+  ),
+  respond_to_note: tool(
+    'write',
+    '回复具体分镜的修改请求，保留原文并交给用户确认。',
+    z.object({ ...sid, request: key, answer: message }),
+  ),
+  search_assets: tool(
+    'read',
+    '按名称、类型、关联镜头和审核状态检索。',
+    z.object({
+      ...pid,
+      query: z.string().max(120).optional(),
+      kind: z.enum(['image', 'video', 'audio']).optional(),
+      shot: key.optional(),
+      review: z.enum(['approved', 'changes', 'pending']).optional(),
+      offset: z.number().int().min(0).default(0),
+    }),
+  ),
+  pending_work: tool(
+    'read',
+    '读取修改要求。长项目建议用 requestsOnly 仅取人工备注和未回复项。',
+    z.object({ ...pid, requestsOnly: z.boolean().default(false) }),
+  ),
   attach_media: tool(
     'write',
     '复制项目 inbox 内的媒体并回填，可选关联镜头。禁止任意路径读取。',
@@ -109,6 +163,10 @@ export const tools = {
     z.object({
       ...sid,
       kind: set(['image', 'video', 'enhance']),
+      target: target.optional().describe('生图目标，候选按首帧、尾帧和普通参考图分别保存'),
+      imagePrompt: text.optional().describe('本次生图使用的原文'),
+      imageSeed: z.number().int().min(0).max(4294967295).optional(),
+      expectedPrompt: text.optional().describe('视频提交前核对 inspect_prompt 的原文，变更时拒绝提交'),
       quality: set(['draft', 'standard', 'large']).default('standard'),
       strength: z.number().min(0.05).max(1).default(0.45),
     }),
@@ -164,6 +222,21 @@ export const configSchema = z
 export const rightsSchema = z.array(set(scopes)).max(5)
 export type ToolName = keyof typeof tools
 export const uiOnly = {
+  edit_film: z.object({
+    ...ver,
+    film: key,
+    label: title.optional(),
+    note: text.optional(),
+    final: z.boolean().optional(),
+    archived: z.boolean().optional(),
+  }),
+  request_changes: z.object({
+    ...ver,
+    shot: key.optional(),
+    area: z.enum(['story', 'first', 'last', 'voice', 'prompt', 'video', 'assessment']),
+    body: message,
+  }),
+  close_note: z.object({ ...sid, request: key, closed: z.boolean() }),
   switch_project: z.object(pid),
   config: configSchema,
   rights: z.object({ ...pid, rights: rightsSchema }),

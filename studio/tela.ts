@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { cfg, guard, mediaPath, run, type Run } from './base'
 import { binary, entry, plan, model, probe, valid } from './environment'
-import { asset, type Project, type Shot } from './types'
+import { asset, type Project, type Shot, type Target } from './types'
+import { assess, stillPlan } from './assessment'
 import { compose } from './prompts'
 
 const sizes: Record<string, string[]> = {
@@ -47,7 +48,7 @@ export async function connect(timeout = 4000) {
   }
   await request('initialize', {
     protocolVersion: '2025-03-26',
-    clientInfo: { name: 'shotweave', version: '0.1' },
+    clientInfo: { name: 'shotweave', version: '0.2' },
     capabilities: {},
   })
   await request('notifications/initialized', {}, true)
@@ -74,10 +75,18 @@ export async function bridgeInfo() {
     return { online: false, running: false, workflows: [], error: String(e) }
   }
 }
-export function recipe(p: Project, s: Shot, image: boolean, quality: string) {
+export function recipe(
+  p: Project,
+  s: Shot,
+  image: boolean,
+  quality: string,
+  opts: { target?: Target; imageSeed?: number; imagePrompt?: string; expectedPrompt?: string } = {},
+) {
   const selected = image || s.mode === 'reference' ? 'ref' : s.model === 'auto' ? cfg.profile : s.model
   const resolved = image ? 'image' : selected
-  const inputs = s.refs.map((a) => asset(p, a)!)
+  const target = opts.target || 'reference'
+  const plan = image ? stillPlan(p, s, target) : null
+  const inputs = (plan?.refs ?? s.refs).map((a) => asset(p, a)!)
   if (!image && s.mode === 'text') guard(!inputs.length, '已绑定素材，请切到多参考或首尾帧模式')
   if (!image && s.mode === 'reference') guard(inputs.length, '多参考模式需要绑定素材')
   if (!image && s.mode === 'frames')
@@ -85,10 +94,21 @@ export function recipe(p: Project, s: Shot, image: boolean, quality: string) {
       inputs.length > 0 && inputs.length <= 2 && inputs.every((a) => a.kind === 'image'),
       '按先后顺序指定首帧和可选尾帧',
     )
-  const { prompt, warn } = compose(p, s, image)
+  const { prompt: defaultPrompt, warn } = plan || compose(p, s)
+  const prompt = image && opts.imagePrompt?.trim() ? opts.imagePrompt : defaultPrompt
+  if (!image) {
+    const { errors } = assess(p, s)
+    guard(!errors.length, errors.join(' · '))
+    guard(
+      opts.expectedPrompt === undefined || opts.expectedPrompt === prompt,
+      '提示词已变化，请核对最新原文后再生成',
+    )
+  }
   guard(!warn.some((w) => w.includes('手写提示词')), '请修正 H3 六段提示词和中文对白标记')
   guard(
-    !warn.some((w) => w.includes('缺少具体')) || (!image && s.prompt),
+    !warn.some((w) => w.includes('缺少具体')) ||
+      (!image && s.prompt) ||
+      (image && opts.imagePrompt?.trim() && prompt !== defaultPrompt),
     '缺少可执行的画面描述。请让接入的 AI 根据中文描述填写英文动作。',
   )
   const refs = inputs
@@ -104,7 +124,8 @@ export function recipe(p: Project, s: Shot, image: boolean, quality: string) {
     size,
     image,
     seconds: s.seconds,
-    seed: s.seed,
+    seed: image ? (opts.imageSeed ?? s.seed) : s.seed,
+    target: image ? target : undefined,
     steps: s.steps,
     ratio: p.ratio,
   }

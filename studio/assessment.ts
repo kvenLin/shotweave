@@ -1,0 +1,192 @@
+import { asset, type Project, type Shot, type Target } from './types'
+import { compose } from './prompts'
+import { bindingOf, linesOf, speakers, voiceFor } from './prep'
+
+export function stillPlan(p: Project, s: Shot, target: Target = 'reference') {
+  const b = bindingOf(p, s)
+  const refs = [
+    ...new Set([
+      ...(target === 'last' ? [b.first] : []),
+      ...b.extras,
+      ...(target === 'reference' ? [b.first] : []),
+    ]),
+  ].filter((id) => {
+    const a = asset(p, id)
+    return a?.kind === 'image' && a.review !== 'changes'
+  })
+  const base = compose(p, { ...s, mode: 'reference', refs }, true)
+  const ending =
+    target === 'last'
+      ? 'One cinematic still at the END of the action. Show the resolved pose, preserving camera axis, identity and lighting for the next cut.'
+      : target === 'first'
+        ? 'One cinematic still just BEFORE the main action. Hold the neutral starting gesture, before anyone reacts.'
+        : 'One clean visual reference for the scene, readable silhouette and lighting.'
+  return {
+    ...base,
+    refs,
+    prompt: base.prompt.replace('One cinematic still just BEFORE the main action.', ending),
+  }
+}
+
+function fingerprint(input: unknown) {
+  const t = JSON.stringify(input)
+  let h = 2166136261
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619)
+  return (h >>> 0).toString(16) + '-' + t.length
+}
+const compact = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase()
+const snippet = (s?: Shot) =>
+  s && {
+    id: s.id,
+    title: s.title,
+    dialogue: s.dialogue,
+    description: s.description,
+    english: s.english,
+    first: s.binding?.first,
+    last: s.binding?.last,
+    refs: s.refs,
+  }
+export function assess(p: Project, s: Shot) {
+  const index = p.shots.findIndex((v) => v.id === s.id),
+    previous = p.shots[index - 1],
+    next = p.shots[index + 1]
+  const b = bindingOf(p, s)
+  const lines = linesOf(s.dialogue),
+    script = compact(p.script)
+  const prompt = compose(p, s)
+  const issues: string[] = [],
+    errors: string[] = []
+  const action = s.description + ' ' + s.english
+  const names = speakers(s)
+  const missed = lines.filter((l) => compact(l.text) && !script.includes(compact(l.text)))
+  if (!script) issues.push('剧本尚未填写，暂时无法核对台词。')
+  else if (missed.length)
+    issues.push('剧本中未找到「' + missed[0].text.slice(0, 32) + '」，请核对是否临时改词。')
+  if (!action.trim()) issues.push('补充人物位置、动作和机位，便于判断首尾姿态。')
+  if (s.mode === 'text' && s.refs.length) errors.push('纯文本模式不能提交素材，请切换生成模式。')
+  if (s.mode === 'reference' && !s.refs.length) errors.push('多参考模式至少需要一份素材。')
+  if (
+    s.mode === 'frames' &&
+    (!b.first || s.refs.length > 2 || s.refs.some((id) => asset(p, id)?.kind !== 'image'))
+  )
+    errors.push('首尾帧模式必须选一张首帧，尾帧可选，只能提交图片。')
+  if (s.mode !== 'reference' && b.voices.some((v) => v.audio))
+    issues.push('此模式不会发送音色。要保持人物声音，请改用多参考。')
+  if (s.mode === 'reference' && b.last)
+    issues.push('多参考里的尾图只引导构图。要精确约束起止画面，请用首尾帧模式。')
+  if (s.refs.some((id) => asset(p, id)?.review === 'changes')) errors.push('使用了已退回的素材，请更换。')
+  if (lines.length > 0 && b.voices.length > 1 && lines.some((l) => !l.role))
+    issues.push('多人对白缺少说话人，请在每行写「角色名：台词」并核对音色顺序。')
+  const missing = names.filter((role) => !b.voices.some((v) => v.role === role && v.audio))
+  if (missing.length) issues.push(missing.join('、') + ' 尚无音色参考，可按角色绑定。')
+  if (names.length && b.voices.some((v) => v.audio && !names.includes(v.role)))
+    issues.push('有音色未匹配到说话人，请核对角色名。')
+  if (lines.length && !s.prompt && lines.some((x) => x.text.length > 32))
+    issues.push('单句较长，建议按换气位置拆成两句。')
+  if (/然后|接着|随后|紧接着|and then/gi.test(action) && s.seconds < 5)
+    issues.push('短镜头连续动作偏多，建议延长或拆镜。')
+  if (s.prompt) {
+    const text = compact(
+      [...s.prompt.matchAll(/<d>\s*\[Chinese\]([\s\S]*?)<\/d>/gi)].map((m) => m[1]).join(''),
+    )
+    if (text !== compact(lines.map((l) => l.text).join('')))
+      issues.push('H3 原文中的对白与分镜不一致，请核对手写版本。')
+    for (const [tag, kind] of [
+      ['Picture', 'image'],
+      ['Audio', 'audio'],
+      ['Video', 'video'],
+    ]) {
+      const count = s.refs.filter((id) => asset(p, id)?.kind === kind).length
+      const mentions = Array.from(
+        s.prompt.matchAll(new RegExp('<' + tag + '\\s+(\\d+)>', 'gi')),
+        (m) => +m[1],
+      )
+      if (mentions.some((n) => n < 1 || n > count))
+        errors.push(tag + ' 编号超出实际引用数量，请修正原文或素材。')
+      else if (kind === 'audio' && count > new Set(mentions).size)
+        issues.push('手写原文未明确引用所有音色，请核对 <Audio n>。')
+    }
+  }
+  for (const msg of prompt.warn) {
+    if (msg.includes('手写提示词') || (!s.prompt && msg.includes('缺少具体'))) errors.push(msg)
+    else if (!s.prompt || !/(本地规则|缺少具体|音色数量)/.test(msg)) issues.push(msg)
+  }
+  const [rw, rh] = p.ratio.split(':').map(Number)
+  const motion = /拥抱|靠近|亲吻|回头|转身|抬手|举起|放下|起身|离开|入画|出画|turns?|leaves?|embrace/i.test(
+    action,
+  )
+  const check = (slot: 'first' | 'last') => {
+    const a = asset(p, b[slot]),
+      start = slot === 'first'
+    if (a?.review === 'changes') return { action: 'redo', why: a.note || '素材已退回，建议换图或重新生成。' }
+    if (!a) {
+      if (start && s.mode === 'frames') return { action: 'redo', why: '需要动作前的姿态。请导入或生成首帧。' }
+      if (start && previous && bindingOf(p, previous).last)
+        return { action: 'consider', why: '上一镜已有尾帧，可先检查能否沿用。' }
+      if (!start && motion)
+        return { action: 'consider', why: '有明显姿态变化，建议用尾图检查动作落点和下一镜衔接。' }
+      return { action: 'optional', why: start ? '纯文字或参考图可直接试拍。' : '可让模型自然结束动作。' }
+    }
+    if (Math.abs(a.width / a.height / (rw / rh) - 1) > 0.1)
+      return { action: 'consider', why: '素材比例偏离项目画幅，请检查裁切，必要时重做。' }
+    if (start && s.mode === 'frames' && previous && bindingOf(p, previous).last === a.id)
+      return { action: 'keep', why: '已沿用上镜尾帧，核对机位和视线。' }
+    if (start && /抬手|竖起|手指|举起/.test(action) && lines.length)
+      return { action: 'consider', why: '检查提问前是否已经抬手。若动作抢先，重做首帧。' }
+    return { action: 'keep', why: '尺寸与状态可用，请看图核对人物和姿态。' }
+  }
+  const first = check('first'),
+    last = check('last')
+  const hash = fingerprint([
+    p.script,
+    p.look,
+    p.ratio,
+    snippet(previous),
+    snippet(s),
+    snippet(next),
+    s.seconds,
+    s.mode,
+    s.prompt,
+    s.notes,
+    b,
+    s.refs.map((id) => asset(p, id)?.review),
+  ])
+  const assessment = s.assessment?.fingerprint === hash ? s.assessment : undefined
+  const requests = s.requests?.filter((x) => !x.closed) || []
+  const attention =
+    errors.length > 0 ||
+    issues.length > 0 ||
+    requests.length > 0 ||
+    [assessment?.first ?? first.action, assessment?.last ?? last.action].some(
+      (x) => x === 'redo' || x === 'consider',
+    )
+  return {
+    id: s.id,
+    index: index + 1,
+    title: s.title,
+    errors,
+    issues,
+    first,
+    last,
+    attention,
+    fingerprint: hash,
+    assessment,
+    stale: !!s.assessment && !assessment,
+    requests,
+  }
+}
+export function context(p: Project, s: Shot) {
+  const check = assess(p, s)
+  return {
+    ...check,
+    description: s.description,
+    dialogue: s.dialogue,
+    notes: s.notes,
+    feedback: s.feedback,
+    previous: snippet(p.shots[check.index - 2]),
+    next: snippet(p.shots[check.index]),
+    binding: bindingOf(p, s),
+    voices: voiceFor(p, s),
+    sentRefs: s.refs,
+  }
+}

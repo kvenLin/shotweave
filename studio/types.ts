@@ -5,6 +5,19 @@ export type Media = 'image' | 'audio' | 'video'
 export type Action = 'image' | 'video' | 'enhance' | 'export' | 'install'
 export type Mode = 'text' | 'reference' | 'frames'
 export type Actor = 'human' | 'agent' | 'worker'
+export type Target = 'first' | 'last' | 'reference'
+export type Voice = { role: string; audio: string }
+export type Binding = { first: string; last: string; extras: string[]; voices: Voice[] }
+export type Advice = 'keep' | 'redo' | 'optional'
+export type Assessment = { reason: string; first: Advice; last: Advice; fingerprint: string; at: string }
+export type RequestNote = {
+  id: string
+  area: 'story' | 'first' | 'last' | 'voice' | 'prompt' | 'video' | 'assessment'
+  body: string
+  at: string
+  answer?: string
+  closed?: boolean
+}
 export type Asset = {
   id: string
   name: string
@@ -19,6 +32,8 @@ export type Asset = {
   note: string
   parent?: string
   recipe?: string
+  target?: Target
+  seed?: number
 }
 export type Shot = {
   id: string
@@ -34,6 +49,9 @@ export type Shot = {
   steps: number
   style: string
   refs: string[]
+  binding?: Binding
+  assessment?: Assessment
+  requests?: RequestNote[]
   prompt: string
   images: string[]
   takes: string[]
@@ -43,6 +61,31 @@ export type Shot = {
   volume: number
   feedback: string
   review: Review
+}
+export type Film = {
+  imported?: boolean
+  id: string
+  name: string
+  path: string
+  when: string
+  duration: number
+  label?: string
+  note?: string
+  final?: boolean
+  archived?: boolean
+  width?: number
+  height?: number
+  revision?: number
+  count?: number
+  cover?: string
+}
+export type LibraryItem = Film & {
+  project: string
+  projectTitle: string
+  projectRevision: number
+  version: number
+  available: boolean
+  bytes: number
 }
 export type Project = {
   id: string
@@ -55,12 +98,13 @@ export type Project = {
   updated: string
   shots: Shot[]
   assets: Asset[]
+  cast?: Voice[]
   scriptReview: Review
   scriptNote: string
   music: string
   musicGain: number
   rights: Scope[]
-  exports: { id: string; name: string; when: string; path: string; duration: number }[]
+  exports: Film[]
 }
 export type Job = {
   id: string

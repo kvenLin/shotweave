@@ -35,7 +35,7 @@ function Inspector({
   video: RefObject<HTMLVideoElement | null>
   seek: (n: number) => void
 }) {
-  const { p, s, inspect, act, select } = useStudio()
+  const { p, s, inspect, act, select, ask } = useStudio()
   const [generate, set] = useState(!s.take)
   const a = asset(p, s.take)
   async function cut(values: any) {
@@ -90,7 +90,8 @@ function Inspector({
                     <button
                       key={id}
                       className={id === s.take ? 'chosen' : ''}
-                      title={a.name}
+                      data-hint={a.name}
+                      aria-label={a.name}
                       onClick={() => (id === s.take ? inspect(id) : cut({ take: id }))}
                     >
                       <img src={media(p, id, true)} />
@@ -193,9 +194,13 @@ function Inspector({
               </button>
               <button
                 className="link danger"
-                onClick={() =>
-                  confirm('从时间线移除镜头？原片仍在素材库。') &&
-                  act('remove_shot', { project: p.id, shot: s.id })
+                onClick={async () =>
+                  (await ask(
+                    '移除「' + s.title + '」？',
+                    '这会从分镜表和时间线中移除这一镜。原始视频和图片仍保留在素材库。',
+                    '移除镜头',
+                    true,
+                  )) && act('remove_shot', { project: p.id, shot: s.id })
                 }
               >
                 <Trash2 />
@@ -515,13 +520,20 @@ export function Editor() {
             {tc(total)}
           </div>
           <div className="row">
-            <button className="icon" disabled={!index} title="上一镜" onClick={() => jump(index - 1)}>
+            <button
+              className="icon"
+              disabled={!index}
+              data-hint="上一镜"
+              aria-label="上一镜"
+              onClick={() => jump(index - 1)}
+            >
               <SkipBack />
             </button>
             <button
               className="play"
               disabled={!a}
-              title={running ? '暂停' : '播放'}
+              data-hint={running ? '暂停' : '播放'}
+              aria-label={running ? '暂停' : '播放'}
               onClick={(e) => {
                 toggle()
                 e.currentTarget.blur()
@@ -532,17 +544,23 @@ export function Editor() {
             <button
               className="icon"
               disabled={index === p.shots.length - 1}
-              title="下一镜"
+              data-hint="下一镜"
+              aria-label="下一镜"
               onClick={() => jump(index + 1)}
             >
               <SkipForward />
             </button>
           </div>
           <div className="row">
-            <button className="icon" title="静音" onClick={() => mute(!muted)}>
+            <button className="icon" data-hint="静音" aria-label="静音" onClick={() => mute(!muted)}>
               {muted ? <VolumeX /> : <Volume2 />}
             </button>
-            <button className="icon" title="全屏" onClick={() => stage.current?.requestFullscreen()}>
+            <button
+              className="icon"
+              data-hint="全屏"
+              aria-label="全屏"
+              onClick={() => stage.current?.requestFullscreen()}
+            >
               <Maximize />
             </button>
           </div>

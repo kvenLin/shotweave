@@ -1,18 +1,7 @@
 import { useState, useEffect } from 'react'
-import {
-  Plus,
-  Clapperboard,
-  WandSparkles,
-  Images,
-  Check,
-  FolderOpen,
-  AudioLines,
-  ArrowRight,
-  NotebookPen,
-  PenTool,
-} from 'lucide-react'
-import { useStudio, Modal, Field, Badge, ReviewBar, UploadButton, media, pad, Add, Empty } from './ui'
-import { asset, ratios, duration, type Asset } from '../studio/types'
+import { Plus, WandSparkles, Check, ArrowRight, NotebookPen, PenTool } from 'lucide-react'
+import { useStudio, Modal, Field, Badge, ReviewBar, UploadButton, media } from './ui'
+import { asset, ratios, type Asset } from '../studio/types'
 export function Welcome() {
   const { show } = useStudio()
   return (
@@ -98,7 +87,7 @@ export function Create() {
   )
 }
 export function Script() {
-  const { p, act, show, go, state } = useStudio()
+  const { p, act, show, go, state, ask } = useStudio()
   const snapshot = () => ({ title: p.title, script: p.script, look: p.look, idea: p.idea, ratio: p.ratio })
   const [v, change] = useState(snapshot)
   const [draft, dirty] = useState(false)
@@ -123,7 +112,15 @@ export function Script() {
     return saved.revision
   }
   async function build(api: boolean) {
-    if (p.shots.length && !confirm('用新分镜替换现有文字分镜？已关联素材的镜头会受到保护。')) return
+    if (
+      p.shots.length &&
+      !(await ask(
+        '重新拆分剧本？',
+        '将替换现有文字分镜。已关联素材或有未处理意见的镜头会受到保护。',
+        '重新拆分',
+      ))
+    )
+      return
     load(true)
     try {
       const revision = await save()
@@ -241,110 +238,8 @@ export function Script() {
     </div>
   )
 }
-export function Gallery({ assets = false }: { assets?: boolean }) {
-  const { p, go, select, inspect, act } = useStudio()
-  const [filter, set] = useState('全部')
-  const rows = p.assets.filter(
-    (a) => filter === '全部' || filter === { video: '视频', audio: '音频', image: '图片' }[a.kind],
-  )
-  return (
-    <div className="page scroll">
-      <div className="content">
-        <div className="headline">
-          <div>
-            <small>{assets ? 'MEDIA LIBRARY' : 'STORYBOARD'}</small>
-            <h1>{assets ? '素材库' : '分镜板'}</h1>
-          </div>
-          {assets ? (
-            <div className="row">
-              <button onClick={() => act('open_folder', { place: 'inbox', project: p.id })}>
-                <FolderOpen />
-                收件箱
-              </button>
-              <UploadButton />
-            </div>
-          ) : (
-            <div className="row">
-              <span>添加镜头</span>
-              <Add />
-            </div>
-          )}
-        </div>
-        {assets && (
-          <div className="row left">
-            {['全部', '图片', '视频', '音频'].map((t) => (
-              <button key={t} className={filter === t ? 'primary' : ''} onClick={() => set(t)}>
-                {t}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="cards">
-          {assets
-            ? rows.map((a) => (
-                <button className="card" key={a.id} onClick={() => inspect(a.id)}>
-                  <div className="cover">
-                    {a.thumbnail ? <img src={media(p, a.id, true)} /> : <AudioLines />}
-                  </div>
-                  <div className="row">
-                    <strong className="ell">{a.name}</strong>
-                    <Badge value={a.review} />
-                  </div>
-                  <small>
-                    {a.width ? a.width + ' × ' + a.height : '音频'}{' '}
-                    {a.duration ? ' · ' + a.duration.toFixed(1) + ' s' : ''}
-                  </small>
-                </button>
-              ))
-            : p.shots.map((s, i) => (
-                <button
-                  key={s.id}
-                  className="card"
-                  onClick={() => {
-                    select(s.id)
-                    go('剪辑')
-                  }}
-                >
-                  <div className="cover">
-                    {s.take || s.images.length ? (
-                      <img src={media(p, s.take || s.images[0], true)} />
-                    ) : (
-                      <Clapperboard />
-                    )}
-                    <b>{pad(i + 1)}</b>
-                    <span>{duration(s).toFixed(1)}s</span>
-                  </div>
-                  <div className="row">
-                    <strong className="ell">{s.title}</strong>
-                    <Badge value={s.review} />
-                  </div>
-                  <p>{s.dialogue || s.description || '点击填写画面描述'}</p>
-                </button>
-              ))}
-        </div>
-        {!(assets ? rows : p.shots).length && (
-          <Empty>
-            {assets ? (
-              <>
-                <Images />
-                还没有这类素材
-                <UploadButton />
-              </>
-            ) : (
-              <>
-                <Clapperboard />
-                添加第一个镜头
-                <Add />
-              </>
-            )}
-          </Empty>
-        )}
-      </div>
-    </div>
-  )
-}
 export function AssetInfo({ a }: { a: Asset }) {
-  const { p, s, act, show, go } = useStudio()
+  const { p, s, show, go } = useStudio()
   const src = media(p, a.id)
   return (
     <Modal title="素材详情" wide>
@@ -363,22 +258,12 @@ export function AssetInfo({ a }: { a: Asset }) {
       </div>
       {s && (
         <button
-          onClick={async () => {
-            const args = { project: p.id, shot: s.id }
-            if (
-              a.kind === 'video'
-                ? await act('edit_cut', { ...args, take: a.id })
-                : await act('edit_shot', {
-                    ...args,
-                    values: { mode: 'reference', refs: [...new Set([...s.refs, a.id])] },
-                  })
-            ) {
-              go('剪辑')
-              show('')
-            }
+          onClick={() => {
+            go('素材准备')
+            show('')
           }}
         >
-          {a.kind === 'video' ? '选作当前镜头视频' : '绑定为当前镜头参考'} · {s.title}
+          返回素材准备 · {s.title}
         </button>
       )}
       {a.recipe && (

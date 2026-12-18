@@ -1,3 +1,10 @@
+import { Films } from './Films'
+import { LibraryBig } from 'lucide-react'
+import { Hints, useQuestion } from './Overlay'
+import { Board, Notes, EditShot } from './Board'
+import { Prepare, Library, Cast } from './Prepare'
+import { Production } from './Production'
+import { Video } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -20,11 +27,12 @@ import {
 import { asset } from '../studio/types'
 import { Studio, request, api, Empty, Add, type Page, type State, type Panel } from './ui'
 import { Editor } from './Editor'
-import { AssetInfo, Create, Script, Gallery, Welcome, Music } from './Pages'
+import { AssetInfo, Create, Script, Welcome, Music } from './Pages'
 import { Prompt } from './Generator'
 import { Settings, Export, Queue } from './Settings'
 import './style.css'
 import './pages.css'
+import './workflow.css'
 function Logo() {
   return (
     <div className="logo">
@@ -40,6 +48,7 @@ function Logo() {
   )
 }
 function App() {
+  const { ask, question } = useQuestion()
   const [state, set] = useState<State>(),
     [page, go] = useState<Page>('剪辑'),
     [panel, show] = useState<Panel>(''),
@@ -82,10 +91,23 @@ function App() {
     }
   }, [])
   const p = state?.project!
+  const entry = useRef(new URLSearchParams(location.search))
   useEffect(() => {
-    select('')
+    if (!p) return
+    const routes: Record<string, Page> = {
+      script: '剧本',
+      board: '分镜',
+      prepare: '素材准备',
+      generate: '视频生成',
+      edit: '剪辑',
+      films: '作品库',
+    }
+    const key = entry.current.get('page') || ''
+    select(entry.current.get('shot') || '')
+    entry.current = new URLSearchParams()
     show('')
-    if (p && !p.shots.length) go('剧本')
+    if (Object.hasOwn(routes, key)) go(routes[key])
+    else if (!p.shots.some((s) => s.take)) go('剧本')
     else go('剪辑')
   }, [p?.id])
   if (!state) return <Empty>{offline ? '服务未连接，请重新启动镜织。' : '正在载入工作台…'}</Empty>
@@ -111,11 +133,18 @@ function App() {
   }
   const count = state.jobs.filter((j) => ['queued', 'running'].includes(j.state)).length
   const target = p && asset(p, aid)
-  const icon = { 剧本: <FileText />, 分镜: <Layers />, 素材库: <Images />, 剪辑: <Clapperboard /> }
+  const icon = {
+    剧本: <FileText />,
+    分镜: <Layers />,
+    素材准备: <Images />,
+    视频生成: <Video />,
+    剪辑: <Clapperboard />,
+    作品库: <LibraryBig />,
+  }
   const mcp = state.config.agent && (!p || p.rights.includes('read'))
   return (
     <Studio.Provider
-      value={{ state, p, s, page, panel, read, act, notify, show, go, select, inspect, refresh }}
+      value={{ ask, state, p, s, page, panel, read, act, notify, show, go, select, inspect, refresh }}
     >
       <div className="shell">
         <div className="bar">
@@ -154,7 +183,16 @@ function App() {
                 </button>
                 <button
                   onClick={async () => {
-                    if (confirm('退出本机镜织服务？项目已保存在本地。') && (await act('shutdown'))) down(true)
+                    if (
+                      (await ask(
+                        '退出镜织？',
+                        '项目已保存在本地。退出后需要重新启动，Codex 才能继续操作。',
+                        '退出工作台',
+                        true,
+                      )) &&
+                      (await act('shutdown'))
+                    )
+                      down(true)
                   }}
                 >
                   <Power />
@@ -175,16 +213,22 @@ function App() {
           <div className="row actions">
             <button
               className={'mcp ' + (mcp ? 'ok' : '')}
-              title="配置 MCP 权限"
+              data-hint="配置 MCP 权限"
+              aria-label="配置 MCP 权限"
               onClick={() => show('AI 接入')}
             >
               {mcp ? <PlugZap /> : <LockKeyhole />}MCP <i />
             </button>
-            <button title="任务队列" className="icon" onClick={() => show('任务队列')}>
+            <button
+              data-hint="任务队列"
+              aria-label="任务队列"
+              className="icon"
+              onClick={() => show('任务队列')}
+            >
               <ListVideo />
               {count > 0 && <b>{count}</b>}
             </button>
-            <button title="设置" className="icon" onClick={() => show('环境中心')}>
+            <button data-hint="设置" aria-label="设置" className="icon" onClick={() => show('环境中心')}>
               <Settings2 />
             </button>
             <button className="primary" disabled={!p} onClick={() => show('导出成片')}>
@@ -197,8 +241,14 @@ function App() {
           <Welcome />
         ) : page === '剧本' ? (
           <Script key={p.id} />
-        ) : page !== '剪辑' ? (
-          <Gallery assets={page === '素材库'} key={page} />
+        ) : page === '分镜' ? (
+          <Board />
+        ) : s && page === '素材准备' ? (
+          <Prepare />
+        ) : s && page === '视频生成' ? (
+          <Production key={s.id} />
+        ) : page === '作品库' ? (
+          <Films />
         ) : s ? (
           <Editor key={p.id} />
         ) : (
@@ -209,12 +259,18 @@ function App() {
           </Empty>
         )}
         {['环境中心', '工作目录', 'AI 接入'].includes(panel) && <Settings />}
+        {panel === '编辑分镜' && s && <EditShot key={s.id} />}
+        {panel === '镜头备注' && s && <Notes key={s.id} />}
+        {panel === '素材库' && p && <Library />}
+        {panel === '角色音色' && p && <Cast />}
         {panel === '新建项目' && <Create />}
         {panel === '任务队列' && <Queue />}
         {panel === '导出成片' && p && <Export />}
         {['提示词', '经验库', '创作请求'].includes(panel) && p && <Prompt />}
         {panel === '素材详情' && target && <AssetInfo a={target} />}
         {panel === '配乐' && <Music />}
+        {question}
+        <Hints />
         {message && (
           <div role="alert" className="toast" onClick={() => setMsg('')}>
             {message}

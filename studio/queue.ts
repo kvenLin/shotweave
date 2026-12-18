@@ -2,6 +2,8 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { prefs, findProject, ensure, guard, cfg, home, save, jobs, now, id, log, commit } from './base'
 import { generate, recipe } from './tela'
+import { bindingOf, refsFor } from './prep'
+import { assess } from './assessment'
 import { install } from './environment'
 import { ingest, enhance, render } from './media'
 import {
@@ -52,7 +54,14 @@ export function enqueue(
   const pid = p?.id || '',
     sid = s?.id || ''
   guard(
-    !jobs.some((j) => pending(j) && j.shot === sid && j.project === pid && j.action === action),
+    !jobs.some(
+      (j) =>
+        pending(j) &&
+        j.shot === sid &&
+        j.project === pid &&
+        j.action === action &&
+        (action !== 'image' || (j.recipe.target || 'reference') === (opts.target || 'reference')),
+    ),
     '同一任务正在排队',
   )
   let spec: any = { ...opts }
@@ -69,14 +78,21 @@ export function enqueue(
       spec = { take: s.take, strength: opts.strength }
     } else {
       const rejected = s.refs.some((a) => asset(p, a)?.review === 'changes')
-      guard(!rejected, '存在退回的参考素材，请先换掉它')
-      spec = recipe(p, s, action === 'image', opts.quality)
+      guard(action === 'image' || !rejected, '存在退回的参考素材，请先换掉它')
+      spec = {
+        ...recipe(p, s, action === 'image', opts.quality, opts),
+        fingerprint: assess(p, s).fingerprint,
+      }
     }
   }
   const title =
-    { image: '生成画面', video: '生成视频', enhance: '超分', install: '环境安装', export: '导出成片' }[
-      action
-    ] +
+    {
+      image: opts.target === 'last' ? '生成尾帧' : opts.target === 'first' ? '生成首帧' : '生成参考图',
+      video: '生成视频',
+      enhance: '超分',
+      install: '环境安装',
+      export: '导出成片',
+    }[action] +
     ' · ' +
     (s?.title || p?.title || opts.profile)
   const j: Job = {
@@ -166,9 +182,28 @@ export async function pump() {
         signal.throwIfAborted()
         a.name = j.title + ' · ' + (s.takes.length + s.images.length + 1)
         a.recipe = j.recipe.prompt
+        a.target = j.recipe.target
+        a.seed = j.recipe.seed
         a.parent = j.recipe.take
         const latest = p.shots.find((s) => s.id === j.shot)
-        addMedia(p, a, latest, !!latest && JSON.stringify(latest) === initial && !latest.take)
+        const unchanged =
+          latest && (!j.recipe.fingerprint || assess(p, latest).fingerprint === j.recipe.fingerprint)
+        addMedia(p, a, latest, !!unchanged && !!latest && JSON.stringify(latest) === initial && !latest.take)
+        if (
+          latest &&
+          unchanged &&
+          !latest.take &&
+          a.kind === 'image' &&
+          (a.target === 'first' || a.target === 'last')
+        ) {
+          const binding = bindingOf(p, latest)
+          if (!binding[a.target] && refsFor('reference', binding).length < 9) {
+            binding[a.target] = a.id
+            latest.binding = binding
+            if (latest.mode === 'text') latest.mode = 'frames'
+            latest.refs = refsFor(latest.mode, binding)
+          }
+        }
         j.result = a.id
       }
       commit(p)

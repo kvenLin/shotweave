@@ -276,5 +276,16 @@ export async function render(p: Project, size: number, work: string, ctx: Run) {
   )
   ctx.signal.throwIfAborted()
   await fs.promises.copyFile(temp, dest, fs.constants.COPYFILE_EXCL)
-  return { id: id(), path: dest, name: filename, duration: result.duration, when: now() }
+  return {
+    id: id(),
+    path: dest,
+    name: filename,
+    duration: result.duration,
+    when: now(),
+    width: w,
+    height: h,
+    count: p.shots.length,
+    revision: p.rev,
+    cover: p.shots[0]?.take,
+  }
 }

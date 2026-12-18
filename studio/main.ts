@@ -11,6 +11,7 @@ import { invoke, url, state, importMedia } from './actions'
 import { tools } from './contracts'
 import { types } from './media'
 import { recover } from './queue'
+import { filmFile, importFilm, filmThumb } from './films'
 
 const ticket = path.join(home, 'bridge.json')
 const host = new URL(url).host
@@ -76,6 +77,8 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string)
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (route === '/ping') return json(res, { app: 'shotweave', pid: process.pid })
     if (route === '/state') return json(res, state())
+    const film = /^\/film\/([\w-]+)\/([\w-]+)$/.exec(route)
+    if (film) return stream(req, res, (q.has('thumb') ? filmThumb : filmFile)(findProject(film[1]), film[2]))
     if (Object.hasOwn(files, route)) return stream(req, res, path.join(__dirname, 'public', files[route]))
     const m = /^\/media\/([\w-]+)\/([\w-]+)$/.exec(route)
     if (m) return stream(req, res, mediaPath(findProject(m[1]), m[2], q.has('thumb')))
@@ -93,6 +96,7 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string)
     const tmp = path.join(ensure(path.join(cfg.cache, 'uploads')), id() + ext)
     try {
       await pipeline(req, fs.createWriteStream(tmp, { flags: 'wx' }))
+      if (q.has('film')) return json(res, await importFilm(p, tmp, name))
       return json(res, await importMedia(p, tmp, name, shot))
     } finally {
       if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
@@ -184,10 +188,10 @@ async function rpc(name: string, args: any, gui = false) {
 }
 async function mcp() {
   const server = new McpServer(
-    { name: 'shotweave', version: '0.1.0' },
+    { name: 'shotweave', version: '0.2.0' },
     {
       instructions:
-        '先用 open_studio 打开工作台。检查权限，按 pending_work 扩写中文分镜和英文动作。不得自行审核。只有用户明确要求导出时才调用 export_film。',
+        '先用 open_studio 打开工作台。pending_work 的 requestsOnly 可取逐镜意见。先准备素材，再用 assess_shots 和 inspect_frame 核对帧、对白和音色，write_assessment 写回。回复意见用 respond_to_note。提交前核对 inspect_prompt。不得自行审核。只有用户明确要求导出时才调用 export_film。',
     },
   )
   for (const [name, t] of Object.entries(tools)) {

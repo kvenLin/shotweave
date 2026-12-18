@@ -1,5 +1,5 @@
 import { asset, newShot, type Project, type Shot } from './types'
-import { randomUUID } from 'node:crypto'
+import { bindingOf, linesOf } from './prep'
 export const guide = [
   [
     '先定人，再定景',
@@ -78,7 +78,7 @@ export function draft(text: string) {
     const description = line.replace(/“.+?”|「.+?」|".+?"/g, '').trim() || line
     return {
       ...structuredClone(newShot),
-      id: randomUUID(),
+      id: crypto.randomUUID(),
       title: description.slice(0, 14),
       description,
       dialogue,
@@ -92,13 +92,11 @@ export function compose(p: Project, s: Shot, image = false) {
   const input = s.refs.map((id) => asset(p, id)).filter((a) => a && (!image || a.kind === 'image'))
   const pics = input.filter((a) => a?.kind === 'image'),
     audio = input.filter((a) => a?.kind === 'audio')
-  const acts = (s.dialogue || '')
-    .trim()
-    .split('\n')
-    .map((v) => v.trim())
-    .filter(Boolean)
-  const labels = acts.map((line) => line.match(/^([^:：]{1,16})[：:]/)?.[1] || 'S1')
-  const roles = [...new Set(labels)]
+  const bind = bindingOf(p, s)
+  const lines = linesOf(s.dialogue)
+  const acts = lines.map((l) => l.text)
+  const labels = lines.map((l) => l.role || bind.voices[0]?.role || 'S1')
+  const roles = [...new Set([...labels, ...bind.voices.filter((v) => v.audio).map((v) => v.role)])]
   const visual = s.english.trim() || s.description.trim()
   const hints = rules.filter(([k]) => k.test(visual + ' ' + p.look)).map(([, a]) => a)
   const describe = cjk.test(visual) ? hints.join(' ') : visual
@@ -117,9 +115,11 @@ export function compose(p: Project, s: Shot, image = false) {
         : pics[i]
           ? '<Picture ' + n + '>'
           : 'the same scene'
+    const assigned = bind.voices.find((v) => v.role === roles[i])
+    const ai = audio.findIndex((a) => a?.id === assigned?.audio)
     const voice =
-      !image && audio[i]
-        ? ' Use <Audio ' + n + '> only for this speaker’s natural timbre and accent, never its words.'
+      !image && ai >= 0
+        ? ' Use <Audio ' + (ai + 1) + '> only for this speaker’s natural timbre and accent, never its words.'
         : ''
     return (
       '<Subject ' +
@@ -134,7 +134,14 @@ export function compose(p: Project, s: Shot, image = false) {
       voice
     )
   })
-  if (s.mode === 'frames' && !image) definitions.splice(1)
+  if (s.mode === 'frames' && !image) definitions.splice(Math.max(roles.length, 1))
+  if (!image && s.mode === 'reference' && bind.last) {
+    definitions.push(
+      'Use <Picture ' +
+        pics.length +
+        '> as the intended final composition, preserving the identities of the subjects.',
+    )
+  }
   if (!image)
     input
       .filter((a) => a?.kind === 'video')
@@ -154,7 +161,7 @@ export function compose(p: Project, s: Shot, image = false) {
   const timing = acts.map((line, i) => {
     const person = roles.indexOf(labels[i]) + 1,
       at = 0.35 + (i * (s.seconds - 0.65)) / acts.length
-    const words = line.replace(/^[^:：]{1,16}[：:]/, '').replace(/[<>]/g, '')
+    const words = line.replace(/[<>]/g, '')
     return (
       'At ' +
       at.toFixed(1) +
@@ -196,7 +203,9 @@ export function compose(p: Project, s: Shot, image = false) {
       'Quiet location ambience, subtle wind and cloth.',
     'N/A',
   ]
-  const prompt = s.prompt.trim() || headings.map((h, i) => h + ':\n' + body[i]).join('\n\n')
+  const prompt = s.prompt.trim()
+    ? s.prompt.replace(/\r\n?/g, '\n')
+    : headings.map((h, i) => h + ':\n' + body[i]).join('\n\n')
   if (!headings.every((h) => prompt.includes(h + ':')) || cjk.test(prompt.replace(/<d>.*?<\/d>/gs, '')))
     warn.push('手写提示词需有六段英文，中文对白放入 <d>[Chinese] …</d>。')
   return { prompt, warn }

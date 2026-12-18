@@ -192,7 +192,7 @@ export function Settings() {
           {plan && (
             <div className="checklist">
               {plan.items.map((v: any) => (
-                <div className="row" key={v.id} title={v.location}>
+                <div className="row" key={v.id} data-hint={v.location} aria-label={v.location}>
                   {v.ready ? <Check /> : <Download />}
                   <span className="grow">{v.name}</span>
                   <small>
@@ -239,7 +239,8 @@ export function Settings() {
               <span>{labels[k]}</span>
               <input aria-label={labels[k]} value={c[k]} onChange={(e) => change(k, e.target.value)} />
               <button
-                title="选择路径"
+                data-hint="选择路径"
+                aria-label="选择路径"
                 onClick={async () => {
                   const value = await read('pick', { file: i >= 4 })
                   if (value) change(k, value)
@@ -325,7 +326,7 @@ export function Settings() {
   )
 }
 export function Queue() {
-  const { state, act, show } = useStudio()
+  const { state, act, show, go, p, select } = useStudio()
   const [logs, tab] = useState(false)
   const paused = state.config.paused
   return (
@@ -369,7 +370,12 @@ export function Queue() {
                 }
               </small>
               {['running', 'queued'].includes(j.state) && (
-                <button className="icon" title="取消" onClick={() => act('cancel_job', { job: j.id })}>
+                <button
+                  className="icon"
+                  data-hint="取消"
+                  aria-label="取消"
+                  onClick={() => act('cancel_job', { job: j.id })}
+                >
                   <X />
                 </button>
               )}
@@ -378,8 +384,32 @@ export function Queue() {
             <p>{j.message}</p>
             <small>{new Date(j.created).toLocaleString()}</small>
             {j.action === 'export' && j.state === 'done' && (
-              <button onClick={() => act('reveal', { project: j.project, export: j.result })}>
-                定位文件
+              <div className="row">
+                <button
+                  className="primary"
+                  onClick={() => {
+                    show('')
+                    go('作品库')
+                  }}
+                >
+                  查看作品
+                </button>
+                <button onClick={() => act('reveal', { project: j.project, export: j.result })}>
+                  定位文件
+                </button>
+              </div>
+            )}
+            {j.shot && j.state === 'done' && p?.id === j.project && p.shots.some((s) => s.id === j.shot) && (
+              <button
+                className="link"
+                onClick={() => {
+                  select(j.shot)
+                  show('')
+                  go(j.action === 'image' ? '素材准备' : '剪辑')
+                }}
+              >
+                {j.action === 'image' ? '查看候选图' : '查看镜头版本'}
+                <ChevronRight />
               </button>
             )}
             {j.action === 'install' && (
@@ -400,7 +430,7 @@ export function Queue() {
   )
 }
 export function Export() {
-  const { p, act, show } = useStudio()
+  const { p, act, show, go } = useStudio()
   const [size, set] = useState(1080)
   const blocked = blocks(p)
   return (
@@ -440,12 +470,17 @@ export function Export() {
           <ArrowUpRight />
         </button>
       </div>
-      {p.exports.map((v) => (
-        <button key={v.id} onClick={() => act('reveal', { project: p.id, export: v.id })}>
+      {p.exports.length > 0 && (
+        <button
+          onClick={() => {
+            show('')
+            go('作品库')
+          }}
+        >
           <FolderOpen />
-          {v.name}
+          管理已保存的作品 · {p.exports.length}
         </button>
-      ))}
+      )}
     </Modal>
   )
 }

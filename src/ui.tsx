@@ -1,7 +1,9 @@
+import { Overlay, type Ask } from './Overlay'
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
-import { Check, RefreshCw, X, Upload, Music2, Plus } from 'lucide-react'
-import type { Project, Asset, Config, Entry, Job, Review, Shot } from '../studio/types'
+import { Check, RefreshCw, Upload, Music2, Plus } from 'lucide-react'
+import type { Project, Asset, LibraryItem, Config, Entry, Job, Review, Shot } from '../studio/types'
 export type State = {
+  films: LibraryItem[]
   projects: Pick<Project, 'id' | 'title' | 'ratio'>[]
   project: Project | null
   config: Config
@@ -9,8 +11,12 @@ export type State = {
   audit: Entry[]
   jobs: Job[]
 }
-export type Page = '剧本' | '分镜' | '素材库' | '剪辑'
+export type Page = '剧本' | '分镜' | '素材准备' | '视频生成' | '剪辑' | '作品库'
 export type Panel =
+  | '素材库'
+  | '镜头备注'
+  | '编辑分镜'
+  | '角色音色'
   | '新建项目'
   | '环境中心'
   | '工作目录'
@@ -24,6 +30,7 @@ export type Panel =
   | '经验库'
   | ''
 export type Context = {
+  ask: Ask
   state: State
   p: Project
   s: Shot
@@ -74,22 +81,9 @@ export function Modal({
 }) {
   const { show } = useStudio()
   return (
-    <div
-      className="shade"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) show('')
-      }}
-    >
-      <div role="dialog" aria-label={title} className={'dialog ' + (wide ? 'wide' : '')}>
-        <header>
-          <h2>{title}</h2>
-          <button className="icon" title="关闭" onClick={() => show('')}>
-            <X />
-          </button>
-        </header>
-        <div className="body">{children}</div>
-      </div>
-    </div>
+    <Overlay title={title} wide={wide} onClose={() => show('')}>
+      {children}
+    </Overlay>
   )
 }
 export const status = { pending: '待审核', approved: '已通过', changes: '需修改' }
@@ -226,10 +220,11 @@ export function UploadButton({
   )
 }
 export function Add() {
-  const { p, act, select, go } = useStudio()
+  const { p, act, select, go, show } = useStudio()
   return (
     <button
-      title="添加镜头"
+      data-hint="添加镜头"
+      aria-label="添加镜头"
       className="icon"
       onClick={async () => {
         const r = await act('add_shot', {
@@ -238,7 +233,8 @@ export function Add() {
         })
         if (r) {
           select(r.shot)
-          go('剪辑')
+          go('分镜')
+          show('编辑分镜')
         }
       }}
     >
