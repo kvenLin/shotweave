@@ -2,7 +2,6 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { prefs, findProject, ensure, guard, cfg, home, save, jobs, now, id, log, commit } from './base'
 import { generate, recipe } from './tela'
-import { bindingOf, refsFor } from './prep'
 import { assess } from './assessment'
 import { install } from './environment'
 import { ingest, enhance, render } from './media'
@@ -46,7 +45,7 @@ export function addMedia(p: Project, a: Asset, s?: Shot, select = true) {
 }
 export function enqueue(
   actor: Actor,
-  action: Action,
+  action: Exclude<Action, 'image'>,
   p: Project | undefined,
   s: Shot | undefined,
   opts: any,
@@ -54,14 +53,7 @@ export function enqueue(
   const pid = p?.id || '',
     sid = s?.id || ''
   guard(
-    !jobs.some(
-      (j) =>
-        pending(j) &&
-        j.shot === sid &&
-        j.project === pid &&
-        j.action === action &&
-        (action !== 'image' || (j.recipe.target || 'reference') === (opts.target || 'reference')),
-    ),
+    !jobs.some((j) => pending(j) && j.shot === sid && j.project === pid && j.action === action),
     '同一任务正在排队',
   )
   let spec: any = { ...opts }
@@ -78,16 +70,15 @@ export function enqueue(
       spec = { take: s.take, strength: opts.strength }
     } else {
       const rejected = s.refs.some((a) => asset(p, a)?.review === 'changes')
-      guard(action === 'image' || !rejected, '存在退回的参考素材，请先换掉它')
+      guard(!rejected, '存在退回的参考素材，请先换掉它')
       spec = {
-        ...recipe(p, s, action === 'image', opts.quality, opts),
+        ...recipe(p, s, opts.quality, opts),
         fingerprint: assess(p, s).fingerprint,
       }
     }
   }
   const title =
     {
-      image: opts.target === 'last' ? '生成尾帧' : opts.target === 'first' ? '生成首帧' : '生成参考图',
       video: '生成视频',
       enhance: '超分',
       install: '环境安装',
@@ -169,6 +160,7 @@ export async function pump() {
         p.exports.unshift(output)
         j.result = output.id
       } else {
+        guard(j.action !== 'image', '图片由接入的 AI 领取，请重新登记生图任务')
         const s = p.shots.find((s) => s.id === j.shot)
         guard(s, '镜头已移除')
         const initial = JSON.stringify(s)
@@ -182,28 +174,12 @@ export async function pump() {
         signal.throwIfAborted()
         a.name = j.title + ' · ' + (s.takes.length + s.images.length + 1)
         a.recipe = j.recipe.prompt
-        a.target = j.recipe.target
         a.seed = j.recipe.seed
         a.parent = j.recipe.take
         const latest = p.shots.find((s) => s.id === j.shot)
         const unchanged =
           latest && (!j.recipe.fingerprint || assess(p, latest).fingerprint === j.recipe.fingerprint)
         addMedia(p, a, latest, !!unchanged && !!latest && JSON.stringify(latest) === initial && !latest.take)
-        if (
-          latest &&
-          unchanged &&
-          !latest.take &&
-          a.kind === 'image' &&
-          (a.target === 'first' || a.target === 'last')
-        ) {
-          const binding = bindingOf(p, latest)
-          if (!binding[a.target] && refsFor('reference', binding).length < 9) {
-            binding[a.target] = a.id
-            latest.binding = binding
-            if (latest.mode === 'text') latest.mode = 'frames'
-            latest.refs = refsFor(latest.mode, binding)
-          }
-        }
         j.result = a.id
       }
       commit(p)

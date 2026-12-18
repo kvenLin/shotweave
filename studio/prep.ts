@@ -42,7 +42,7 @@ export function ordered(s: Shot, b: Binding, cast: Voice[] = []): Binding {
   const linked = names.map((role, i) => {
     const previous = b.voices[i]
     const named = b.voices.find((v) => v.role === role) || cast.find((v) => v.role === role)
-    if (named) return named
+    if (named) return { role, audio: named.audio }
     if (previous && /^角色 \d+$/.test(previous.role) && !names.includes(previous.role))
       return { role, audio: previous.audio }
     return { role, audio: '' }
@@ -73,13 +73,14 @@ export function voiceFor(p: Project, s: Shot) {
 export function assetFilter(
   p: Project,
   list: Asset[],
-  opts: { query?: string; kind?: string; shot?: string; review?: string },
+  opts: { query?: string; kind?: string; shot?: string; review?: string; archived?: boolean },
 ) {
   const shot = p.shots.find((x) => x.id === opts.shot)
   const ids = shot ? new Set(linked(p, shot)) : null
   const term = opts.query?.toLowerCase().trim()
   return list.filter(
     (a) =>
+      !!a.archived === !!opts.archived &&
       (!opts.shot || ids?.has(a.id)) &&
       (!opts.kind || a.kind === opts.kind) &&
       (!opts.review || a.review === opts.review) &&
@@ -88,10 +89,37 @@ export function assetFilter(
           a.name,
           a.note,
           a.target === 'first' ? '首帧' : a.target === 'last' ? '尾帧' : '',
-          ...(p.cast?.filter((v) => v.audio === a.id).map((v) => v.role) ?? []),
+          a.role,
+          ...(p.cast?.filter((v) => v.audio === a.id || v.portrait === a.id).map((v) => v.role) ?? []),
         ]
           .join(' ')
           .toLowerCase()
           .includes(term)),
   )
 }
+
+export function confirmedVoices(p: Project) {
+  return (p.cast || []).filter((c) => c.voiceConfirmed).map(({ role, audio }) => ({ role, audio }))
+}
+export function castFor(p: Project, s?: Shot) {
+  const names =
+    s && new Set([...speakers(s), ...bindingOf(p, s).voices.map((v) => v.role), ...(s.roles || [])])
+  return (p.cast || [])
+    .filter((c) => !names || names.has(c.role))
+    .map((c) => {
+      const ref = (id?: string) => {
+        const a = asset(p, id || '')
+        return a && a.review !== 'changes' && !a.archived ? { id: a.id, name: a.name, kind: a.kind } : null
+      }
+      return {
+        role: c.role,
+        description: c.description || '',
+        portrait: c.portraitConfirmed ? ref(c.portrait) : null,
+        voice: c.voiceConfirmed ? ref(c.audio) : null,
+      }
+    })
+}
+export const activeImageTasks = (p: Project) =>
+  (p.imageTasks || []).filter((t) => t.state === 'pending' || t.state === 'claimed')
+export const availableImageTask = (t: NonNullable<Project['imageTasks']>[number]) =>
+  t.state === 'pending' || (t.state === 'claimed' && (t.expires || 0) <= Date.now())

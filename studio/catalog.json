@@ -72,14 +72,6 @@
     "sha256": "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"
   },
   {
-    "id": "still",
-    "name": "Ostris · 图片 VAE",
-    "repo": "ostris/ostris_h3_image_vae",
-    "file": "ostris_h3_image_vae_fp16.safetensors",
-    "size": 1168505512,
-    "sha256": "4df6e2d4f36682c1c3c61bb11fcf862467a1ac261033cd520ec9a873d73a029c"
-  },
-  {
     "id": "sr",
     "name": "Real-ESRGAN · x2plus",
     "repo": "",

@@ -4,6 +4,8 @@ import { spawn } from 'node:child_process'
 import { z } from 'zod'
 import {
   cfg,
+  collection,
+  shelf,
   configFile,
   commit,
   dirOf,
@@ -26,11 +28,34 @@ import {
 import { inputs, tools, uiOnly, type ToolName } from './contracts'
 import { asset, blocks, newShot, type Project, type Shot, type Actor, type Scope } from './types'
 import { compose, guide, draft, authorBrief } from './prompts'
-import { bindingOf, ordered, refsFor, assetFilter } from './prep'
+import {
+  bindingOf,
+  ordered,
+  refsFor,
+  assetFilter,
+  castFor,
+  confirmedVoices,
+  activeImageTasks,
+  availableImageTask,
+} from './prep'
+import { setCast, transfer, unconfirm } from './characters'
+import {
+  requestImage,
+  taskList,
+  claim,
+  manage,
+  verify,
+  imageTask,
+  readResult,
+  finish,
+  inbox,
+  imageInstructions,
+} from './images'
+import { setTimeout as wait } from 'node:timers/promises'
 import { assess, context, stillPlan } from './assessment'
 import { diagnostics, plan } from './environment'
 import { bridgeInfo } from './tela'
-import { ingest, still } from './media'
+import { ingest, still, listen } from './media'
 import { library, filmFile } from './films'
 import { enqueue, choose, taskView, pending, cancel, pump, addMedia } from './queue'
 
@@ -50,9 +75,6 @@ Add-Type -AssemblyName System.Windows.Forms
 $dlg=New-Object System.Windows.Forms.FolderBrowserDialog
 if ($dlg.ShowDialog() -eq 'OK'){Write-Output $dlg.SelectedPath}
 $dlg.Dispose()`
-function inbox(p: Project) {
-  return ensure(path.join(dirOf(p.id), 'inbox'))
-}
 const summaries = (agent = false) =>
   [...projects.values()]
     .filter((p) => !agent || ((!cfg.activeOnly || p.id === prefs.active) && p.rights.includes('read')))
@@ -67,6 +89,7 @@ const summaries = (agent = false) =>
 export function state() {
   return {
     projects: summaries(),
+    shelf,
     films: library([...projects.values()]),
     project: projects.get(prefs.active) || null,
     config: cfg,
@@ -106,7 +129,10 @@ function refCheck(p: Project, s: Shot) {
     s.refs = refsFor(s.mode, b)
   }
   guard(s.refs.length <= 9, '单镜最多发送 9 份参考素材')
-  guard(s.refs.every((x) => asset(p, x)) && new Set(s.refs).size === s.refs.length, '参考素材不存在或有重复')
+  guard(
+    s.refs.every((x) => asset(p, x) && !asset(p, x)?.archived) && new Set(s.refs).size === s.refs.length,
+    '参考素材不存在、已归档或有重复',
+  )
 }
 const mkShot = (v: any): Shot => ({ ...structuredClone(newShot), ...inputs.parse(v), id: id() }) as Shot
 function newProject(a: any) {
@@ -168,7 +194,7 @@ async function author(p: Project, shot?: Shot) {
 }
 function checkRev(p: Project, revision?: number) {
   guard(
-    projects.get(p.id) === p && (revision === undefined || p.rev === revision),
+    collection(p.id) === p && (revision === undefined || p.rev === revision),
     '项目已更新，请核对最新内容后再保存',
   )
 }
@@ -182,7 +208,51 @@ export async function importMedia(p: Project, file: string, name: string, sid?: 
   log(agent ? 'agent' : 'human', '导入素材', a.name, p.id)
   return a
 }
-export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw: unknown): Promise<unknown> {
+const receiving = new Set<string>()
+export async function returnPicture(current: Project, task: string, args: any, upload?: string) {
+  const check = () => {
+    checkRev(current)
+    const t = imageTask(current, task)
+    if (upload) guard(t.state === 'pending' || t.state === 'failed' || t.state === 'claimed', '任务已结束')
+    else {
+      auth('generate', current)
+      verify(t, args.lease)
+    }
+    return t
+  }
+  check()
+  guard(!receiving.has(task), '该任务正在回填，请稍后查看')
+  receiving.add(task)
+  const folder = dirOf(current.id)
+  try {
+    const picture = await readResult(current, args, upload)
+    let result
+    try {
+      const t = check()
+      result = finish(current, t, picture, args, !!upload)
+    } catch (error) {
+      // An approval may have been revoked while FFmpeg was reading this return.
+      // Only discard the unregistered copies created by this call.
+      for (const rel of [picture.file, picture.thumbnail]) {
+        const file = path.join(folder, rel)
+        if (path.parse(file).name === picture.id && fs.existsSync(file) && under(file, folder))
+          fs.unlinkSync(file)
+      }
+      throw error
+    }
+    commit(current)
+    log(upload ? 'human' : 'agent', '图片回填', picture.name, current.id)
+    return { ...result, revision: current.rev }
+  } finally {
+    receiving.delete(task)
+  }
+}
+export async function invoke(
+  actor: Exclude<Actor, 'worker'>,
+  name: string,
+  raw: unknown,
+  client = '',
+): Promise<unknown> {
   const agent = actor === 'agent'
   const tool = Object.hasOwn(tools, name) && tools[name as ToolName]
   const schema = tool
@@ -302,9 +372,62 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       setTimeout(() => process.exit(), 300)
       return true
   }
-  const current = findProject(a.project)
+  const current = agent ? findProject(a.project) : collection(a.project)
   if (agent && tool) auth(tool.scope, current)
   checkRev(current, a.revision)
+  if (name === 'import_global' || name === 'publish_global') {
+    const exporting = name === 'publish_global'
+    if (agent) guard(current.shareGlobal && !exporting, '本项目尚未授权读取全局库')
+    const from = exporting ? current : shelf,
+      to = exporting ? shelf : current
+    const dest = structuredClone(to),
+      sourceRev = from.rev
+    const result = await transfer(from, dest, a)
+    checkRev(from, sourceRev)
+    checkRev(to, dest.rev)
+    if (agent) {
+      auth('write', current)
+      guard(current.shareGlobal, '授权已撤销')
+    }
+    Object.assign(to, dest)
+    commit(to)
+    log(actor, name, a.role || result.asset?.name || '', current.id)
+    return { ...result, revision: to.rev }
+  }
+  if (name === 'search_global_assets') {
+    guard(current.shareGlobal, '本项目尚未授权读取全局库')
+    const list = assetFilter(shelf, shelf.assets, a)
+    return {
+      cast: castFor(shelf).filter((c) => !a.query || c.role.includes(a.query)),
+      total: list.length,
+      items: list
+        .slice(a.offset, a.offset + 50)
+        .map(({ id, name, kind, review }) => ({ id, name, kind, review })),
+    }
+  }
+  if (name === 'get_cast') {
+    const shot = current.shots.find((s) => s.id === a.shot)
+    guard(!a.shot || shot, '镜头不存在')
+    return {
+      characters: castFor(current, shot),
+      binding: shot && bindingOf(current, shot),
+      sentRefs: shot?.refs,
+      globalAvailable: !!current.shareGlobal,
+    }
+  }
+  if (name === 'list_image_tasks') {
+    const deadline = Date.now() + a.waitSeconds * 1000
+    while (Date.now() < deadline && !activeImageTasks(current).some(availableImageTask)) {
+      await wait(400)
+      checkRev(current)
+      if (agent) auth('read', current)
+    }
+    return { tasks: taskList(current, a.all), instructions: imageInstructions }
+  }
+  if (name === 'complete_image_task') {
+    guard(agent, '请通过生图任务的手动回填入口上传图片')
+    return returnPicture(current, a.task, a)
+  }
   if (name === 'switch_project') {
     activate(current.id)
     return true
@@ -324,8 +447,12 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       shots: shots.map((s) => context(current, s)),
     }
   }
-  if (name === 'inspect_frame') {
-    const frame = await still(current, a.asset, a.time)
+  if (name === 'inspect_frame' || name === 'inspect_voice') {
+    const frame =
+      name === 'inspect_voice'
+        ? await listen(current, a.asset, a.time, a.seconds)
+        : await still(current, a.asset, a.time)
+    checkRev(current)
     if (agent) auth('read', current)
     return frame
   }
@@ -335,8 +462,17 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
         .filter((n) => !n.closed)
         .map((n) => ({ ...n, shot: s.id, index: index + 1, title: s.title, needsAnswer: !n.answer })),
     )
-    if (a.requestsOnly) return { revision: current.rev, requests, feedback: current.scriptNote }
+    const images = {
+      imageTasks: taskList(current),
+      cast: castFor(current),
+      imageInstructions,
+      assetFeedback: current.assets
+        .filter((a) => !a.archived && a.review === 'changes')
+        .map(({ id, name, note, kind }) => ({ id, name, note, kind })),
+    }
+    if (a.requestsOnly) return { revision: current.rev, requests, feedback: current.scriptNote, ...images }
     return {
+      ...images,
       revision: current.rev,
       requests,
       assessments: current.shots.map((s) => assess(current, s)).filter((x) => x.attention || x.stale),
@@ -348,7 +484,9 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       guide,
       authorBrief,
       shots: current.shots.filter((s) => s.review !== 'approved' || s.requests?.some((n) => !n.closed)),
-      assets: current.assets.map(({ id, kind, name, review, note }) => ({ id, kind, name, review, note })),
+      assets: current.assets
+        .filter((a) => !a.archived)
+        .map(({ id, kind, name, review, note }) => ({ id, kind, name, review, note })),
     }
   }
   if (name === 'attach_media') {
@@ -372,7 +510,58 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
   const s = p.shots.find((s) => s.id === a.shot)!
   if (a.shot) guard(s, '镜头不存在')
   let result = s?.id
+  let extra: object = {}
   switch (name) {
+    case 'manage_asset': {
+      const item = asset(p, a.asset)
+      guard(item, '素材不存在')
+      if (a.name) item.name = a.name
+      if (a.archived !== undefined) {
+        if (a.archived) {
+          guard(
+            !p.cast?.some((c) => c.portrait === item.id || c.audio === item.id),
+            '请先从角色资料中解除关联',
+          )
+          guard(!activeImageTasks(p).some((t) => t.source === item.id), '该素材有未完成的生图任务')
+          guard(
+            p.music !== item.id &&
+              !p.shots.some(
+                (v) => v.take === item.id || refsFor('reference', bindingOf(p, v)).includes(item.id),
+              ),
+            '素材正在镜头或配乐中使用，请先解除绑定',
+          )
+        }
+        item.archived = a.archived
+      }
+      break
+    }
+    case 'request_image':
+      extra = { task: requestImage(p, a), instructions: imageInstructions }
+      break
+    case 'claim_image_task':
+      extra = claim(
+        p,
+        imageTask(p, a.task),
+        a.provider || (/codex/i.test(client) ? 'codex_imagegen' : 'client_api'),
+      )
+      break
+    case 'heartbeat_image_task':
+    case 'fail_image_task': {
+      const task = imageTask(p, a.task)
+      verify(task, a.lease)
+      extra = manage(task, name === 'fail_image_task' ? 'fail' : 'extend', a.message)
+      break
+    }
+    case 'manage_image_task': {
+      const task = imageTask(p, a.task)
+      if (a.action === 'retry') {
+        guard(!task.shot || p.shots.some((s) => s.id === task.shot), '原镜头已移除')
+        const note = p.shots.find((s) => s.id === task.shot)?.requests?.find((n) => n.id === task.request)
+        if (note) note.closed = false
+      }
+      extra = manage(task, a.action)
+      break
+    }
     case 'edit_film': {
       const film = p.exports.find((v) => v.id === a.film)
       guard(film, '作品不存在')
@@ -390,13 +579,17 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       }
       break
     }
+    case 'save_characters':
     case 'set_cast': {
-      checkVoices(p, a.cast)
-      p.cast = a.cast
+      setCast(p, a.cast, name === 'save_characters')
+      const candidates = confirmedVoices(p)
       if (a.apply)
         for (const item of p.shots) {
           const b = bindingOf(p, item)
-          const voices = b.voices.map((v) => (v.audio ? v : (p.cast?.find((c) => c.role === v.role) ?? v)))
+          const voices = b.voices.map((v) => ({
+            role: v.role,
+            audio: v.audio || candidates.find((c) => c.role === v.role)?.audio || '',
+          }))
           if (voices.some((v, i) => v.audio !== b.voices[i].audio)) {
             item.binding = { ...b, voices }
             if (item.mode === 'text') item.mode = 'reference'
@@ -410,8 +603,14 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       guard(s || a.area === 'assessment', '请指定镜头')
       for (const item of s ? [s] : p.shots) {
         const tasks = (item.requests ??= [])
-        if (!tasks.some((v) => !v.closed && !v.answer && v.area === a.area && v.body === a.body))
-          tasks.unshift({ id: id(), area: a.area, body: a.body, at: now() })
+        let note = tasks.find((v) => !v.closed && !v.answer && v.area === a.area && v.body === a.body)
+        if (!note) {
+          note = { id: id(), area: a.area, body: a.body, at: now() }
+          tasks.unshift(note)
+        }
+        if ((a.image ?? true) && ['first', 'last', 'reference'].includes(a.area)) {
+          extra = { task: requestImage(p, { shot: item.id, request: note.id, target: a.area, note: a.body }) }
+        }
       }
       break
     }
@@ -419,8 +618,10 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
     case 'close_note': {
       const note = s.requests?.find((n) => n.id === a.request)
       guard(note, '此条意见不存在')
-      if (name === 'close_note') note.closed = a.closed
-      else {
+      if (name === 'close_note') {
+        note.closed = a.closed
+        if (a.closed) for (const t of activeImageTasks(p)) if (t.request === note.id) manage(t, 'cancel')
+      } else {
         guard(!note.closed, '此条意见已经关闭')
         note.answer = a.answer
       }
@@ -435,14 +636,15 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
     }
     case 'inspect_prompt':
       return a.image || a.target
-        ? { ...stillPlan(p, s, a.target), guide }
-        : { ...compose(p, s), guide, refs: s.refs, checks: assess(p, s) }
+        ? { ...stillPlan(p, s, a.target), imageInstructions }
+        : { ...compose(p, s), guide, refs: s.refs, cast: castFor(p, s), checks: assess(p, s) }
     case 'generate_shot':
       return { job: enqueue(actor, a.kind, p, s, a) }
     case 'export_film':
       return { job: enqueue(actor, 'export', p, undefined, a) }
     case 'rights':
       p.rights = a.rights
+      if (a.shareGlobal !== undefined) p.shareGlobal = a.shareGlobal
       break
     case 'review': {
       if (s) {
@@ -459,6 +661,39 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
         guard(media, '素材不存在')
         media.review = a.decision
         media.note = a.note
+        if (a.decision !== 'approved') unconfirm(p, media.id)
+        if (a.redraw) {
+          guard(
+            p.id !== 'global' && media.kind === 'image' && a.decision === 'changes',
+            '仅项目内退回的图片支持重画',
+          )
+          const body = a.note.trim()
+          guard(body && body.length <= 2400, '请在 2400 字内说明改图要求')
+          const parent = p.imageTasks?.find((t) => t.result === media.id)
+          const shot = p.shots.find((v) => v.id === (a.sourceShot || parent?.shot))
+          const b = shot && bindingOf(p, shot)
+          const role = p.cast?.find((c) => c.portrait === media.id || c.role === media.role)?.role
+          const target = role
+            ? 'portrait'
+            : !shot
+              ? 'reference'
+              : b?.first === media.id
+                ? 'first'
+                : b?.last === media.id
+                  ? 'last'
+                  : media.target === 'first' || media.target === 'last'
+                    ? media.target
+                    : 'reference'
+          extra = {
+            task: requestImage(p, {
+              shot: role ? undefined : shot?.id,
+              role,
+              target,
+              source: media.id,
+              note: body,
+            }),
+          }
+        }
         if (media.review !== 'approved')
           for (const shot of p.shots) if (shot.take === media.id) shot.review = 'pending'
       } else {
@@ -490,7 +725,7 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
           }
         : mkShot(a.values)
       if (!s && !next.refs.length && !next.binding && p.cast?.length) {
-        const b = ordered(next, { first: '', last: '', extras: [], voices: [] }, p.cast)
+        const b = ordered(next, { first: '', last: '', extras: [], voices: [] }, confirmedVoices(p))
         if (b.voices.some((v) => v.audio)) {
           next.binding = b
           if (!a.values.mode) next.mode = 'reference'
@@ -503,6 +738,7 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       break
     }
     case 'remove_shot':
+      guard(!activeImageTasks(p).some((t) => t.shot === s.id), '请先取消本镜的生图任务')
       guard(!jobs.some((j) => pending(j) && j.shot === s.id), '该镜头仍有任务')
       p.shots = p.shots.filter((x) => x !== s)
       p.scriptReview = 'pending'
@@ -527,14 +763,14 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
         s.binding = bindingOf(p, s)
       Object.assign(s, a.values)
       if (!s.binding && a.values.dialogue !== undefined && !a.values.refs && p.cast?.length) {
-        const b = ordered(s, { first: '', last: '', extras: [], voices: [] }, p.cast)
+        const b = ordered(s, { first: '', last: '', extras: [], voices: [] }, confirmedVoices(p))
         if (b.voices.some((v) => v.audio)) {
           s.binding = b
           if (!a.values.mode && s.mode === 'text') s.mode = 'reference'
         }
       }
       if (s.binding && !a.values.binding && a.values.dialogue !== undefined)
-        s.binding = ordered(s, s.binding, p.cast)
+        s.binding = ordered(s, s.binding, confirmedVoices(p))
       refCheck(p, s)
       s.review = 'pending'
       break
@@ -551,7 +787,7 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       break
     }
     case 'prompt_assist': {
-      if (a.task !== 'rewrite') return compose(p, s, a.task === 'image')
+      if (a.task !== 'rewrite') return a.task === 'image' ? stillPlan(p, s) : compose(p, s)
       s.english = z
         .string()
         .trim()
@@ -563,6 +799,7 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
       break
     }
     case 'compose_script': {
+      guard(!activeImageTasks(p).some((t) => t.shot), '请先完成或取消分镜生图任务')
       const r = a.api ? await author(p) : null
       const plan = r
         ? z
@@ -599,5 +836,5 @@ export async function invoke(actor: Exclude<Actor, 'worker'>, name: string, raw:
   Object.assign(current, p)
   commit(current)
   log(actor, name, (s ? s.title : p.title) + (a.decision ? ' · ' + a.decision : ''), p.id)
-  return { revision: current.rev, shot: result }
+  return { revision: current.rev, shot: result, ...extra }
 }

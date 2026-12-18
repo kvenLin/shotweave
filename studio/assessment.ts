@@ -1,31 +1,35 @@
 import { asset, type Project, type Shot, type Target } from './types'
 import { compose } from './prompts'
-import { bindingOf, linesOf, speakers, voiceFor } from './prep'
+import { bindingOf, linesOf, speakers, voiceFor, castFor } from './prep'
 
 export function stillPlan(p: Project, s: Shot, target: Target = 'reference') {
   const b = bindingOf(p, s)
-  const refs = [
-    ...new Set([
-      ...(target === 'last' ? [b.first] : []),
-      ...b.extras,
-      ...(target === 'reference' ? [b.first] : []),
-    ]),
-  ].filter((id) => {
-    const a = asset(p, id)
-    return a?.kind === 'image' && a.review !== 'changes'
-  })
-  const base = compose(p, { ...s, mode: 'reference', refs }, true)
-  const ending =
-    target === 'last'
-      ? 'One cinematic still at the END of the action. Show the resolved pose, preserving camera axis, identity and lighting for the next cut.'
-      : target === 'first'
-        ? 'One cinematic still just BEFORE the main action. Hold the neutral starting gesture, before anyone reacts.'
-        : 'One clean visual reference for the scene, readable silhouette and lighting.'
-  return {
-    ...base,
-    refs,
-    prompt: base.prompt.replace('One cinematic still just BEFORE the main action.', ending),
-  }
+  const cast = castFor(p, s)
+  const refs = [...new Set([...cast.map((c) => c.portrait?.id || ''), b.first, b.last, ...b.extras])].filter(
+    (id) => {
+      const a = asset(p, id)
+      return a?.kind === 'image' && !a.archived && a.review !== 'changes'
+    },
+  )
+  const purpose = {
+    first: '首帧。动作发生之前，人物还没有提前做出反应。',
+    last: '尾帧。动作已经完成，保留自然停顿，注意与下一镜衔接。',
+    reference: '场景或人物参考图。明确轮廓、构图与光线。',
+  }[target]
+  const prompt = [
+    p.ratio + ' · ' + s.style + ' · ' + purpose,
+    p.look,
+    s.description || s.english,
+    s.notes,
+    ...cast.map(
+      (c) =>
+        c.role + (c.portrait ? '（沿用已确认定妆照）' : '') + (c.description ? '，' + c.description : ''),
+    ),
+    '保持人物身份、镜头轴线和光线连续。眼神和手势自然，不在画面中写台词或标注。',
+  ]
+    .filter(Boolean)
+    .join('\n')
+  return { refs, cast, prompt, warn: [] as string[], engine: 'client_image_tool' }
 }
 
 function fingerprint(input: unknown) {
@@ -58,6 +62,13 @@ export function assess(p: Project, s: Shot) {
     errors: string[] = []
   const action = s.description + ' ' + s.english
   const names = speakers(s)
+  for (const c of castFor(p, s)) {
+    const actual = b.voices.find((v) => v.role === c.role)?.audio
+    if (c.voice && actual && c.voice.id !== actual)
+      issues.push(c.role + ' 使用了单镜音色，与已确认音色不同。')
+    if (c.portrait && s.mode === 'reference' && !s.refs.includes(c.portrait.id))
+      issues.push(c.role + ' 已确认定妆照，尚未加入本镜参考。')
+  }
   const missed = lines.filter((l) => compact(l.text) && !script.includes(compact(l.text)))
   if (!script) issues.push('剧本尚未填写，暂时无法核对台词。')
   else if (missed.length)
@@ -149,6 +160,8 @@ export function assess(p: Project, s: Shot) {
     s.prompt,
     s.notes,
     b,
+    s.roles,
+    castFor(p, s),
     s.refs.map((id) => asset(p, id)?.review),
   ])
   const assessment = s.assessment?.fingerprint === hash ? s.assessment : undefined
@@ -186,6 +199,7 @@ export function context(p: Project, s: Shot) {
     previous: snippet(p.shots[check.index - 2]),
     next: snippet(p.shots[check.index]),
     binding: bindingOf(p, s),
+    cast: castFor(p, s),
     voices: voiceFor(p, s),
     sentRefs: s.refs,
   }

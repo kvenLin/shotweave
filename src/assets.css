@@ -1,0 +1,275 @@
+.dialog.wide:has(.shelf-head),
+.dialog.wide:has(.image-jobs) {
+  width: min(95vw, 930px);
+}
+.shelf-head .filters {
+  width: auto;
+  display: flex;
+  gap: 3px;
+  padding: 4px;
+}
+.shelf-head .filters button {
+  padding: 0 16px;
+}
+.shelf-about {
+  display: block;
+  margin-top: -4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--edge);
+}
+.dialog .library-grid {
+  grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
+  max-height: 48vh;
+}
+.dialog .library-grid:empty {
+  display: none;
+}
+.image-path,
+.desk-banner,
+.casting {
+  background: linear-gradient(108deg, #1b3430, #20272b 70%);
+  border: 1px solid #304b44;
+  border-radius: 12px;
+  padding: 15px 18px;
+}
+.image-path {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.image-path > svg {
+  color: var(--green);
+}
+.image-path div {
+  flex: 1;
+}
+.image-path small {
+  display: block;
+  color: #b1c1bd;
+  margin-top: 3px;
+}
+.desk-banner h3,
+.verified,
+.task-state.returned {
+  color: var(--green);
+}
+.desk-banner p,
+.desk-banner summary {
+  font-size: 13px;
+  color: #c9d3d2;
+  margin-top: 8px;
+}
+.desk-banner pre {
+  max-height: 120px;
+  overflow: auto;
+}
+.image-jobs,
+.character-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.image-job,
+.character-item {
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
+  background: var(--subtle);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 14px;
+}
+.image-job .grow,
+.character-item .grow {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+.image-job p,
+.character-item p {
+  color: #bdc0c8;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.image-job p {
+  max-height: 110px;
+  overflow: auto;
+}
+.job-picture,
+.person-photo {
+  width: 102px;
+  min-height: 96px;
+  align-self: stretch;
+  overflow: hidden;
+  padding: 0;
+  background: #0e1013;
+  color: #677376;
+  position: relative;
+  border-radius: 9px;
+}
+.job-picture:disabled {
+  opacity: 1;
+}
+.job-picture img,
+.person-photo img {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+}
+.job-picture svg,
+.person-photo svg {
+  height: 26px;
+  width: 26px;
+}
+.task-state,
+.verified,
+.unset {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+  background: #2c3035;
+  color: #b6bcc6;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+.task-state.pending,
+.task-state.failed {
+  color: #f5c787;
+  background: #3b3027;
+}
+.task-state.claimed {
+  color: #b5cbff;
+  background: #29344e;
+}
+.task-state.returned,
+.verified {
+  background: #203c34;
+  color: #8be8c9;
+}
+.task-state svg {
+  width: 13px;
+  height: 13px;
+}
+.character-item .person-photo {
+  width: 116px;
+  min-height: 132px;
+}
+.voice-sample {
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.char-edit {
+  display: grid;
+  grid-template-columns: minmax(145px, 32%) minmax(0, 1fr);
+  gap: 22px;
+}
+.char-edit > div {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.char-edit .person-photo {
+  min-height: 200px;
+  width: 100%;
+  flex: 1;
+  flex-direction: column;
+  border: 1px dashed #424950;
+  color: var(--muted);
+}
+.char-edit .person-photo img {
+  object-fit: contain;
+}
+.char-edit .switch {
+  justify-content: flex-start;
+}
+.ref-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  align-items: stretch;
+}
+.ref-strip span,
+.ref-strip button {
+  display: flex;
+  flex-direction: column;
+  width: 100px;
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 11px;
+  gap: 5px;
+  flex-shrink: 0;
+  align-items: start;
+  padding: 0;
+}
+.ref-strip img {
+  width: 100px;
+  height: 78px;
+  border-radius: 7px;
+  object-fit: cover;
+}
+.casting {
+  background: #17191d;
+  border-color: var(--edge);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px;
+}
+.casting .role-chip {
+  border: 1px solid var(--edge);
+  border-radius: 100px;
+  padding: 4px 12px 4px 7px;
+  line-height: 24px;
+}
+.casting .role-chip:disabled {
+  opacity: 1;
+}
+.casting .role-chip.on {
+  color: var(--green);
+  background: #21352f;
+  border-color: #396356;
+}
+.role-chip img {
+  width: 26px;
+  height: 26px;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.role-chip svg {
+  width: 14px;
+  height: 14px;
+}
+@media (max-width: 1290px) {
+  .bar .actions {
+    gap: 4px;
+  }
+  .bar .actions .primary {
+    padding: 0 10px;
+  }
+  .bar .logo span {
+    display: none;
+  }
+}
+@media (max-width: 750px) {
+  .shelf-head,
+  .library-tools,
+  .image-job .row,
+  .character-item .row {
+    flex-wrap: wrap;
+  }
+  .job-picture,
+  .character-item .person-photo {
+    width: 72px;
+  }
+  .char-edit {
+    grid-template-columns: 1fr;
+  }
+}

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { useStudio, Field, Modal, Empty } from './ui'
 import { CopyText } from './Generator'
+import { ImageLink } from './ImageDesk'
 import { blocks, type Config, type Scope } from '../studio/types'
 import type { diagnostics } from '../studio/environment'
 import type { bridgeInfo } from '../studio/tela'
@@ -24,7 +25,6 @@ const setup = ['环境中心', '工作目录', 'AI 接入'] as const
 const titles = {
   ffmpeg: 'FFmpeg 8.0.1 · 媒体处理',
   ref: '多参考视频 · INT4',
-  image: '图片生成 · Ref2VA',
   fl: '首尾帧 / 文生 · INT4',
   nv: '首尾帧 / 文生 · NVFP4',
   int8: '首尾帧 / 文生 · INT8',
@@ -48,6 +48,7 @@ export function Settings() {
   const [c, set] = useState<Config>(state.config)
   const [diag, info] = useState<Info>()
   const [rights, permit] = useState<Scope[]>(p?.rights || [])
+  const [shareGlobal, share] = useState(!!p?.shareGlobal)
   const [profile, choose] = useState<keyof typeof titles>(c.profile as keyof typeof titles)
   const plan = diag?.plans.find((x) => x.profile === profile)
   const [loading, busy] = useState(false)
@@ -67,8 +68,8 @@ export function Settings() {
     if (Object.keys(updates).length && !(await act('config', updates, '设置已保存'))) return false
     if (
       p &&
-      JSON.stringify(p.rights) !== JSON.stringify(rights) &&
-      !(await act('rights', { project: p.id, rights }, '权限已更新'))
+      (JSON.stringify(p.rights) !== JSON.stringify(rights) || shareGlobal !== !!p.shareGlobal) &&
+      !(await act('rights', { project: p.id, rights, shareGlobal }, '权限已更新'))
     )
       return false
     return true
@@ -180,7 +181,7 @@ export function Settings() {
               <input type="number" value={c.port} onChange={(e) => change('port', +e.target.value)} />
             </Field>
           </div>
-          <small>MCP 沿用 Tela 预设的显存预算。生图使用 CLI。NVFP4 建议使用 Blackwell 显卡。</small>
+          <small>MCP 沿用 Tela 预设的显存预算。图片由接入的 AI 生成。NVFP4 建议使用 Blackwell 显卡。</small>
           <h3>03　下载或校验所需文件</h3>
           <select aria-label="安装版本" value={profile} onChange={(e) => choose(e.target.value as any)}>
             {Object.entries(titles).map(([k, title]) => (
@@ -283,6 +284,14 @@ export function Settings() {
                   </label>
                 ))}
               </div>
+              <label className="switch">
+                <input type="checkbox" checked={shareGlobal} onChange={(e) => share(e.target.checked)} />
+                允许此项目的 AI 查询全局素材与角色，有编辑权限时可复制到项目
+              </label>
+              <small>
+                生图由接入的 AI 领取。Codex 默认用内置 ImageGen，其他客户端使用你已授权的生图
+                API。工作台不会自动启动对话。
+              </small>
             </>
           )}
           <small>
@@ -331,6 +340,12 @@ export function Queue() {
   const paused = state.config.paused
   return (
     <Modal title="任务队列">
+      {p && (
+        <div className="row">
+          <ImageLink />
+          <small>图片由 AI 领取，下面是本机视频与环境队列。</small>
+        </div>
+      )}
       <div className="row">
         <button className={!logs ? 'primary' : ''} onClick={() => tab(false)}>
           任务

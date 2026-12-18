@@ -2,7 +2,10 @@ import { Films } from './Films'
 import { LibraryBig } from 'lucide-react'
 import { Hints, useQuestion } from './Overlay'
 import { Board, Notes, EditShot } from './Board'
-import { Prepare, Library, Cast } from './Prepare'
+import { Prepare } from './Prepare'
+import { Library } from './Assets'
+import { ImageDesk } from './ImageDesk'
+import { activeImageTasks } from '../studio/prep'
 import { Production } from './Production'
 import { Video } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -33,6 +36,7 @@ import { Settings, Export, Queue } from './Settings'
 import './style.css'
 import './pages.css'
 import './workflow.css'
+import './assets.css'
 function Logo() {
   return (
     <div className="logo">
@@ -93,7 +97,11 @@ function App() {
   const p = state?.project!
   const entry = useRef(new URLSearchParams(location.search))
   useEffect(() => {
-    if (!p) return
+    if (!p) {
+      if (state && ['assets', 'cast'].includes(entry.current.get('page') || ''))
+        show(entry.current.get('page') === 'cast' ? '角色音色' : '素材库')
+      return
+    }
     const routes: Record<string, Page> = {
       script: '剧本',
       board: '分镜',
@@ -105,11 +113,11 @@ function App() {
     const key = entry.current.get('page') || ''
     select(entry.current.get('shot') || '')
     entry.current = new URLSearchParams()
-    show('')
+    show(key === 'assets' ? '素材库' : key === 'cast' ? '角色音色' : key === 'images' ? '生图任务' : '')
     if (Object.hasOwn(routes, key)) go(routes[key])
     else if (!p.shots.some((s) => s.take)) go('剧本')
     else go('剪辑')
-  }, [p?.id])
+  }, [p?.id, !!state])
   if (!state) return <Empty>{offline ? '服务未连接，请重新启动镜织。' : '正在载入工作台…'}</Empty>
   const s = p?.shots.find((x) => x.id === sid) || p?.shots[0]
   const read = async (name: string, args: any = {}) => {
@@ -131,7 +139,9 @@ function App() {
     open(id)
     show('素材详情')
   }
-  const count = state.jobs.filter((j) => ['queued', 'running'].includes(j.state)).length
+  const count =
+    state.jobs.filter((j) => ['queued', 'running'].includes(j.state)).length +
+    (p ? activeImageTasks(p).length : 0)
   const target = p && asset(p, aid)
   const icon = {
     剧本: <FileText />,
@@ -212,6 +222,14 @@ function App() {
           </nav>
           <div className="row actions">
             <button
+              className="icon"
+              data-hint="素材库与角色档案"
+              aria-label="素材库与角色档案"
+              onClick={() => show('素材库')}
+            >
+              <FolderOpen />
+            </button>
+            <button
               className={'mcp ' + (mcp ? 'ok' : '')}
               data-hint="配置 MCP 权限"
               aria-label="配置 MCP 权限"
@@ -261,8 +279,9 @@ function App() {
         {['环境中心', '工作目录', 'AI 接入'].includes(panel) && <Settings />}
         {panel === '编辑分镜' && s && <EditShot key={s.id} />}
         {panel === '镜头备注' && s && <Notes key={s.id} />}
-        {panel === '素材库' && p && <Library />}
-        {panel === '角色音色' && p && <Cast />}
+        {panel === '素材库' && <Library key={p?.id || 'global'} />}
+        {panel === '角色音色' && <Library key={p?.id || 'global'} characters />}
+        {panel === '生图任务' && p && <ImageDesk />}
         {panel === '新建项目' && <Create />}
         {panel === '任务队列' && <Queue />}
         {panel === '导出成片' && p && <Export />}

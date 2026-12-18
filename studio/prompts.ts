@@ -1,5 +1,5 @@
 import { asset, newShot, type Project, type Shot } from './types'
-import { bindingOf, linesOf } from './prep'
+import { bindingOf, linesOf, castFor } from './prep'
 export const guide = [
   [
     '先定人，再定景',
@@ -87,77 +87,82 @@ export function draft(text: string) {
     }
   })
 }
-export function compose(p: Project, s: Shot, image = false) {
+export function compose(p: Project, s: Shot) {
   const warn: string[] = []
-  const input = s.refs.map((id) => asset(p, id)).filter((a) => a && (!image || a.kind === 'image'))
+  const input = s.refs.map((id) => asset(p, id)).filter((a) => !!a)
   const pics = input.filter((a) => a?.kind === 'image'),
     audio = input.filter((a) => a?.kind === 'audio')
   const bind = bindingOf(p, s)
   const lines = linesOf(s.dialogue)
   const acts = lines.map((l) => l.text)
   const labels = lines.map((l) => l.role || bind.voices[0]?.role || 'S1')
-  const roles = [...new Set([...labels, ...bind.voices.filter((v) => v.audio).map((v) => v.role)])]
+  const cast = castFor(p, s)
+  const speaking = new Set([...labels, ...bind.voices.filter((v) => v.audio).map((v) => v.role)])
+  const roles = [...new Set([...speaking, ...(s.roles || [])])]
   const visual = s.english.trim() || s.description.trim()
   const hints = rules.filter(([k]) => k.test(visual + ' ' + p.look)).map(([, a]) => a)
   const describe = cjk.test(visual) ? hints.join(' ') : visual
   if (cjk.test(visual)) warn.push('本地规则只提取已识别的动作与场景，建议交给接入的 AI 补齐英文画面。')
   if (!describe) warn.push('画面缺少具体动作，请在英文画面栏补充，或让 AI 扩写。')
   if (acts.join('').length > 4.8 * s.seconds) warn.push('对白偏长，建议延长镜头或拆成两镜。')
-  if (audio.length > 0 && roles.length !== audio.length)
+  if (audio.length > 0 && speaking.size !== audio.length)
     warn.push('音色数量与说话人数量不同，请核对参考顺序。')
   if (/竖|举|抬/.test(s.description) && /指|手/.test(s.description) && acts.length > 1)
     warn.push('检查首帧中手是否已经抬起，动作应晚于提问。')
-  const definitions = Array.from({ length: Math.max(1, pics.length, audio.length, roles.length) }, (_, i) => {
-    const n = i + 1
-    const ref =
-      s.mode === 'frames' && !image
-        ? 'the supplied frame'
-        : pics[i]
-          ? '<Picture ' + n + '>'
-          : 'the same scene'
-    const assigned = bind.voices.find((v) => v.role === roles[i])
-    const ai = audio.findIndex((a) => a?.id === assigned?.audio)
-    const voice =
-      !image && ai >= 0
-        ? ' Use <Audio ' + (ai + 1) + '> only for this speaker’s natural timbre and accent, never its words.'
-        : ''
-    return (
-      '<Subject ' +
-      n +
-      '> (S' +
-      n +
-      ') is the ' +
-      (roles[i] ? 'speaker' : 'subject') +
-      ' from ' +
-      ref +
-      '.' +
-      voice
-    )
-  })
-  if (s.mode === 'frames' && !image) definitions.splice(Math.max(roles.length, 1))
-  if (!image && s.mode === 'reference' && bind.last) {
+  const match = roles.map((role) =>
+    pics.findIndex((a) => a?.id === cast.find((c) => c.role === role)?.portrait?.id),
+  )
+  const available = pics.map((_, i) => i).filter((i) => !match.includes(i))
+  const definitions = Array.from(
+    { length: Math.max(1, roles.length || pics.length, audio.length) },
+    (_, i) => {
+      const pic = (match[i] ?? -1) >= 0 ? match[i] : available.shift()
+      const n = i + 1
+      const ref =
+        s.mode === 'frames'
+          ? 'the supplied frame'
+          : pic !== undefined
+            ? '<Picture ' + (pic + 1) + '>'
+            : 'the same scene'
+      const assigned = bind.voices.find((v) => v.role === roles[i])
+      const ai = audio.findIndex((a) => a?.id === assigned?.audio)
+      const voice =
+        ai >= 0
+          ? ' Use <Audio ' +
+            (ai + 1) +
+            '> only for this speaker’s natural timbre and accent, never its words.'
+          : ''
+      return (
+        '<Subject ' +
+        n +
+        '> (S' +
+        n +
+        ') is the ' +
+        (speaking.has(roles[i]) ? 'speaker' : roles[i] ? 'silent subject' : 'subject') +
+        ' from ' +
+        ref +
+        '.' +
+        voice
+      )
+    },
+  )
+  if (s.mode === 'frames') definitions.splice(Math.max(roles.length, 1))
+  if (s.mode === 'reference' && roles.length)
+    for (const i of available)
+      if (pics[i]?.id !== bind.last)
+        definitions.push('Use <Picture ' + (i + 1) + '> for composition, lighting and spatial continuity.')
+  if (s.mode === 'reference' && bind.last) {
     definitions.push(
       'Use <Picture ' +
         pics.length +
         '> as the intended final composition, preserving the identities of the subjects.',
     )
   }
-  if (!image)
-    input
-      .filter((a) => a?.kind === 'video')
-      .forEach((_, i) => definitions.push('Use <Video ' + (i + 1) + '> for movement and continuity.'))
+  input
+    .filter((a) => a?.kind === 'video')
+    .forEach((_, i) => definitions.push('Use <Video ' + (i + 1) + '> for movement and continuity.'))
   const look = styles[s.style] + (p.look && !cjk.test(p.look) ? ' ' + p.look : '')
   const summary = describe || 'A quiet moment with one clear intention and a single natural action.'
-  if (image)
-    return {
-      prompt: [
-        ...definitions,
-        summary,
-        look,
-        'One cinematic still just BEFORE the main action. Anatomically natural hands, dark clear pupils, no text or graphics.',
-      ].join(' '),
-      warn,
-    }
   const timing = acts.map((line, i) => {
     const person = roles.indexOf(labels[i]) + 1,
       at = 0.35 + (i * (s.seconds - 0.65)) / acts.length

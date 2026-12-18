@@ -27,7 +27,7 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],
   })
-  const client = new Client({ name: 'studio-tests', version: '1.0' })
+  const client = new Client({ name: 'codex-studio-tests', version: '1.0' })
   t.after(async () => {
     await client.close()
     if (child.exitCode === null) {
@@ -58,6 +58,10 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
     const result = await client.listTools()
     for (const name of [
       'review',
+      'save_characters',
+      'publish_global',
+      'manage_asset',
+      'manage_image_task',
       'config',
       'rights',
       'switch_project',
@@ -120,6 +124,7 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
     assert.equal((await ai('pending_work', { project })).requests[0].needsAnswer, false)
     await post('close_note', { ...ref, request: note.id, closed: true })
     assert.equal((await ai('pending_work', { project })).requests.length, 0)
+    assert.equal((await ai('list_image_tasks', { project })).tasks.length, 0)
     const readCheck = async () => (await ai('assess_shots', ref)).shots[0]
     const { fingerprint } = await readCheck()
     const comment = { ...ref, first: 'redo', last: 'optional', reason: '动作时机过早', fingerprint }
@@ -134,11 +139,11 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
     await post('config', { paused: true })
     const first = await ai('inspect_prompt', { ...ref, target: 'first' })
     const last = await ai('inspect_prompt', { ...ref, target: 'last' })
-    assert.match(first.prompt, /BEFORE/)
-    assert.match(last.prompt, /END of the action/)
+    assert.match(first.prompt, /动作发生之前/)
+    assert.match(last.prompt, /动作已经完成/)
     const jobs = []
-    for (const target of ['first', 'last'])
-      jobs.push((await ai('generate_shot', { ...ref, kind: 'image', target })).job)
+    await assert.rejects(ai('generate_shot', { ...ref, kind: 'image' }))
+    assert.equal((await ai('list_jobs')).length, 0)
     const prompt = (await ai('inspect_prompt', ref)).prompt + '\n'
     await ai('edit_shot', { ...ref, values: { prompt: prompt.replaceAll('\n', '\r\n') } })
     assert.equal((await ai('inspect_prompt', ref)).prompt, prompt)
@@ -214,6 +219,15 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
       apply: true,
     })
     const readShot = async () => (await ai('get_project', { project })).shots[0]
+    assert.deepEqual((await readShot()).refs, [])
+    await post('save_characters', {
+      project,
+      cast: [
+        { role: '甲', audio: a, voiceConfirmed: true },
+        { role: '乙', audio: b, voiceConfirmed: true },
+      ],
+      apply: true,
+    })
     assert.deepEqual((await readShot()).refs, [a, b])
     await ai('edit_shot', { ...ref, values: { dialogue: '乙：好。\n甲：湖边见。' } })
     assert.deepEqual((await readShot()).refs, [b, a])
@@ -235,4 +249,190 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
     assert.equal((await ai('list_films', { project }))[0].available, false)
     await assert.rejects(update({ final: true }), /找不到/)
   })
+  await t.test(
+    'Image requests surface in pending_work, can be claimed once, and never reach Tela',
+    async () => {
+      const {
+        project,
+        shots: [shot],
+      } = await ai('create_project', {
+        title: '渡轮',
+        shots: [{ title: '靠岸', description: '林夏目视前方' }],
+      })
+      const ref = { project, shot }
+      const before = await ai('list_jobs')
+      await post('request_changes', { ...ref, area: 'first', body: '只讨论动作', image: false })
+      assert.equal((await ai('list_image_tasks', { project })).tasks.length, 0)
+      const waiting = ai('list_image_tasks', { project, waitSeconds: 3 })
+      const args = { ...ref, area: 'first', body: '眼神自然，看向岸边' }
+      const { task } = await post('request_changes', args)
+      assert.equal((await waiting).tasks[0].id, task)
+      assert.equal((await post('request_changes', args)).task, task)
+      const todo = await ai('pending_work', { project, requestsOnly: true })
+      assert.equal(todo.imageTasks.length, 1)
+      assert.equal(todo.imageTasks[0].request, todo.requests[0].id)
+      const claim = await ai('claim_image_task', { project, task })
+      assert.equal(claim.provider, 'codex_imagegen')
+      assert.match(claim.prompt, /眼神自然/)
+      assert(!claim.prompt.includes('subject_definitions'))
+      assert(!JSON.stringify(await ai('get_project', { project })).includes(claim.lease))
+      await assert.rejects(ai('claim_image_task', { project, task }), /领取/)
+      await assert.rejects(
+        ai('fail_image_task', { project, task, lease: project, message: '错误令牌' }),
+        /认领/,
+      )
+      const key = { project, task, lease: claim.lease }
+      await ai('heartbeat_image_task', key)
+      await post('rights', { project, rights: ['read', 'write'] })
+      await assert.rejects(ai('fail_image_task', { ...key, message: '权限不足' }), /授权/)
+      await post('rights', { project, rights: ['read', 'write', 'generate'] })
+      await ai('fail_image_task', { ...key, message: '客户端无法生图' })
+      assert.equal((await ai('list_image_tasks', { project })).tasks[0].state, 'failed')
+      await post('manage_image_task', { project, task, action: 'retry' })
+      const next = await ai('claim_image_task', { project, task, provider: 'client_api' })
+      assert.equal(next.provider, 'client_api')
+      await assert.rejects(ai('heartbeat_image_task', key), /认领/)
+      const claimKey = { project, task, lease: next.lease }
+      await assert.rejects(ai('complete_image_task', { ...claimKey, filename: '../bad.png' }), /文件名/)
+      await assert.rejects(
+        ai('complete_image_task', { ...claimKey, generatedPath: path.resolve('docs/preview.png') }),
+      )
+      await assert.rejects(
+        ai('complete_image_task', { ...claimKey, dataUrl: 'data:image/png;base64,Zm9v' }),
+        /图片/,
+      )
+      await post('manage_image_task', { project, task, action: 'cancel' })
+      await assert.rejects(ai('complete_image_task', { ...claimKey, filename: 'x.png' }), /认领/)
+      assert.deepEqual(await ai('list_jobs'), before)
+    },
+  )
+  await t.test(
+    'Image round trip, character approvals, reference order and isolated shared copies',
+    async (t) => {
+      const { spawnSync } = await import('node:child_process')
+      const cfg = (await (await fetch(base + '/state')).json()).config
+      if (
+        [cfg.ffmpeg, path.join(path.dirname(cfg.ffmpeg), 'ffprobe.exe')].some(
+          (exe) => spawnSync(exe, ['-version'], { windowsHide: true }).status !== 0,
+        )
+      ) {
+        t.skip('FFmpeg and FFprobe required for real media tests')
+        return
+      }
+      const {
+        project,
+        shots: [shot],
+        inbox,
+      } = await ai('create_project', {
+        title: '船长',
+        shots: [{ title: '告别', dialogue: '甲：再见。', english: 'She waves goodbye.' }],
+      })
+      const ref = { project, shot }
+      const png = fs.readFileSync('docs/preview.png')
+      const dataUrl = 'data:image/png;base64,' + png.toString('base64')
+      const img = async (target, opts = {}) => {
+        const { task } = await ai('request_image', { project, target, note: '测试', ...opts })
+        const { lease } = await ai('claim_image_task', { project, task })
+        return { project, task, lease }
+      }
+      await ai('set_cast', { project, cast: [{ role: '甲', audio: '' }] })
+      const portraitKey = await img('portrait', { role: '甲' })
+      const { asset: portrait } = await ai('complete_image_task', { ...portraitKey, dataUrl })
+      assert(portrait)
+      await assert.rejects(ai('complete_image_task', { ...portraitKey, dataUrl }), /认领/)
+      const wav = path.join(inbox, 'voice.wav')
+      assert.equal(
+        spawnSync(cfg.ffmpeg, ['-f', 'lavfi', '-i', 'sine=frequency=330:duration=0.3', wav], {
+          windowsHide: true,
+        }).status,
+        0,
+      )
+      const audio = (await ai('attach_media', { project, filename: 'voice.wav' })).id
+      const role = { role: '甲', portrait, audio }
+      await ai('set_cast', { project, cast: [role] })
+      const cast = async () => (await ai('get_cast', ref)).characters[0]
+      assert.equal((await cast()).portrait, null)
+      assert.equal((await cast()).voice, null)
+      await assert.rejects(ai('set_cast', { project, cast: [{ ...role, portraitConfirmed: true }] }))
+      await post('save_characters', {
+        project,
+        cast: [{ ...role, portraitConfirmed: true, voiceConfirmed: true }],
+        apply: true,
+      })
+      assert.equal((await cast()).portrait.id, portrait)
+      assert.equal((await cast()).voice.id, audio)
+      const sample = await client.callTool({ name: 'inspect_voice', arguments: { project, asset: audio } })
+      assert.equal(sample.content[0].type, 'audio')
+      assert.equal(Buffer.from(sample.content[0].data, 'base64').toString('ascii', 0, 4), 'RIFF')
+      await assert.rejects(ai('set_cast', { project, cast: [] }), /确认/)
+      await assert.rejects(ai('set_cast', { project, cast: [{ ...role, audio: '' }] }), /确认/)
+      const { task } = await post('request_changes', { ...ref, area: 'first', body: '改为侧面' })
+      const c = await ai('claim_image_task', { project, task })
+      assert.equal(c.refs[0].id, portrait)
+      assert.equal(c.cast[0].voice.id, audio)
+      assert(fs.existsSync(c.refs[0].path))
+      fs.writeFileSync(path.join(c.inbox, 'shot.png'), png)
+      await ai('edit_shot', { ...ref, values: { description: '转向港口' } })
+      const { asset: first, message } = await ai('complete_image_task', {
+        project,
+        task,
+        lease: c.lease,
+        filename: 'shot.png',
+        prompt: c.prompt,
+      })
+      assert.match(message, /变化/)
+      const pending = (await ai('pending_work', { project })).requests[0]
+      assert.equal(pending.needsAnswer, false)
+      const get = () => ai('get_project', { project })
+      const p = await get()
+      assert.equal(p.shots[0].images[0], first)
+      assert.equal(p.assets[0].review, 'pending')
+      assert(!p.shots[0].binding.first)
+      await ai('edit_shot', {
+        ...ref,
+        values: {
+          mode: 'reference',
+          binding: { first, last: '', extras: [portrait], voices: [{ role: '甲', audio }] },
+        },
+      })
+      const prompt = await ai('inspect_prompt', ref)
+      assert.match(prompt.prompt, /speaker from <Picture 2>/)
+      assert.match(prompt.prompt, /<Audio 1>/)
+      await post('publish_global', { project, role: '甲' })
+      await assert.rejects(ai('search_global_assets', { project }), /授权/)
+      const { project: other } = await ai('create_project', { title: '港口' })
+      await assert.rejects(ai('import_global', { project: other, role: '甲' }), /授权/)
+      await post('rights', { project: other, rights: ['read', 'write'], shareGlobal: true })
+      const shared = await ai('search_global_assets', { project: other, query: '甲' })
+      assert.equal(shared.items.length, 2)
+      const result = await ai('import_global', { project: other, role: '甲' })
+      const copy = result.character
+      assert.notEqual(copy.portrait, portrait)
+      assert.notEqual(copy.audio, audio)
+      assert.equal(copy.voiceConfirmed, true)
+      assert.deepEqual(
+        png,
+        Buffer.from(await (await fetch(base + '/media/' + other + '/' + copy.portrait)).arrayBuffer()),
+      )
+      await assert.rejects(ai('import_global', { project: other, role: '甲' }), /同名/)
+      const redraw = await post('review', {
+        project: other,
+        asset: copy.portrait,
+        decision: 'changes',
+        note: '需要新图',
+        redraw: true,
+      })
+      const redo = (await ai('pending_work', { project: other, requestsOnly: true })).imageTasks[0]
+      assert.equal(redo.id, redraw.task)
+      assert.equal(redo.source, copy.portrait)
+      assert.equal(redo.target, 'portrait')
+      const changed = (await ai('get_cast', { project: other })).characters[0]
+      assert.equal(changed.portrait, null)
+      assert.equal(changed.voice.id, copy.audio)
+      await post('switch_project', { project })
+      assert.equal((await cast()).portrait.id, portrait)
+      await assert.rejects(post('manage_asset', { project, asset: portrait, archived: true }), /角色/)
+      assert.equal((await get()).shots[0].binding.first, first)
+    },
+  )
 })

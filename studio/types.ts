@@ -7,12 +7,36 @@ export type Mode = 'text' | 'reference' | 'frames'
 export type Actor = 'human' | 'agent' | 'worker'
 export type Target = 'first' | 'last' | 'reference'
 export type Voice = { role: string; audio: string }
+export type Character = Voice & {
+  portrait?: string
+  portraitConfirmed?: boolean
+  voiceConfirmed?: boolean
+  description?: string
+}
+export type ImageTask = {
+  id: string
+  shot?: string
+  role?: string
+  target: Target | 'portrait'
+  request?: string
+  source?: string
+  note: string
+  state: 'pending' | 'claimed' | 'returned' | 'cancelled' | 'failed'
+  created: string
+  updated: string
+  provider?: 'codex_imagegen' | 'client_api' | 'manual'
+  expires?: number
+  leaseHash?: string
+  result?: string
+  message?: string
+  fingerprint?: string
+}
 export type Binding = { first: string; last: string; extras: string[]; voices: Voice[] }
 export type Advice = 'keep' | 'redo' | 'optional'
 export type Assessment = { reason: string; first: Advice; last: Advice; fingerprint: string; at: string }
 export type RequestNote = {
   id: string
-  area: 'story' | 'first' | 'last' | 'voice' | 'prompt' | 'video' | 'assessment'
+  area: 'story' | Target | 'voice' | 'prompt' | 'video' | 'assessment'
   body: string
   at: string
   answer?: string
@@ -32,7 +56,10 @@ export type Asset = {
   note: string
   parent?: string
   recipe?: string
-  target?: Target
+  target?: ImageTask['target']
+  origin?: string
+  role?: string
+  archived?: boolean
   seed?: number
 }
 export type Shot = {
@@ -50,6 +77,7 @@ export type Shot = {
   style: string
   refs: string[]
   binding?: Binding
+  roles?: string[]
   assessment?: Assessment
   requests?: RequestNote[]
   prompt: string
@@ -98,7 +126,9 @@ export type Project = {
   updated: string
   shots: Shot[]
   assets: Asset[]
-  cast?: Voice[]
+  cast?: Character[]
+  imageTasks?: ImageTask[]
+  shareGlobal?: boolean
   scriptReview: Review
   scriptNote: string
   music: string

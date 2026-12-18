@@ -3,8 +3,8 @@ import fs from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { cfg, guard, mediaPath, run, type Run } from './base'
 import { binary, entry, plan, model, probe, valid } from './environment'
-import { asset, type Project, type Shot, type Target } from './types'
-import { assess, stillPlan } from './assessment'
+import { asset, type Project, type Shot } from './types'
+import { assess } from './assessment'
 import { compose } from './prompts'
 
 const sizes: Record<string, string[]> = {
@@ -48,7 +48,7 @@ export async function connect(timeout = 4000) {
   }
   await request('initialize', {
     protocolVersion: '2025-03-26',
-    clientInfo: { name: 'shotweave', version: '0.2' },
+    clientInfo: { name: 'shotweave', version: '0.3' },
     capabilities: {},
   })
   await request('notifications/initialized', {}, true)
@@ -75,57 +75,38 @@ export async function bridgeInfo() {
     return { online: false, running: false, workflows: [], error: String(e) }
   }
 }
-export function recipe(
-  p: Project,
-  s: Shot,
-  image: boolean,
-  quality: string,
-  opts: { target?: Target; imageSeed?: number; imagePrompt?: string; expectedPrompt?: string } = {},
-) {
-  const selected = image || s.mode === 'reference' ? 'ref' : s.model === 'auto' ? cfg.profile : s.model
-  const resolved = image ? 'image' : selected
-  const target = opts.target || 'reference'
-  const plan = image ? stillPlan(p, s, target) : null
-  const inputs = (plan?.refs ?? s.refs).map((a) => asset(p, a)!)
-  if (!image && s.mode === 'text') guard(!inputs.length, '已绑定素材，请切到多参考或首尾帧模式')
-  if (!image && s.mode === 'reference') guard(inputs.length, '多参考模式需要绑定素材')
-  if (!image && s.mode === 'frames')
+export function recipe(p: Project, s: Shot, quality: string, opts: { expectedPrompt?: string } = {}) {
+  const selected = s.mode === 'reference' ? 'ref' : s.model === 'auto' ? cfg.profile : s.model
+  const inputs = s.refs.map((a) => asset(p, a)!)
+  if (s.mode === 'text') guard(!inputs.length, '已绑定素材，请切到多参考或首尾帧模式')
+  if (s.mode === 'reference') guard(inputs.length, '多参考模式需要绑定素材')
+  if (s.mode === 'frames')
     guard(
       inputs.length > 0 && inputs.length <= 2 && inputs.every((a) => a.kind === 'image'),
       '按先后顺序指定首帧和可选尾帧',
     )
-  const { prompt: defaultPrompt, warn } = plan || compose(p, s)
-  const prompt = image && opts.imagePrompt?.trim() ? opts.imagePrompt : defaultPrompt
-  if (!image) {
-    const { errors } = assess(p, s)
-    guard(!errors.length, errors.join(' · '))
-    guard(
-      opts.expectedPrompt === undefined || opts.expectedPrompt === prompt,
-      '提示词已变化，请核对最新原文后再生成',
-    )
-  }
+  const { prompt, warn } = compose(p, s)
+  const { errors } = assess(p, s)
+  guard(!errors.length, errors.join(' · '))
+  guard(
+    opts.expectedPrompt === undefined || opts.expectedPrompt === prompt,
+    '提示词已变化，请核对最新原文后再生成',
+  )
   guard(!warn.some((w) => w.includes('手写提示词')), '请修正 H3 六段提示词和中文对白标记')
   guard(
-    !warn.some((w) => w.includes('缺少具体')) ||
-      (!image && s.prompt) ||
-      (image && opts.imagePrompt?.trim() && prompt !== defaultPrompt),
+    !warn.some((w) => w.includes('缺少具体')) || s.prompt,
     '缺少可执行的画面描述。请让接入的 AI 根据中文描述填写英文动作。',
   )
-  const refs = inputs
-    .filter((a) => !image || a.kind === 'image')
-    .map((a) => ({ file: mediaPath(p, a.id), kind: a.kind }))
+  const refs = inputs.map((a) => ({ file: mediaPath(p, a.id), kind: a.kind }))
   const size = sizes[p.ratio][quality === 'draft' ? 0 : quality === 'large' ? 2 : 1]
   return {
     selected,
-    resolved,
     prompt,
     refs,
     mode: s.mode,
     size,
-    image,
     seconds: s.seconds,
-    seed: image ? (opts.imageSeed ?? s.seed) : s.seed,
-    target: image ? target : undefined,
+    seed: s.seed,
     steps: s.steps,
     ratio: p.ratio,
   }
@@ -213,20 +194,20 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
     const task = await call('task_status')
     guard(!task.running, 'Tela 正在运行其他任务，请完成后重试')
   }
-  if (!r.image && cfg.engine !== 'cli' && call) {
+  if (cfg.engine !== 'cli' && call) {
     const flows = (await call('workflows')).workflows as any[]
     const w = flows.find((w) => w.kind === 'video' && w.checkpoint === path.basename(model(r.selected)))
     const remote = (await call('status')).config?.models_dir
     const same = remote && path.resolve(remote).toLowerCase() === path.resolve(cfg.models).toLowerCase()
     if (w && same) return viaBridge(call, w.name, r, ctx)
   }
-  if (cfg.engine === 'mcp' && !r.image)
+  if (cfg.engine === 'mcp')
     throw Error('未找到对应的 Tela 视频预设或模型目录不一致，请启动桥接服务或选择自动模式')
   const exe = binary()
   guard(exe, '请在环境中心安装 Tela')
-  const missing = plan(r.resolved).items.filter((x) => !x.ready && x.id !== 'turbo')
+  const missing = plan(r.selected).items.filter((x) => !x.ready && x.id !== 'turbo')
   guard(!missing.length, '模型缺失 · ' + missing.map((x) => x.name).join('、'))
-  const dest = path.join(work, r.image ? 'frame.png' : 'video.mp4')
+  const dest = path.join(work, 'video.mp4')
   const prompt = path.join(work, 'prompt.txt')
   fs.writeFileSync(prompt, r.prompt)
   const args = [
@@ -240,7 +221,7 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
     '--size',
     r.size,
     '--frames',
-    String(r.image ? 1 : grids(r.seconds)),
+    String(grids(r.seconds)),
     '--seed',
     String(r.seed),
     '--steps',
@@ -266,9 +247,8 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
     '-o',
     dest,
   ]
-  if (r.image) args.push('--image-vae', model('still'))
-  else args.push('--audio', 'generate')
-  if (!r.image && r.mode === 'frames') {
+  args.push('--audio', 'generate')
+  if (r.mode === 'frames') {
     const help = await probe(exe, ['--help'])
     if (help.includes('--first-frame')) {
       args.push('--first-frame', r.refs[0].file)
@@ -278,7 +258,7 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
       if (r.refs[1]) args.push('--last-ref', r.refs[1].file + ':0.92mp')
     }
   } else for (const ref of r.refs) args.push('--ref', ref.file + (ref.kind === 'image' ? ':0.92mp' : ''))
-  if (!r.image && ['fl', 'nv'].includes(r.selected) && r.steps === 8 && valid('turbo'))
+  if (['fl', 'nv'].includes(r.selected) && r.steps === 8 && valid('turbo'))
     args.push('--lora', path.basename(entry('turbo').file) + ':1.0:branch')
   fs.writeFileSync(path.join(work, 'command.json'), JSON.stringify(args, null, 2))
   ctx.report(0.06, '加载 H3 权重')

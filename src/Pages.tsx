@@ -23,6 +23,7 @@ export function Welcome() {
             检查本机环境
             <ArrowRight />
           </button>
+          <button onClick={() => show('素材库')}>全局素材库</button>
         </div>
       </div>
       <div className="reel">

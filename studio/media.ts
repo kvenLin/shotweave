@@ -50,6 +50,39 @@ export async function still(p: Project, aid: string, time: number) {
   guard(stdout.length > 0, '该时间点没有可用帧')
   return { data: stdout.toString('base64'), mimeType: 'image/jpeg' }
 }
+export async function listen(p: Project, aid: string, time: number, seconds: number) {
+  const a = asset(p, aid)
+  guard(a?.kind === 'audio' && !a.archived, '请指定项目内的音频')
+  guard(time < a.duration, '起点超出音频范围')
+  const { stdout } = await exec(
+    cfg.ffmpeg,
+    ff(
+      '-ss',
+      String(time),
+      '-i',
+      mediaPath(p, aid),
+      '-t',
+      String(seconds),
+      '-ac',
+      '1',
+      '-ar',
+      '24000',
+      '-c:a',
+      'pcm_s16le',
+      '-f',
+      'wav',
+      'pipe:1',
+    ),
+    {
+      windowsHide: true,
+      timeout: 15000,
+      maxBuffer: 1024 * 1024,
+      encoding: 'buffer',
+    },
+  )
+  guard(stdout.length > 80, '没有可播放的音频')
+  return { data: stdout.toString('base64'), mimeType: 'audio/wav' }
+}
 export async function inspect(src: string) {
   const out = await exec(
     ffprobe(),
@@ -89,6 +122,11 @@ export async function ingest(
     dir = dirOf(p.id)
   const info = await inspect(src)
   guard(kind === 'audio' ? info.sound : info.width > 0, '无法识别媒体内容')
+  if (kind === 'image')
+    guard(
+      ['png', 'mjpeg', 'webp'].includes(info.codec) && !info.sound && info.width * info.height <= 64000000,
+      '请提供有效的静态图片',
+    )
   guard(kind === 'image' || info.duration > 0, '素材缺少时长')
   ensure(path.join(dir, 'media'))
   ensure(path.join(dir, 'thumb'))

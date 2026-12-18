@@ -10,13 +10,26 @@ const title = z.string().trim().min(1).max(100),
 const level = z.number().min(0).max(1)
 const link = z.union([key, z.literal('')])
 const voice = z.object({ role: z.string().trim().min(1).max(32), audio: link }).strict()
+const role = voice.shape.role
+const character = voice.extend({
+  portrait: link.optional(),
+  description: z.string().trim().max(1200).optional(),
+})
+const humanCast = character.extend({
+  portraitConfirmed: z.boolean().optional(),
+  voiceConfirmed: z.boolean().optional(),
+})
+const libraryId = z.union([key, z.literal('global')])
+const lib = { ...ver, project: libraryId }
+const transfer = { ...ver, asset: key.optional(), role: role.optional(), asRole: role.optional() }
+const task = { ...pid, task: key, lease: key }
 const binding = z
   .object({ first: link, last: link, extras: z.array(key).max(9), voices: z.array(voice).max(9) })
   .strict()
 const target = z.enum(['first', 'last', 'reference'])
 const advice = z.enum(['keep', 'redo', 'optional'])
 const message = z.string().trim().min(1).max(2400)
-export const profile = set(['ref', 'image', 'fl', 'nv', 'int8', 'sr', 'ffmpeg', 'cuda128', 'cuda134'])
+export const profile = set(['ref', 'fl', 'nv', 'int8', 'sr', 'ffmpeg', 'cuda128', 'cuda134'])
 export const inputs = z
   .object({
     title,
@@ -33,6 +46,7 @@ export const inputs = z
     mode: set(['text', 'frames', 'reference']),
     model: set(['auto', 'fl', 'nv', 'int8']),
     refs: z.array(key).max(9),
+    roles: z.array(role).max(20).describe('出镜角色名，含无台词的人物。用于查找已确认定妆照。'),
     binding: binding.describe('首帧、尾帧、其余图片或视频、逐角色音色。空位用空字符串。与 refs 互斥。'),
     prompt: text.describe('可选，手写 H3 六段提示。留空使用自动组装'),
   })
@@ -53,7 +67,9 @@ export const tools = {
     '启动镜织，打开本机可见工作台并返回地址。用户希望查看时调用。',
     z.object({
       show: z.boolean().default(true),
-      page: z.enum(['script', 'board', 'prepare', 'generate', 'edit', 'films']).optional(),
+      page: z
+        .enum(['script', 'board', 'prepare', 'generate', 'edit', 'films', 'assets', 'cast', 'images'])
+        .optional(),
       shot: key.optional(),
     }),
   ),
@@ -83,6 +99,16 @@ export const tools = {
     'read',
     '查看项目内图片或视频指定秒的预览帧，核对眼神、手势和口型，不改变审核结果。',
     z.object({ ...pid, asset: key, time: z.number().min(0).default(0) }),
+  ),
+  inspect_voice: tool(
+    'read',
+    '试听项目内的音色素材。asset 为 get_cast 的 voice.id 或镜头音频 ID，最多返回 10 秒单声道 WAV。',
+    z.object({
+      ...pid,
+      asset: key,
+      time: z.number().min(0).default(0),
+      seconds: z.number().min(0.25).max(10).default(6),
+    }),
   ),
   create_project: tool(
     'write',
@@ -127,9 +153,76 @@ export const tools = {
   ),
   set_cast: tool(
     'write',
-    '设置全片角色音色表。apply 为真时按角色名补齐未绑定的音色，不覆盖单镜指定。',
-    z.object({ ...ver, cast: z.array(voice).max(80), apply: z.boolean().default(false) }),
+    '提交项目角色表草稿。portrait 是定妆照 ID，audio 是音色 ID。保留人工已确认项。apply 仅用已确认音色补齐空位。',
+    z.object({ ...ver, cast: z.array(character).max(80), apply: z.boolean().default(false) }),
   ),
+  get_cast: tool(
+    'read',
+    '读取项目或本镜角色已确认的定妆照、音色与实际引用。null 表示尚未定稿，不可当成已确认。',
+    z.object({ ...pid, shot: key.optional() }),
+  ),
+  search_global_assets: tool(
+    'read',
+    '仅在当前项目已获全局库访问权限时查询全局素材与已确认角色。先复制到项目再绑定。',
+    z.object({
+      ...pid,
+      query: z.string().max(120).optional(),
+      kind: z.enum(['image', 'audio', 'video']).optional(),
+      offset: z.number().int().min(0).default(0),
+    }),
+  ),
+  import_global: tool(
+    'write',
+    '从授权的全局库复制一份素材或一个角色到当前项目，不覆盖同名角色。',
+    z.object(transfer),
+  ),
+  request_image: tool(
+    'generate',
+    '登记图片需求，首帧/尾帧需 shot，定妆照需 role。调用方继续认领、使用自身生图工具并回填。',
+    z.object({
+      ...ver,
+      shot: key.optional(),
+      role: role.optional(),
+      target: z.enum(['first', 'last', 'reference', 'portrait']),
+      note: message,
+      source: key.optional(),
+    }),
+  ),
+  list_image_tasks: tool(
+    'read',
+    '列出等待生图、处理中及失败的图片任务。需要等候用户提交时可选 waitSeconds。',
+    z.object({
+      ...pid,
+      all: z.boolean().default(false),
+      waitSeconds: z.number().int().min(0).max(40).default(0),
+    }),
+  ),
+  claim_image_task: tool(
+    'generate',
+    '领取生图任务，获得备注、参考图路径、上下文、lease 和回填入口。Codex 默认使用内置 image_gen，其他客户端用用户已授权的生图 API。',
+    z.object({ ...pid, task: key, provider: z.enum(['codex_imagegen', 'client_api']).optional() }),
+  ),
+  complete_image_task: tool(
+    'generate',
+    '回填一张真实 PNG、JPEG 或 WebP。三选一：项目 inbox 文件名 filename、Codex generated_images 内的绝对路径 generatedPath、完整 dataUrl。不得以文字代图。',
+    z.object({
+      ...task,
+      filename: z.string().min(1).max(240).optional(),
+      generatedPath: z.string().max(4096).optional(),
+      dataUrl: z
+        .string()
+        .max(32 * 1024 ** 2 + 64)
+        .optional(),
+      prompt: text.optional(),
+      message: message.optional(),
+    }),
+  ),
+  fail_image_task: tool(
+    'generate',
+    '缺少内置 image_gen、生成失败或权限不足时报告原因，用户可重试。',
+    z.object({ ...task, message }),
+  ),
+  heartbeat_image_task: tool('generate', '为本次认领续期 20 分钟。', z.object(task)),
   respond_to_note: tool(
     'write',
     '回复具体分镜的修改请求，保留原文并交给用户确认。',
@@ -149,7 +242,7 @@ export const tools = {
   ),
   pending_work: tool(
     'read',
-    '读取修改要求。长项目建议用 requestsOnly 仅取人工备注和未回复项。',
+    '读取用户备注、待处理生图任务 imageTasks 和定稿角色。requestsOnly 可省略完整剧本。对可领取任务用 claim_image_task。',
     z.object({ ...pid, requestsOnly: z.boolean().default(false) }),
   ),
   attach_media: tool(
@@ -159,13 +252,10 @@ export const tools = {
   ),
   generate_shot: tool(
     'generate',
-    '将生图、原声视频或 Real-ESRGAN 加入本地串行队列，返回 job ID。',
+    '将 H3 原声视频或 Real-ESRGAN 加入本地串行队列。图片请走 request_image 与 claim_image_task。',
     z.object({
       ...sid,
-      kind: set(['image', 'video', 'enhance']),
-      target: target.optional().describe('生图目标，候选按首帧、尾帧和普通参考图分别保存'),
-      imagePrompt: text.optional().describe('本次生图使用的原文'),
-      imageSeed: z.number().int().min(0).max(4294967295).optional(),
+      kind: set(['video', 'enhance']),
       expectedPrompt: text.optional().describe('视频提交前核对 inspect_prompt 的原文，变更时拒绝提交'),
       quality: set(['draft', 'standard', 'large']).default('standard'),
       strength: z.number().min(0.05).max(1).default(0.45),
@@ -222,6 +312,15 @@ export const configSchema = z
 export const rightsSchema = z.array(set(scopes)).max(5)
 export type ToolName = keyof typeof tools
 export const uiOnly = {
+  save_characters: z.object({ ...lib, cast: z.array(humanCast).max(80), apply: z.boolean().default(false) }),
+  publish_global: z.object(transfer),
+  manage_asset: z.object({
+    ...lib,
+    asset: key,
+    name: z.string().trim().min(1).max(240).optional(),
+    archived: z.boolean().optional(),
+  }),
+  manage_image_task: z.object({ ...ver, task: key, action: z.enum(['cancel', 'retry']) }),
   edit_film: z.object({
     ...ver,
     film: key,
@@ -233,19 +332,22 @@ export const uiOnly = {
   request_changes: z.object({
     ...ver,
     shot: key.optional(),
-    area: z.enum(['story', 'first', 'last', 'voice', 'prompt', 'video', 'assessment']),
+    area: z.enum(['story', 'first', 'last', 'reference', 'voice', 'prompt', 'video', 'assessment']),
+    image: z.boolean().optional(),
     body: message,
   }),
   close_note: z.object({ ...sid, request: key, closed: z.boolean() }),
   switch_project: z.object(pid),
   config: configSchema,
-  rights: z.object({ ...pid, rights: rightsSchema }),
+  rights: z.object({ ...pid, rights: rightsSchema, shareGlobal: z.boolean().optional() }),
   review: z.object({
-    ...ver,
+    ...lib,
     shot: key.optional(),
     asset: key.optional(),
     decision: set(['approved', 'changes', 'pending']),
     note: text.default(''),
+    redraw: z.boolean().default(false),
+    sourceShot: key.optional(),
   }),
   remove_shot: z.object(sid),
   duplicate_shot: z.object(sid),

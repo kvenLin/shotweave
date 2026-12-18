@@ -25,7 +25,7 @@ try {
   console.log('MCP tools', tools.length, await call('open_studio', { show: false }))
   const e = await call('inspect_environment')
   console.log('GPU', e.gpu, 'cli', e.cli, 'bridge', e.bridge.online, 'ffmpeg', e.ffmpeg)
-  if (mode === 'video' || mode === 'image') {
+  if (mode === 'video') {
     assert(!e.bridge.running)
     assert(e.gpu?.free > 11500)
     const {

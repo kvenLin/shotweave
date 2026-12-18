@@ -137,6 +137,11 @@ export const findProject = (pid: string) => {
   return p
 }
 export const projects = new Map<string, Project>()
+// The shared shelf has a separate index. It is never an active or enumerable project.
+export let shelf: Project
+export function collection(pid: string) {
+  return pid === 'global' ? shelf : findProject(pid)
+}
 export const prefs = { active: '' }
 export const jobs: Job[] = read(path.join(home, 'jobs.json'), [])
 export const audit: Entry[] = read(path.join(home, 'activity.json'), [])
@@ -147,12 +152,33 @@ export function log(actor: Actor, action: string, detail: string, project = '') 
 }
 export function switchData() {
   ensure(cfg.data)
+  const shared = read<Project>(fileOf('global'), {
+    id: 'global',
+    title: '全局素材',
+    idea: '',
+    script: '',
+    look: '',
+    ratio: '16:9',
+    rev: 0,
+    updated: '',
+    shots: [],
+    assets: [],
+    cast: [],
+    scriptReview: 'pending',
+    scriptNote: '',
+    music: '',
+    musicGain: 0,
+    rights: [],
+    exports: [],
+  })
+  guard(shared.id === 'global' && Array.isArray(shared.assets), '全局素材索引无效')
   const fresh = new Map<string, Project>()
   for (const d of fs.readdirSync(cfg.data, { withFileTypes: true })) {
     if (!d.isDirectory() || !/^[0-9a-f-]{36}$/i.test(d.name)) continue
     const p = read<Project | null>(fileOf(d.name), null)
     if (p?.id === d.name && Array.isArray(p.shots) && Array.isArray(p.assets)) fresh.set(p.id, p)
   }
+  shelf = shared
   projects.clear()
   for (const [k, v] of fresh) projects.set(k, v)
   const prev = read(path.join(home, 'active.json'), '')
@@ -167,7 +193,8 @@ export function commit(p: Project) {
   p.rev++
   p.updated = now()
   save(fileOf(p.id), p)
-  projects.set(p.id, p)
+  if (p.id === 'global') shelf = p
+  else projects.set(p.id, p)
 }
 export function mediaPath(p: Project, aid: string, thumb = false) {
   const a = p.assets.find((x) => x.id === aid)

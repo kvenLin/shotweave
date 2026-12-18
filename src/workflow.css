@@ -106,7 +106,7 @@ h1 em {
   gap: 1px;
   grid-template-columns: clamp(226px, 18.5vw, 318px) minmax(0, 1fr) clamp(307px, 23.6vw, 385px);
 }
-.flow > * {
+.flow > :not(.shade) {
   min-height: 0;
   min-width: 0;
   display: flex;

@@ -22,10 +22,12 @@ import { bindingOf } from '../studio/prep'
 import { asset, type Shot, type RequestNote } from '../studio/types'
 import { useStudio, media, pad, Empty, Field, Modal, Add } from './ui'
 import { CopyText } from './Generator'
+import { ImageLink } from './ImageDesk'
 export const topics = {
   story: '剧本与分镜',
   first: '首帧',
   last: '尾帧',
+  reference: '参考图',
   voice: '角色音色',
   prompt: 'H3 原文',
   video: '视频补拍',
@@ -330,6 +332,8 @@ export function Notes() {
   const { p, s, act, show } = useStudio()
   const [body, edit] = useState(''),
     [area, choose] = useState<RequestNote['area']>('story')
+  const [image, send] = useState(true)
+  const visual = ['first', 'last', 'reference'].includes(area)
   const ids = { project: p.id, shot: s.id }
   return (
     <Modal title={'镜头备注 · ' + s.title}>
@@ -351,18 +355,31 @@ export function Notes() {
         placeholder="例如，等她说完最后一个字再举手。首帧中双手应自然下垂。"
       />
       <div className="row">
-        <small>发送后存入项目，AI 通过 pending_work 读取。</small>
+        {visual ? (
+          <label className="switch">
+            <input type="checkbox" checked={image} onChange={(e) => send(e.target.checked)} />
+            同时请 AI 生图
+          </label>
+        ) : (
+          <small>保存后，接入的 AI 可读取意见。</small>
+        )}
         <button
           className="primary"
           disabled={!body.trim()}
           onClick={async () => {
-            if (await act('request_changes', { ...ids, body, area }, '已加入 AI 待办')) edit('')
+            if (
+              await act('request_changes', { ...ids, body, area, image: visual && image }, '已加入 AI 待办')
+            ) {
+              edit('')
+              if (visual && image) show('生图任务')
+            }
           }}
         >
           <MessageSquarePlus />
-          交给 AI
+          {visual && image ? '提交生图备注' : '交给 AI'}
         </button>
       </div>
+      {p.imageTasks?.some((t) => t.shot === s.id) && <ImageLink shot={s} />}
       {s.requests?.map((n) => (
         <article key={n.id} className={n.closed ? 'closed' : ''}>
           <div className="row">
@@ -395,7 +412,7 @@ export function Notes() {
             p.id +
             '，处理第 ' +
             (p.shots.indexOf(s) + 1) +
-            ' 镜的未回复意见，用 respond_to_note 逐条回复改动。'
+            ' 镜的未回复意见。若有本镜可领取的生图任务，请用 claim_image_task 认领，再用 Codex 内置 image_gen 生图并 complete_image_task 回填。其他意见用 respond_to_note 逐条回复改动。'
           }
         />
       </div>

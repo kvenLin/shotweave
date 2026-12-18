@@ -12,7 +12,6 @@ export const entry = (key: string) => {
 }
 export const profiles: Record<string, string[]> = {
   ref: ['text', 'video', 'audio', 'enc', 'ref'],
-  image: ['text', 'ref', 'still', 'video', 'audio'],
   fl: ['text', 'video', 'audio', 'fl', 'turbo'],
   nv: ['text', 'video', 'audio', 'nv', 'turbo'],
   int8: ['text', 'video', 'audio', 'int8'],
@@ -30,7 +29,7 @@ const urls: Record<string, string> = {
 function destination(k: string) {
   const row = entry(k)
   if (isArchive(k)) return path.join(cfg.cache, 'archives', row.file)
-  return path.join(cfg.models, k === 'still' ? 'vae' : '', row.file.replace(/^dit\//, 'diffusion_models/'))
+  return path.join(cfg.models, row.file.replace(/^dit\//, 'diffusion_models/'))
 }
 const isArchive = (k: string) => k.startsWith('cuda') || k === 'uv' || k === 'ffmpeg'
 const binPath = (k: string) =>

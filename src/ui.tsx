@@ -3,6 +3,7 @@ import { createContext, useContext, useRef, useState, type ReactNode } from 'rea
 import { Check, RefreshCw, Upload, Music2, Plus } from 'lucide-react'
 import type { Project, Asset, LibraryItem, Config, Entry, Job, Review, Shot } from '../studio/types'
 export type State = {
+  shelf: Project
   films: LibraryItem[]
   projects: Pick<Project, 'id' | 'title' | 'ratio'>[]
   project: Project | null
@@ -17,6 +18,7 @@ export type Panel =
   | '镜头备注'
   | '编辑分镜'
   | '角色音色'
+  | '生图任务'
   | '新建项目'
   | '环境中心'
   | '工作目录'
@@ -95,27 +97,39 @@ export function Badge({ value }: { value: Review }) {
     </span>
   )
 }
-export function ReviewBar({ shot, media: target }: { shot?: Shot; media?: Asset }) {
-  const { act, p } = useStudio()
+export function ReviewBar({ shot, media: target, owner }: { shot?: Shot; media?: Asset; owner?: Project }) {
+  const { act, p: project, s, show } = useStudio()
+  const p = owner || project
   const current = shot?.review || target?.review || p.scriptReview
   const note = shot ? shot.feedback : target ? target.note : p.scriptNote
   const [editing, set] = useState(false)
   const [value, change] = useState(note)
+  const canRedraw = p.id !== 'global' && target?.kind === 'image' && !target.archived
+  const [redraw, enable] = useState(false)
   async function review(decision: Review) {
+    const image = canRedraw && redraw && decision === 'changes'
     if (
       await act(
         'review',
         {
           project: p.id,
+          revision: p.rev,
           shot: shot?.id,
           asset: target?.id,
           decision,
+          redraw: image,
+          sourceShot:
+            image && s && [...s.refs, ...s.images, s.binding?.first, s.binding?.last].includes(target?.id)
+              ? s.id
+              : undefined,
           note: decision === 'changes' ? value : '',
         },
         decision === 'changes' ? '修改意见已发送至项目' : '审核已更新',
       )
-    )
+    ) {
       set(false)
+      if (image) show('生图任务')
+    }
   }
   return (
     <div className="review">
@@ -123,15 +137,26 @@ export function ReviewBar({ shot, media: target }: { shot?: Shot; media?: Asset 
         <>
           <textarea
             placeholder="写下调整意见，接入的 AI 可以读取"
+            maxLength={canRedraw ? 2400 : 12000}
             rows={3}
             autoFocus
             value={value}
             onChange={(e) => change(e.target.value)}
           />
+          {canRedraw && (
+            <label className="switch">
+              <input type="checkbox" checked={redraw} onChange={(e) => enable(e.target.checked)} />
+              把原图和意见交给 AI 重画
+            </label>
+          )}
           <div className="row">
             <button onClick={() => set(false)}>取消</button>
-            <button className="primary" onClick={() => review('changes')}>
-              提交意见
+            <button
+              className="primary"
+              disabled={canRedraw && redraw && !value.trim()}
+              onClick={() => review('changes')}
+            >
+              {canRedraw && redraw ? '退回并提交生图' : '提交意见'}
             </button>
           </div>
         </>
@@ -170,26 +195,31 @@ export function ReviewBar({ shot, media: target }: { shot?: Shot; media?: Asset 
   )
 }
 export function UploadButton({
+  owner,
+  task,
   shot,
   label = '导入素材',
   audio = false,
   onDone,
 }: {
+  owner?: Project
+  task?: string
   shot?: string
   label?: string
   audio?: boolean
   onDone?: (a: Asset) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
-  const { p, refresh, notify } = useStudio()
+  const { p: project, refresh, notify } = useStudio()
+  const p = owner || project
   const [busy, set] = useState(false)
   return (
     <>
       <input
         type="file"
         hidden
-        multiple={!audio}
-        accept={audio ? 'audio/*' : 'image/*,audio/*,video/*'}
+        multiple={!audio && !task}
+        accept={task ? 'image/png,image/webp,image/jpeg' : audio ? 'audio/*' : 'image/*,audio/*,video/*'}
         ref={input}
         onChange={async (e) => {
           const files = Array.from(e.currentTarget.files || [])
@@ -197,7 +227,13 @@ export function UploadButton({
           try {
             for (const f of files) {
               const a = await request(
-                '/upload?' + new URLSearchParams({ project: p.id, name: f.name, shot: shot || '' }),
+                '/upload?' +
+                  new URLSearchParams({
+                    project: p.id,
+                    name: f.name,
+                    shot: shot || '',
+                    ...(task ? { task } : {}),
+                  }),
                 f,
               )
               await refresh()

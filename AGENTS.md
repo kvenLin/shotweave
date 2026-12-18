@@ -4,7 +4,9 @@
 
 开发用 Node.js 22.19+ 和 npm。修改后执行 `npm run check`、`npm run build`、`npm test`。测试服务使用独立 SHOTWEAVE_HOME 与 SHOTWEAVE_PORT。真实推理前确认 GPU 空闲且没有其他用户任务。避免把用户工作目录作为测试目录。
 
-新增工具时在 studio/contracts.ts 标注权限，在 studio/actions.ts 做服务端校验。UI 专用操作禁止加入 MCP 工具表。所有重任务进入串行队列，导出先做人工审核检查。
+新增工具时在 studio/contracts.ts 标注权限，在 studio/actions.ts 做服务端校验。UI 专用操作禁止加入 MCP 工具表。视频、安装、超分和导出进入本机串行队列，导出先做人工审核检查。
+
+生图先查 pending_work 与 get_cast。使用 claim_image_task 领取，Codex 优先用会话内置 image_gen，完成后 complete_image_task 回填并 inspect_frame 核对。图片任务由 studio/images.ts 管理，禁止交给 Tela / H3 或私自切换付费接口。角色草稿和人工确认分开处理，跨库只复制用户选定的素材或角色。不得改写用户的定稿或代替用户关闭意见。
 
 素材绑定以 studio/prep.ts 为准，保留旧版 refs 的读取能力。拍前规则写入 studio/assessment.ts，生成前请保持前端预览与服务端原文一致。作品重命名和归档只更新记录。原始媒体、已选素材与人工意见不得被自动覆盖。
 
