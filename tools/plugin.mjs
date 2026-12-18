@@ -17,6 +17,7 @@ assert(fs.existsSync(path.join(root, server.args[0])))
 const files = [
   'main.cjs',
   'enhance.py',
+  'repair.py',
   'public/index.html',
   'public/app.js',
   'public/app.css',
@@ -26,6 +27,7 @@ const pairs = files.map((f) => ['dist/' + f, 'app/' + f])
 for (const f of [
   'shotweave/SKILL.md',
   'shotweave-director/SKILL.md',
+  'shotweave-director/references/continuity.md',
   'shotweave-director/agents/openai.yaml',
 ]) {
   pairs.push(['skills/' + f, 'skills/' + f])

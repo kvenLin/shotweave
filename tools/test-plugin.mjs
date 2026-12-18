@@ -67,6 +67,8 @@ async function discover() {
       m?.toolsError,
     )
     assert(m && m.tools.get_direction && m.tools.open_studio)
+    for (const name of ['capture_reference', 'inspect_transition', 'repair_transition'])
+      assert(m.tools[name], name)
     assert.deepEqual(Object.keys(server.tools).sort(), Object.keys(m.tools).sort())
     for (const name of Object.keys(m.tools)) {
       const guarded = ['install_profile', 'export_film'].includes(name)
@@ -100,10 +102,10 @@ try {
   console.log(authorize('--enable'))
   const enabled = readConfig()
   assert(enabled.includes('# preserve me') && enabled.includes('other@other'))
-  assert.match(authorize('--enable'), /36\/38/)
+  assert.match(authorize('--enable'), /39\/41/)
   assert.equal(readConfig(), enabled, 'Repeated grants must be idempotent')
-  assert.match(authorize('--prompt'), /0\/38/)
-  assert.match(authorize('--enable'), /36\/38/)
+  assert.match(authorize('--prompt'), /0\/41/)
+  assert.match(authorize('--enable'), /39\/41/)
   run('plugin', 'add', plugin, '--json')
   await discover()
   await client.connect(new StdioClientTransport({ ...transport, env, cwd: transport.cwd }))

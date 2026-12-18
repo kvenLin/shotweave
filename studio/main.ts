@@ -94,7 +94,7 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
   )
   guard(
     req.headers.host === host && (!req.headers.origin || req.headers.origin === url),
@@ -250,6 +250,14 @@ async function mcp() {
           false,
           server.server.getClientVersion()?.name,
         )
+        if (name === 'inspect_transition')
+          return {
+            content: [
+              { type: 'text' as const, text: JSON.stringify(result.report) },
+              { type: 'image' as const, data: result.image, mimeType: 'image/png' },
+              { type: 'audio' as const, data: result.audio, mimeType: 'audio/wav' },
+            ],
+          }
         if (name === 'inspect_frame')
           return { content: [{ type: 'image' as const, data: result.data, mimeType: result.mimeType }] }
         if (name === 'inspect_voice') {

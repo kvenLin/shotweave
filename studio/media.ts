@@ -91,7 +91,7 @@ export async function inspect(src: string) {
       '-v',
       'error',
       '-show_entries',
-      'format=duration:stream=codec_type,codec_name,width,height,duration,sample_rate',
+      'format=duration:stream=codec_type,codec_name,width,height,duration,sample_rate,avg_frame_rate,r_frame_rate,color_space,pix_fmt',
       '-of',
       'json',
       src,
@@ -107,6 +107,10 @@ export async function inspect(src: string) {
     duration: Number(video?.duration || data.format.duration) || 0,
     sound: !!audio,
     codec: video?.codec_name,
+    fps: video?.avg_frame_rate,
+    nominalFps: video?.r_frame_rate,
+    colorSpace: video?.color_space,
+    pixelFormat: video?.pix_fmt,
   }
 }
 export async function ingest(

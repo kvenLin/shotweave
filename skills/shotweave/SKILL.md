@@ -1,11 +1,19 @@
 ---
 name: shotweave
-description: 在镜织工作台通过 MCP 为用户创建本地短片、准备 NVIDIA 环境、拆镜、配图、生成原声视频、响应审片意见、调整切点或按明确要求导出。
+description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、拆镜、配图、生成原声视频、响应审片意见、提取接戏参考、检查镜头连续性、修复局部音画、调整剪点或按明确要求导出。
 ---
 
 # 镜织协作
 
 创作或重拍时读取[镜织短片导演](../shotweave-director/SKILL.md)，或调用 get_direction 获取同版手册、每镜实际音色和候选观察。用 inspect_voice 直接试听已生成视频，再用 record_take_review 记录每条视频的取舍。人工审核与这些建议独立。
+
+## 接手续拍与调整切点
+
+先读[连续性处理](../shotweave-director/references/continuity.md)或用 `get_direction` 传 `continuity=true`。按每次改动前后的实际选片核对。只改后期时无需启动 H3。
+
+1. `capture_reference` 的 shot 指来源镜头。默认按出点向前取最后可见帧。用 `inspect_frame` 看图后，保留现有角色、音色和其他绑定，按用途放进 extras 或首帧。来源变化后复核 cutReferences 中的 stale 项。
+2. `inspect_transition` 和 `repair_transition` 的 shot 指后镜。前者可传候选 take 与试剪参数，返回原片时间、上下两排图和连播 WAV。后者使用当前已选剪点和最新 revision，motion、sound 可单独用。先听准范围，再修无对白处的声音。
+3. 经 `list_jobs`、`get_project` 查到修复候选后，按新片从零起算，重新检查两端，写 `record_take_review`。只有在授权剪辑后才用 `edit_cut` 选片，核对旧版仍可切回、已审镜头未变。工具不可用时按实际剪点分别用 `inspect_frame` 和 `inspect_voice`，如实说明未验证的部分。
 
 ## 每次创作先匹配角色
 

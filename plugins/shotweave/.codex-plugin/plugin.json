@@ -1,6 +1,6 @@
 {
   "name": "shotweave",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "在本地视频工作台编写剧本、生成分镜、导演 MiniMax H3 对白、逐条评片，并由创作者终审后导出。",
   "author": { "name": "kvenLin", "url": "https://github.com/kvenLin" },
   "homepage": "https://github.com/kvenLin/shotweave",

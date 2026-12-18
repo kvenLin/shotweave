@@ -31,6 +31,7 @@ import { asset, blocks, newShot, type Project, type Shot, type Actor, type Scope
 import { compose, guide, draft, authorBrief } from './prompts'
 import { direction } from './director'
 import directorGuide from '../skills/shotweave-director/SKILL.md'
+import continuityGuide from '../skills/shotweave-director/references/continuity.md'
 import {
   bindingOf,
   ordered,
@@ -61,6 +62,7 @@ import { assess, context, stillPlan } from './assessment'
 import { diagnostics, plan } from './environment'
 import { bridgeInfo } from './tela'
 import { ingest, still, listen } from './media'
+import { reference, selected, transition } from './transition'
 import { library, filmFile } from './films'
 import { enqueue, choose, taskView, pending, cancel, pump, addMedia } from './queue'
 import { studioAddress } from './lifecycle'
@@ -592,6 +594,7 @@ export async function invoke(
     return {
       revision: current.rev,
       manual: directorGuide,
+      continuity: a.continuity ? continuityGuide : undefined,
       casting: casting(current, a.shot ? shots[0] : undefined),
       shots: shots.map((s) => direction(current, s)),
     }
@@ -608,6 +611,64 @@ export async function invoke(
       script: current.script,
       look: current.look,
       shots: shots.map((s) => context(current, s)),
+    }
+  }
+  if (name === 'inspect_transition') {
+    const rev = current.rev
+    const result = await transition(current, a.shot, a)
+    checkRev(current, rev)
+    if (agent) auth('read', current)
+    return result
+  }
+  if (name === 'capture_reference') {
+    const rev = current.rev
+    const s = current.shots.find((x) => x.id === a.shot)
+    guard(s, '镜头不存在')
+    const c = selected(current, s)
+    guard(asset(current, c.take)?.review !== 'changes', '不能提取已退回的素材')
+    guard(a.offsetFrames < c.frames, '超出已选用的剪辑范围')
+    const index = a.edge === 'in' ? a.offsetFrames : c.frames - 1 - a.offsetFrames
+    const cutSource = {
+      shot: s.id,
+      edge: a.edge,
+      offsetFrames: a.offsetFrames,
+      time: c.trimIn + index / 24,
+      trimIn: c.trimIn,
+      trimOut: c.trimOut,
+    }
+    const cached = current.assets.find(
+      (x) =>
+        !x.archived &&
+        x.review !== 'changes' &&
+        x.parent === c.take &&
+        x.cutSource?.shot === s.id &&
+        x.cutSource.time === cutSource.time &&
+        x.cutSource.trimIn === c.trimIn &&
+        x.cutSource.trimOut === c.trimOut,
+    )
+    if (cached) return { asset: cached.id, revision: rev, cutSource: cached.cutSource, reused: true }
+    const png = await reference(current, c, index)
+    checkRev(current, rev)
+    if (agent) auth('write', current)
+    const temp = path.join(ensure(cfg.cache), id() + '.png')
+    fs.writeFileSync(temp, png, { flag: 'wx' })
+    try {
+      const image = await ingest(current, temp, s.title + ' · 接戏 ' + cutSource.time.toFixed(3) + 's.png')
+      try {
+        checkRev(current, rev)
+        if (agent) auth('write', current)
+        const dest = structuredClone(current)
+        addMedia(dest, { ...image, parent: c.take, cutSource, target: 'reference' })
+        commit(dest)
+      } catch (e) {
+        for (const file of [image.file, image.thumbnail])
+          if (file) fs.rmSync(path.join(dirOf(current.id), file), { force: true })
+        throw e
+      }
+      log(actor, '提取接戏参考', image.name, current.id)
+      return { asset: image.id, revision: findProject(current.id).rev, cutSource, reused: false }
+    } finally {
+      fs.rmSync(temp, { force: true })
     }
   }
   if (name === 'inspect_frame' || name === 'inspect_voice') {
@@ -846,6 +907,8 @@ export async function invoke(
           }
     case 'generate_shot':
       return { job: enqueue(actor, a.kind, p, s, a) }
+    case 'repair_transition':
+      return { job: enqueue(actor, 'repair', p, s, a) }
     case 'export_film':
       return { job: enqueue(actor, 'export', p, undefined, a) }
     case 'rights':

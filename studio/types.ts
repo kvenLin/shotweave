@@ -2,7 +2,7 @@ export const scopes = ['read', 'write', 'generate', 'export', 'install'] as cons
 export type Scope = (typeof scopes)[number]
 export type Review = 'pending' | 'approved' | 'changes'
 export type Media = 'image' | 'audio' | 'video'
-export type Action = 'image' | 'video' | 'enhance' | 'export' | 'install'
+export type Action = 'image' | 'video' | 'enhance' | 'repair' | 'export' | 'install'
 export type Mode = 'text' | 'reference' | 'frames'
 export type Actor = 'human' | 'agent' | 'worker'
 export type Target = 'first' | 'last' | 'reference'
@@ -63,6 +63,30 @@ export type Asset = {
   review: Review
   note: string
   parent?: string
+  repair?: {
+    previous: string
+    trimIn: number
+    trimOut: number
+    motionFrames?: number
+    region?: { left: number; top: number; right: number; bottom: number; anchors: { x: number; y: number }[] }
+    sound?: {
+      start: number
+      end: number
+      roomStart: number
+      roomEnd: number
+      roomGainDb: number
+      preserve?: { start: number; end: number; gainDb: number; fadeIn: number; fadeOut: number }[]
+      effect?: { asset: string; start: number; end: number; at: number; stretch: number; gainDb: number }
+    }
+  }
+  cutSource?: {
+    shot: string
+    time: number
+    edge: 'in' | 'out'
+    offsetFrames: number
+    trimIn: number
+    trimOut: number
+  }
   recipe?: string
   target?: ImageTask['target']
   origin?: string
@@ -220,6 +244,30 @@ export function tc(v: number) {
     .join(':')
 }
 export const frame = (v: number) => Math.round(v * 24) / 24
+// Render uses [trimIn, trimOut) and rounds the duration once, not each endpoint.
+export function cutInfo(s: Shot) {
+  if (!s.take) return null
+  const frames = Math.round(24 * duration(s))
+  return {
+    take: s.take,
+    trimIn: s.trimIn,
+    trimOut: s.trimOut,
+    volume: s.volume,
+    frames,
+    lastTime: frames > 0 ? s.trimIn + (frames - 1) / 24 : null,
+  }
+}
+export function cutReferences(p: Project, s: Shot) {
+  return s.refs.flatMap((id) => {
+    const item = asset(p, id)
+    const ref = item?.cutSource
+    if (!ref) return []
+    const source = p.shots.find((x) => x.id === ref.shot)
+    const stale =
+      !source || source.take !== item.parent || source.trimIn !== ref.trimIn || source.trimOut !== ref.trimOut
+    return [{ asset: id, take: item.parent, ...ref, stale }]
+  })
+}
 export const asset = (p: Project, id: string) => p.assets.find((a) => a.id === id)
 export function blocks(p: Project) {
   const b: string[] = []

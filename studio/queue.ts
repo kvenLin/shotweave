@@ -1,10 +1,11 @@
 import path from 'node:path'
 import fs from 'node:fs'
-import { prefs, findProject, ensure, guard, cfg, home, save, jobs, now, id, log, commit } from './base'
+import { prefs, findProject, ensure, guard, cfg, home, save, jobs, now, id, log, commit, dirOf } from './base'
 import { generate, recipe } from './tela'
 import { assess } from './assessment'
 import { install } from './environment'
 import { ingest, enhance, render } from './media'
+import { repair, repairPlan } from './repair'
 import {
   blocks,
   asset,
@@ -71,7 +72,9 @@ export function enqueue(
     spec = { revision: p.rev, size: opts.size }
   } else if (action !== 'install') {
     guard(s && p, '找不到镜头')
-    if (action === 'enhance') {
+    if (action === 'repair') {
+      spec = repairPlan(p, s.id, opts)
+    } else if (action === 'enhance') {
       guard(s.take, '先选定一个视频')
       spec = { take: s.take, strength: opts.strength }
     } else {
@@ -87,6 +90,7 @@ export function enqueue(
     {
       video: '生成视频',
       enhance: '超分',
+      repair: '接戏修复',
       install: '环境安装',
       export: '导出成片',
     }[action] +
@@ -171,21 +175,62 @@ export async function pump() {
         guard(s, '镜头已移除')
         const initial = JSON.stringify(s)
         const file =
-          j.action === 'enhance'
-            ? await enhance(p, j.recipe.take, work, j.recipe.strength, ctx)
-            : await generate(j.recipe, work, ctx)
+          j.action === 'repair'
+            ? await repair(p, j.recipe, work, ctx)
+            : j.action === 'enhance'
+              ? await enhance(p, j.recipe.take, work, j.recipe.strength, ctx)
+              : await generate(j.recipe, work, ctx)
         signal.throwIfAborted()
         report(0.97, '检查输出并回填')
+        const verifyRepair = () => {
+          signal.throwIfAborted()
+          if (j.action !== 'repair') return
+          guard(findProject(p.id) === p && p.rev === j.recipe.revision, '剪辑发生变化，请重新检查接点')
+          guard(
+            j.actor !== 'agent' ||
+              (cfg.agent &&
+                (!cfg.activeOnly || p.id === prefs.active) &&
+                p.rights.includes('read') &&
+                p.rights.includes('generate')),
+            '项目访问已撤销',
+          )
+        }
+        verifyRepair()
         const a = await ingest(p, file, path.basename(file), ctx)
-        signal.throwIfAborted()
+        try {
+          verifyRepair()
+        } catch (error) {
+          for (const f of [a.file, a.thumbnail]) if (f) fs.rmSync(path.join(dirOf(p.id), f), { force: true })
+          throw error
+        }
         a.name = j.title + ' · ' + (s.takes.length + s.images.length + 1)
         a.recipe = j.recipe.prompt
         a.seed = j.recipe.seed
         a.parent = j.recipe.take
+        if (j.action === 'repair') {
+          const { previous, next, motion, sound } = j.recipe
+          a.repair = {
+            previous: previous.take,
+            trimIn: next.trimIn,
+            trimOut: next.trimOut,
+            motionFrames: motion?.frames,
+            region: motion?.region,
+            sound,
+          }
+        }
         const latest = p.shots.find((s) => s.id === j.shot)
         const unchanged =
           latest && (!j.recipe.fingerprint || assess(p, latest).fingerprint === j.recipe.fingerprint)
-        addMedia(p, a, latest, !!unchanged && !!latest && JSON.stringify(latest) === initial && !latest.take)
+        addMedia(
+          p,
+          a,
+          latest,
+          j.action !== 'repair' &&
+            !!unchanged &&
+            !!latest &&
+            JSON.stringify(latest) === initial &&
+            !latest.take,
+        )
         j.result = a.id
       }
       commit(p)

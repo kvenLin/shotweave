@@ -108,6 +108,15 @@ try {
     if (second?.take) {
       await checkCut(page, video, first, second)
       await click('暂停')
+      await click('检查与前镜的衔接')
+      await page.waitForFunction(
+        () =>
+          document.querySelector('dialog[open] img')?.naturalWidth > 0 &&
+          document.querySelector('dialog[open] audio')?.readyState >= 1,
+      )
+      await esc()
+      await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+      assert.equal((await (await page.request.get(base + '/state')).json()).project.rev, project.rev)
     } else await click('下一镜')
     await page.waitForTimeout(260)
     await click('画面生成')

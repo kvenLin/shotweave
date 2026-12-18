@@ -1,4 +1,4 @@
-import { asset, type Project, type Shot } from './types'
+import { asset, cutInfo, cutReferences, type Project, type Shot } from './types'
 import { bindingOf, linesOf, speakers } from './prep'
 
 // A pacing suggestion, not ASR. Long takes may need business after the line, not slower speech.
@@ -32,7 +32,17 @@ export function delivery(s: Shot) {
 export function direction(p: Project, s: Shot) {
   const i = p.shots.findIndex((item) => item.id === s.id)
   const adjacent = (x?: Shot) =>
-    x ? { title: x.title, dialogue: x.dialogue, action: x.description, take: x.take } : null
+    x
+      ? {
+          id: x.id,
+          title: x.title,
+          dialogue: x.dialogue,
+          action: x.description,
+          take: x.take,
+          cut: cutInfo(x),
+          review: x.review,
+        }
+      : null
   const b = bindingOf(p, s)
   const audio = s.refs.filter((id) => asset(p, id)?.kind === 'audio')
   const voices = speakers(s).map((role) => {
@@ -49,6 +59,11 @@ export function direction(p: Project, s: Shot) {
   })
   const plan = delivery(s)
   const advice: string[] = []
+  if (p.shots[i - 1]?.take)
+    advice.push(
+      '先看前镜实际出点前的动作。插镜后找同机位，核对视线、光向、道具归属和运动方向。两镜有片后用 inspect_transition 连看连听。',
+    )
+  if (cutReferences(p, s).some((x) => x.stale)) advice.push('接戏参考的来源或剪点已变化，请重新核对。')
   if (plan.beats.length && s.mode !== 'reference')
     advice.push('本镜未发送音色。对白优先多参考，首尾帧模式只收图片。')
   for (const v of voices) {
@@ -69,6 +84,8 @@ export function direction(p: Project, s: Shot) {
     shot: s.id,
     title: s.title,
     notes: s.notes,
+    cut: cutInfo(s),
+    cutReferences: cutReferences(p, s),
     previous: adjacent(p.shots[i - 1]),
     next: adjacent(p.shots[i + 1]),
     mode: s.mode,

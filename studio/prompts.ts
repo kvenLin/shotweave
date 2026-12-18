@@ -1,7 +1,11 @@
-import { asset, newShot, type Project, type Shot } from './types'
+import { asset, cutReferences, newShot, type Project, type Shot } from './types'
 import { bindingOf, linesOf, castFor } from './prep'
 import { delivery } from './director'
 export const guide = [
+  [
+    '从实际剪点接戏',
+    '写清前镜已完成的动作、当前受力与下一步。插镜后找同机位参考，保留左右、视线、窗光、道具形状和持握手。区分无声微笑与出声笑。',
+  ],
   ['先写这句话的用意', '试探、掩饰、打趣或改口。写清是什么令对方改变主意。让动作承担一部分台词。'],
   [
     '让停顿里有事发生',
@@ -124,12 +128,35 @@ export function compose(p: Project, s: Shot) {
     warn.push('音色数量与说话人数量不同，请核对参考顺序。')
   if (/竖|举|抬/.test(s.description) && /指|手/.test(s.description) && acts.length > 1)
     warn.push('检查首帧中手是否已经抬起，动作应晚于提问。')
+  const anchors = cutReferences(p, s)
+  if (anchors.some((x) => x.stale)) warn.push('接戏参考的来源版本或剪点已改变，请复核后再拍。')
+  const expression = s.description + ' ' + s.english
+  const smile = /笑|smil|grin/i.test(expression)
+  const audible = (text: string) =>
+    /笑出声|出声笑|大笑|笑声|咯咯|哈哈|放声笑|轻笑一声|\b(laugh\w*|chuckl\w*|giggl\w*)\b/i.test(
+      text.replace(
+        /(?:no|without|never|not|silent(?:ly)?)\s+(?:(?:any|audible|added)\s+)*(?:laugh\w*|chuckl\w*|giggl\w*)/gi,
+        '',
+      ),
+    )
+  const quiet =
+    /无声|不出声|不笑出声|(?:没有|不发出|不要|无)笑声|笑而不语|silent(?:ly)? (?:smil|laugh)/i.test(expression)
+  const laugh = audible(expression) && !quiet
+  if (quiet && audible(s.english)) warn.push('英文画面仍可能要求出声笑，请和无声表情的要求核对。')
+  if (smile && s.prompt.trim()) {
+    if (!laugh && audible(s.prompt))
+      warn.push('手写原文可能仍有笑声指令，请核对画面与声音两段，避免无声微笑变成出声笑。')
+    else if (!/laugh|giggl|chuckl|silent|no vocal/i.test(s.prompt))
+      warn.push('笑的声音意图未写清，区分无声表情和有意的笑声。')
+  }
   const match = roles.map((role) =>
-    pics.findIndex((a) => a?.id === cast.find((c) => c.role === role)?.portrait?.id),
+    pics.findIndex((a) => !a.cutSource && a.id === cast.find((c) => c.role === role)?.portrait?.id),
   )
-  const available = pics.map((_, i) => i).filter((i) => !match.includes(i))
+  const available = pics
+    .map((_, i) => i)
+    .filter((i) => !match.includes(i) && !pics[i].cutSource && pics[i].id !== bind.last)
   const definitions = Array.from(
-    { length: Math.max(1, roles.length || pics.length, audio.length) },
+    { length: Math.max(1, roles.length || available.length, audio.length) },
     (_, i) => {
       const pic = (match[i] ?? -1) >= 0 ? match[i] : available.shift()
       const n = i + 1
@@ -162,6 +189,18 @@ export function compose(p: Project, s: Shot) {
     },
   )
   if (s.mode === 'frames') definitions.splice(Math.max(roles.length, 1))
+  if (s.mode === 'reference')
+    pics.forEach((pic, i) => {
+      if (!pic.cutSource || pic.id === bind.last) return
+      const tag = '<Picture ' + (i + 1) + '>'
+      definitions.push(
+        'Use ' +
+          tag +
+          ' as a continuity reference for screen positions, gaze, lighting, prop shape and grip. Continue the action from its current state without repeating a completed gesture.',
+      )
+      if (s.prompt.trim() && !s.prompt.includes(tag))
+        warn.push('手写原文中未引用接戏图 ' + tag + '，请核对位置和用途。')
+    })
   if (s.mode === 'reference' && roles.length)
     for (const i of available)
       if (pics[i]?.id !== bind.last)
@@ -229,7 +268,12 @@ export function compose(p: Project, s: Shot) {
       ' ' +
       cut +
       ' ' +
-      (timing.join(' ') || silence) +
+      (timing.join(' ') || (laugh ? 'No spoken words or narration.' : silence)) +
+      (laugh
+        ? ' Keep the requested laugh natural and synchronized to the visible breath.'
+        : smile
+          ? ' Express the smile through the eyes and cheeks only, without audible laughter or added vocalizations.'
+          : '') +
       (speaking.size > 1
         ? ' Only the speaker articulates. Let the listener register the words with a change in gaze before answering. No overlap.'
         : '') +

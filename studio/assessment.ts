@@ -1,4 +1,4 @@
-import { asset, type Project, type Shot, type Target } from './types'
+import { asset, cutInfo, cutReferences, type Project, type Shot, type Target } from './types'
 import { compose } from './prompts'
 import { bindingOf, linesOf, speakers, voiceFor, castFor } from './prep'
 
@@ -49,6 +49,7 @@ const snippet = (s?: Shot) =>
     first: s.binding?.first,
     last: s.binding?.last,
     refs: s.refs,
+    cut: cutInfo(s),
   }
 export function assess(p: Project, s: Shot) {
   const index = p.shots.findIndex((v) => v.id === s.id),
@@ -132,6 +133,11 @@ export function assess(p: Project, s: Shot) {
     if (a?.review === 'changes') return { action: 'redo', why: a.note || '素材已退回，建议换图或重新生成。' }
     if (!a) {
       if (start && s.mode === 'frames') return { action: 'redo', why: '需要动作前的姿态。请导入或生成首帧。' }
+      if (start && previous?.take)
+        return {
+          action: 'optional',
+          why: '续接动作先看已选版本出点前的画面，插镜后可从更早的同机位提取参考。',
+        }
       if (start && previous && bindingOf(p, previous).last)
         return { action: 'consider', why: '上一镜已有尾帧，可先检查能否沿用。' }
       if (!start && motion)
@@ -155,6 +161,7 @@ export function assess(p: Project, s: Shot) {
     snippet(previous),
     snippet(s),
     snippet(next),
+    cutReferences(p, s),
     s.seconds,
     s.mode,
     s.prompt,
@@ -196,6 +203,8 @@ export function context(p: Project, s: Shot) {
     dialogue: s.dialogue,
     notes: s.notes,
     feedback: s.feedback,
+    cut: cutInfo(s),
+    cutReferences: cutReferences(p, s),
     previous: snippet(p.shots[check.index - 2]),
     next: snippet(p.shots[check.index]),
     binding: bindingOf(p, s),

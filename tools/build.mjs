@@ -28,6 +28,7 @@ const results = await Promise.all([
 ])
 copyFileSync('src/index.html', 'dist/public/index.html')
 copyFileSync('studio/enhance.py', 'dist/enhance.py')
+copyFileSync('studio/repair.py', 'dist/repair.py')
 const packages = new Set()
 for (const r of results)
   for (const f of Object.keys(r.metafile.inputs)) {

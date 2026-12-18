@@ -36,6 +36,86 @@ import { asset, tc, frame, duration, type Shot } from '../studio/types'
 import { useStudio, media, pad, num, ReviewBar, UploadButton, Add, Badge, Empty } from './ui'
 import { Generator } from './Generator'
 import { usePreviewAudio } from './usePreviewAudio'
+import type { transition } from '../studio/transition'
+
+function TransitionReview({ pause }: { pause: () => void }) {
+  const { p, s, read, act } = useStudio()
+  const previous = p.shots[p.shots.findIndex((v) => v.id === s.id) - 1]
+  const [pending, setPending] = useState(false)
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof transition>> | null>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const player = useRef<HTMLAudioElement>(null)
+  useEffect(() => {
+    const box = dialog.current,
+      audio = player.current
+    if (!preview || !box || !audio) return
+    const bytes = Uint8Array.from(atob(preview.audio), (x) => x.charCodeAt(0))
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
+    audio.src = url
+    box.showModal()
+    return () => {
+      audio.pause()
+      URL.revokeObjectURL(url)
+    }
+  }, [preview])
+  if (!previous?.take) return null
+  const r = preview?.report
+  return (
+    <>
+      <div className="row">
+        <button
+          className="grow"
+          disabled={pending}
+          onClick={async () => {
+            setPending(true)
+            const result = await read('inspect_transition', { project: p.id, revision: p.rev, shot: s.id })
+            if (result && dialog.current) {
+              pause()
+              setPreview(result)
+            }
+            setPending(false)
+          }}
+        >
+          <AudioLines />
+          {pending ? '正在读取…' : '检查与前镜的衔接'}
+        </button>
+        <button
+          className="link"
+          onClick={() =>
+            act('capture_reference', { project: p.id, shot: previous.id }, '前镜末帧已存入素材库')
+          }
+        >
+          取前镜末帧
+        </button>
+      </div>
+      <dialog ref={dialog} className="cut-preview" onClose={() => setPreview(null)}>
+        {preview && r && (
+          <>
+            <div className="row">
+              <strong className="grow">切点检查</strong>
+              <button onClick={() => dialog.current?.close()}>关闭</button>
+            </div>
+            <p>
+              上排 · {previous.title}　下排 · {s.title}　各从左往右
+            </p>
+            <img
+              src={'data:image/png;base64,' + preview.image}
+              alt="上方为前镜结尾，下方为本镜开头，均按播放顺序排列"
+            />
+            <p>
+              原声在 {num(r.audioCut)} 秒切换，不含配乐。切点前后电平为 {r.previous.edgeDbfs} 和{' '}
+              {r.next.edgeDbfs} dBFS。
+            </p>
+            <audio ref={player} controls preload="metadata" />
+            <p className="dim">
+              核对视线、手势、道具和环境声。同机位可参考缩略图亮度差 {r.lumaStep}，换机位时以实际表演为准。
+            </p>
+          </>
+        )}
+      </dialog>
+    </>
+  )
+}
 
 function Inspector({
   video,
@@ -109,7 +189,7 @@ function Inspector({
                     >
                       <img src={media(p, id, true)} />
                       <span>
-                        V{pad(s.takes.length - i)} {a.parent ? '· 超分' : ''}
+                        V{pad(s.takes.length - i)} {a.repair ? '· 修复' : a.parent ? '· 超分' : ''}
                       </span>
                       {id === s.take && <Check />}
                     </button>
@@ -227,6 +307,7 @@ function Inspector({
                   />
                   <small>{Math.round(s.volume * 100)}%</small>
                 </div>
+                <TransitionReview key={p.id + s.id + p.rev} pause={() => video.current?.pause()} />
               </>
             )}
             <div className="line" />
@@ -454,7 +535,12 @@ export function Editor() {
   }, [panel])
   useEffect(() => {
     function press(e: KeyboardEvent) {
-      if (panel || /INPUT|TEXTAREA|SELECT|BUTTON/.test((e.target as HTMLElement).tagName)) return
+      if (
+        panel ||
+        (e.target as HTMLElement).closest('dialog') ||
+        /INPUT|TEXTAREA|SELECT|BUTTON/.test((e.target as HTMLElement).tagName)
+      )
+        return
       if (e.code === 'Space') {
         e.preventDefault()
         toggle()

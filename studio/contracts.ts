@@ -8,6 +8,12 @@ const title = z.string().trim().min(1).max(100),
   ver = { ...pid, revision: z.number().int().optional() },
   sid = { ...ver, shot: key }
 const level = z.number().min(0).max(1)
+const previewCut = {
+  take: key.optional(),
+  trimIn: z.number().nonnegative().optional(),
+  trimOut: z.number().positive().optional(),
+  volume: level.optional(),
+}
 const link = z.union([key, z.literal('')])
 const voice = z.object({ role: z.string().trim().min(1).max(32), audio: link }).strict()
 const role = voice.shape.role
@@ -62,7 +68,11 @@ const create = z.object({
   look: text.default(''),
   shots: z.array(inputs).max(120).optional(),
 })
-const tool = (scope: Scope, desc: string, shape: z.ZodObject) => ({ scope, desc, shape: shape.strict() })
+const tool = <T extends z.ZodRawShape>(scope: Scope, desc: string, shape: z.ZodObject<T>) => ({
+  scope,
+  desc,
+  shape: shape.strict(),
+})
 export const tools = {
   open_studio: tool(
     'read',
@@ -110,8 +120,8 @@ export const tools = {
   get_project: tool('read', '读取剧本、镜头、资产 ID、人工意见和导出阻碍。', z.object(pid)),
   get_direction: tool(
     'read',
-    '对照导演手册，读相邻镜头、实发音色、对白时长估算和每条候选的评片建议。',
-    z.object({ ...pid, shot: key.optional() }),
+    '对照导演手册，读实际剪点、接戏参考、实发音色和候选观察。续拍、修剪和补声时传 continuity 读取接戏指南。',
+    z.object({ ...pid, shot: key.optional(), continuity: z.boolean().optional() }),
   ),
   record_take_review: tool(
     'write',
@@ -123,6 +133,95 @@ export const tools = {
       performance: message,
       sound: message,
       range: z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict().optional(),
+    }),
+  ),
+  repair_transition: tool(
+    'generate',
+    '为后镜当前选段生成独立修复候选，不改剪辑或审核。先 inspect_transition，再传其 revision。motion 限同机位微跳。sound 只替换听过且无台词的区间，start/end/at 均用各自原片秒数，roomStart/roomEnd 取前镜干净底声。可只选一项。需 Python、NumPy 与 SciPy。',
+    z.object({
+      ...sid,
+      revision: z.number().int().nonnegative(),
+      motion: z
+        .object({
+          frames: z.number().int().min(5).max(16).default(12),
+          region: z
+            .object({
+              left: level,
+              top: level,
+              right: level,
+              bottom: level,
+              anchors: z
+                .array(z.object({ x: level, y: level }).strict())
+                .min(1)
+                .max(8),
+            })
+            .strict()
+            .optional()
+            .describe('可选人物区域及稳定跟踪点，使用前镜末帧左上为原点的 0 到 1 比例坐标'),
+        })
+        .strict()
+        .optional(),
+      sound: z
+        .object({
+          start: z.number().nonnegative(),
+          end: z.number().positive(),
+          roomStart: z.number().nonnegative(),
+          roomEnd: z.number().positive(),
+          roomGainDb: z.number().min(-24).max(12).default(0),
+          preserve: z
+            .array(
+              z
+                .object({
+                  start: z.number().nonnegative(),
+                  end: z.number().positive(),
+                  gainDb: z.number().min(-36).max(0),
+                  fadeIn: z.number().min(0.01).max(2).default(0.08),
+                  fadeOut: z.number().min(0.01).max(2).default(0.08),
+                })
+                .strict(),
+            )
+            .max(4)
+            .optional()
+            .describe('只混回已听过的干净呼吸等细节，按后镜原片秒数排列，淡入淡出均在保留区间内'),
+          effect: z
+            .object({
+              asset: key,
+              start: z.number().nonnegative(),
+              end: z.number().positive(),
+              at: z.number().nonnegative(),
+              stretch: z.number().min(0.75).max(1.5).default(1),
+              gainDb: z.number().min(-36).max(6).default(0),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict()
+        .optional(),
+    }),
+  ),
+  inspect_transition: tool(
+    'read',
+    '以 shot 为后镜，查看剪点前后两排画面并连听原声，包含镜头音量，不含配乐。可试后镜候选和剪点，previous 可试前镜。仅读取。',
+    z.object({
+      ...sid,
+      ...previewCut,
+      previous: z.object(previewCut).strict().optional(),
+      seconds: z.number().min(0.25).max(5).default(2).describe('每侧试听秒数'),
+    }),
+  ),
+  capture_reference: tool(
+    'write',
+    '从来源镜头 shot 当前选用范围提取原尺寸接戏图。out 的 0 是最后可见帧，in 的 0 是第一帧。只入素材库，不自动绑定。',
+    z.object({
+      ...sid,
+      edge: z.enum(['in', 'out']).default('out'),
+      offsetFrames: z
+        .number()
+        .int()
+        .min(0)
+        .max(86400)
+        .default(0)
+        .describe('从指定边缘向片内偏移的帧数，24 fps'),
     }),
   ),
   inspect_frame: tool(

@@ -825,6 +825,21 @@ p,
   margin-top: 8px;
 }
 .direction-note b { color: #c4d9d6; }
+.cut-preview {
+  margin: auto;
+  padding: 20px;
+  width: min(96vw, 1100px);
+  color: inherit;
+  background: #151e20;
+  border: 1px solid #385956;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.cut-preview::backdrop { background: #030508c9; }
+.cut-preview p { margin: 10px 0; }
+.cut-preview img, .cut-preview audio { display: block; width: 100%; }
+.cut-preview img { max-height: 55vh; object-fit: contain; }
 .versions,
 .bind {
   display: flex;

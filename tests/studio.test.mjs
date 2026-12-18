@@ -21,7 +21,7 @@ async function post(name, args = {}, headers = {}) {
   if (!r.ok) throw Error(data.error)
   return data
 }
-test('ShotWeave integration', { timeout: 50000 }, async (t) => {
+test('ShotWeave integration', { timeout: 90000 }, async (t) => {
   const child = spawn(process.execPath, [file, 'serve'], {
     env: { ...process.env, ...env },
     windowsHide: true,
@@ -66,6 +66,7 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
       'get_project',
       'get_direction',
       'inspect_frame',
+      'inspect_transition',
       'inspect_voice',
       'inspect_prompt',
       'assess_shots',
@@ -84,7 +85,14 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
       assert.equal(annotations.openWorldHint, name === 'install_profile', name)
       if (
         !reads.has(name) &&
-        !['open_studio', 'create_project', 'request_image', 'generate_shot'].includes(name)
+        ![
+          'open_studio',
+          'create_project',
+          'request_image',
+          'generate_shot',
+          'capture_reference',
+          'repair_transition',
+        ].includes(name)
       )
         assert.equal(annotations.destructiveHint, true, name)
     }
@@ -591,6 +599,216 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
       await ai('edit_cut', { ...ref, take: alt })
       assert.deepEqual(cut(await get()), [alt, 0.25, 0.75, 0.59, 'pending'])
       await assert.rejects(ai('export_film', { project, confirm: true }), /人工/)
+      await t.test(
+        'Inspect selected boundaries and audition candidates without changing either edit',
+        async (t) => {
+          const next = { project, shot: other }
+          await assert.rejects(ai('inspect_transition', ref), /前镜/)
+          await assert.rejects(ai('inspect_transition', next), /选择/)
+          await assert.rejects(ai('capture_reference', { ...ref, offsetFrames: 12 }), /范围/)
+          const pic = await ai('capture_reference', ref)
+          assert.equal(pic.cutSource.time, 0.25 + 11 / 24)
+          assert.equal((await ai('capture_reference', ref)).reused, true)
+          const atStart = await ai('capture_reference', { ...ref, edge: 'in' })
+          assert.equal(atStart.cutSource.time, 0.25)
+          const img = (await ai('get_project', { project })).assets.find((x) => x.id === pic.asset)
+          assert.deepEqual([img.width, img.height, img.parent, img.review], [128, 72, alt, 'pending'])
+          await ai('edit_shot', {
+            ...next,
+            values: {
+              mode: 'reference',
+              roles: ['小岚'],
+              description: '无声微笑',
+              binding: { first: '', last: '', extras: [pic.asset], voices: [] },
+            },
+          })
+          const prompt = await ai('inspect_prompt', next)
+          assert.match(prompt.prompt, /Use <Picture 1> as a continuity reference/)
+          assert.doesNotMatch(prompt.prompt, /subject from <Picture 1>/i)
+          assert.match(prompt.prompt, /without audible laughter/)
+          assert.equal(prompt.direction.previous.cut.lastTime, pic.cutSource.time)
+          assert.match((await ai('get_direction', { ...next, continuity: true })).continuity, /Hermite/)
+          await ai('edit_shot', { ...next, values: { prompt: prompt.prompt + '\nShe giggles.' } })
+          assert.match((await ai('inspect_prompt', next)).warn.join(' '), /仍有笑声/)
+          await ai('edit_shot', { ...next, values: { description: '她大笑出声', prompt: '' } })
+          const laugh = await ai('inspect_prompt', next)
+          assert.match(laugh.prompt, /requested laugh/)
+          assert.doesNotMatch(laugh.prompt, /completely silent/)
+          await ai('edit_shot', { ...next, values: { prompt: prompt.prompt } })
+          assert.equal((await ai('inspect_prompt', next)).prompt, prompt.prompt)
+          const makeVideo = (filename, filter, sound = true) => {
+            const r = spawnSync(
+              cfg.ffmpeg,
+              [
+                '-v',
+                'error',
+                '-f',
+                'lavfi',
+                '-i',
+                filter,
+                ...(sound ? ['-f', 'lavfi', '-i', 'sine=frequency=660:duration=1'] : []),
+                '-pix_fmt',
+                'yuv420p',
+                '-c:v',
+                'libx264',
+                '-c:a',
+                'aac',
+                path.join(inbox, filename),
+              ],
+              { windowsHide: true },
+            )
+            assert.equal(r.status, 0, r.stderr?.toString())
+            return ai('attach_media', { ...next, filename })
+          }
+          const black = await makeVideo('black.mp4', 'color=size=128x72:rate=24:duration=1')
+          const white = await makeVideo('white.mp4', 'color=white:size=128x72:rate=24:duration=1', false)
+          const preview = async (args) => {
+            const result = await client.callTool({
+              name: 'inspect_transition',
+              arguments: { ...next, ...args },
+            })
+            assert.equal(result.isError, undefined, result.content[0].text)
+            const [json, image, audio] = result.content
+            assert.equal(image.mimeType, 'image/png')
+            assert.equal(Buffer.from(image.data, 'base64').subarray(1, 4).toString(), 'PNG')
+            assert.equal(audio.mimeType, 'audio/wav')
+            const wav = Buffer.from(audio.data, 'base64')
+            assert.equal(wav.readUInt32LE(40), wav.length - 44)
+            return JSON.parse(json.text)
+          }
+          const initial = await preview({})
+          assert.equal(initial.previous.times.at(-1), pic.cutSource.time)
+          assert.equal(initial.next.take, black.id)
+          assert.equal(initial.audioCut, 0.5)
+          const reverse = await preview({ previous: { take } })
+          assert.equal(reverse.previous.trimIn, 0.125)
+          assert.equal(reverse.previous.trimOut, 0.875)
+          assert.equal(reverse.audioCut, 0.75)
+          assert.equal((await get()).take, alt)
+          assert.equal(initial.lumaStep, 0)
+          const trial = await preview({ take: white.id, trimIn: 0.5, trimOut: 13 / 24 })
+          assert.ok(trial.lumaStep > 50)
+          assert.equal(trial.next.frames, 1)
+          assert.equal(trial.next.hasAudio, false)
+          assert.equal(trial.next.edgeDbfs, -96)
+          assert.equal((await preview({ volume: 0 })).next.edgeDbfs, -96)
+          assert.equal(initial.revision, trial.revision)
+          await assert.rejects(ai('inspect_transition', { ...next, take: alt }), /本镜|属于/)
+          await assert.rejects(ai('inspect_transition', { ...next, trimOut: 8 }), /范围/)
+          const {
+            shots: [check],
+          } = await ai('assess_shots', next)
+          await ai('write_assessment', {
+            ...next,
+            fingerprint: check.fingerprint,
+            first: 'keep',
+            last: 'optional',
+            reason: '核对已选出点',
+          })
+          await ai('edit_cut', { ...ref, take, trimIn: 0, trimOut: 1 })
+          const updated = await ai('assess_shots', next)
+          assert.equal(updated.shots[0].stale, true)
+          assert.ok(updated.shots[0].issues.some((x) => x.includes('接戏参考')))
+          assert.equal(updated.shots[0].cutReferences[0].stale, true)
+          assert.equal(updated.shots[0].cut.take, black.id)
+          await assert.rejects(
+            ai('repair_transition', { ...next, revision: initial.revision, motion: {} }),
+            /已更新/,
+          )
+          const opt = { ...next, revision: updated.revision }
+          await assert.rejects(ai('repair_transition', opt), /请选择/)
+          const sound = { roomStart: 0, roomEnd: 0.32, start: 0.22, end: 0.75 }
+          await assert.rejects(ai('repair_transition', { ...opt, sound: { ...sound, end: 2 } }), /补声范围/)
+          await assert.rejects(
+            ai('repair_transition', {
+              ...opt,
+              sound: { ...sound, preserve: [{ start: 0.1, end: 0.4, gainDb: -10 }] },
+            }),
+            /保留原声/,
+          )
+          await assert.rejects(
+            ai('repair_transition', {
+              ...opt,
+              sound: { ...sound, effect: { asset: pic.asset, start: 0, end: 0.1, at: 0.3 } },
+            }),
+            /拟音/,
+          )
+          await assert.rejects(
+            ai('repair_transition', {
+              ...opt,
+              motion: { region: { left: 0.4, right: 0.2, top: 0, bottom: 1, anchors: [{ x: 0.3, y: 0.2 }] } },
+            }),
+            /锚点/,
+          )
+          if (
+            cfg.python &&
+            spawnSync(cfg.python, ['-I', '-c', 'import numpy,scipy'], { windowsHide: true }).status === 0
+          ) {
+            assert.ok((await ai('list_jobs')).every((x) => !['queued', 'running'].includes(x.state)))
+            await post('config', { paused: false })
+            const runRepair = async (args) => {
+              const { job } = await ai('repair_transition', {
+                ...next,
+                revision: (await preview({})).revision,
+                ...args,
+              })
+              let state
+              for (let i = 0; i < 120; i++) {
+                await new Promise((done) => setTimeout(done, 150))
+                ;[state] = await ai('list_jobs', { job })
+                if (!['queued', 'running'].includes(state.state)) break
+              }
+              return state
+            }
+            const state = await runRepair({ motion: { frames: 6 }, sound })
+            assert.equal(state.state, 'done', state.message)
+            const repaired = await ai('get_project', { project })
+            assert.equal(repaired.shots[1].take, black.id)
+            assert.equal(repaired.shots[0].take, take)
+            const candidate = repaired.assets.find((x) => x.id === state.result)
+            assert.equal(candidate.duration, 1)
+            assert.equal(candidate.parent, black.id)
+            assert.equal(candidate.repair.previous, take)
+            assert.equal(candidate.review, 'pending')
+            assert.equal((await preview({ take: state.result })).next.frames, 24)
+            await t.test(
+              'Separate motion or sound repairs respect the trim, gain and prior approval',
+              async () => {
+                await ai('edit_cut', { ...next, trimIn: 0.125, trimOut: 0.875, volume: 0.5 })
+                await post('review', { ...next, decision: 'approved', note: '已选' })
+                const initial = (await ai('get_project', { project })).shots[1]
+                for (const params of [
+                  { motion: {} },
+                  { sound: { ...sound, preserve: [{ start: 0.25, end: 0.58, gainDb: -8 }] } },
+                ]) {
+                  const result = await runRepair(params)
+                  assert.equal(result.state, 'done', result.message)
+                  const current = (await ai('get_project', { project })).shots[1]
+                  assert.deepEqual(cut(current), cut(initial))
+                  assert.equal(current.review, 'approved')
+                  const trial = await preview({ take: result.result })
+                  assert.equal(trial.next.frames, 18)
+                  assert.equal(trial.next.hasAudio, true)
+                  assert.equal(trial.next.volume, 0.5)
+                }
+              },
+            )
+            await t.test('Large camera changes fail without returning a warped version', async () => {
+              await ai('edit_cut', { ...next, take: white.id })
+              const before = (await ai('get_project', { project })).shots[1]
+              const result = await runRepair({ motion: {} })
+              assert.equal(result.state, 'failed')
+              assert.match(result.message, /画面变化过大/)
+              assert.deepEqual((await ai('get_project', { project })).shots[1], before)
+              await ai('edit_cut', { ...next, take: black.id })
+            })
+          } else t.diagnostic('NumPy/SciPy unavailable, skipped optional repair worker')
+          await post('rights', { project, rights: ['read'] })
+          await assert.rejects(ai('capture_reference', ref), /授权/)
+          await assert.rejects(ai('repair_transition', opt), /授权/)
+          assert.equal((await preview({})).next.take, black.id)
+        },
+      )
     },
   )
 })

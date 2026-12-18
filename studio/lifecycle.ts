@@ -107,7 +107,14 @@ function spawnLocal(args: string[], port?: number) {
 // own exit command checks the full queue again, including paused work.
 async function retire(old: Service) {
   if (old.busy) return false
-  for (const part of [__filename, 'enhance.py', 'public/index.html', 'public/app.js', 'public/app.css']) {
+  for (const part of [
+    __filename,
+    'enhance.py',
+    'repair.py',
+    'public/index.html',
+    'public/app.js',
+    'public/app.css',
+  ]) {
     fs.accessSync(path.resolve(__dirname, part), fs.constants.R_OK)
   }
   const headers = {
