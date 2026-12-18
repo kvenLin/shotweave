@@ -92,10 +92,21 @@ test('Concurrent clients avoid a foreign port and reuse the same workspace acros
   await once(foreign, 'listening')
   t.after(() => foreign.close())
   const port = foreign.address().port
-  const { start, ticket, ping, home } = workspace(t, 'shared', port)
-  const urls = await Promise.all([start(), start(), start(), start()])
+  const { start, ticket, ping, post, home } = workspace(t, 'shared', port)
+  // Let every client finish before cleanup, even when one client fails to start.
+  const results = await Promise.allSettled([start(), start(), start(), start()])
+  const urls = results.map((r) => {
+    if (r.status === 'fulfilled') return r.value
+    const log = path.join(home, 'server.log')
+    if (fs.existsSync(log)) t.diagnostic(fs.readFileSync(log, 'utf8').slice(-1200))
+    throw r.reason
+  })
   assert.equal(new Set(urls).size, 1)
+  const config = JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8'))
+  assert.equal(config.data, path.join(home, 'projects'))
+  assert(!fs.readdirSync(home).some((name) => name.startsWith('config.json.')))
   assert.notEqual(urls[0], 'http://127.0.0.1:' + port)
+  assert.equal((await post('open_studio', { show: false })).url, urls[0])
   const { pid } = ticket()
   assert.equal((await ping()).version, version)
   assert.equal(await start(file, randomPort()), urls[0])

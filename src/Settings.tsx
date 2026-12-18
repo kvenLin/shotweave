@@ -266,6 +266,18 @@ export function Settings() {
           {check('agent', '允许 MCP 访问工作台')}
           {check('activeOnly', '只允许访问当前项目')}
           {check('allowSetup', '允许 AI 安装清单内的工具和权重')}
+          <details>
+            <summary>Codex 插件 · 常规创作一次授权</summary>
+            <p>
+              在安装目录运行 Connect-Codex.cmd，选 Y
+              后打开新对话。读写剧本和分镜、导入素材、生成、超分及剪辑等操作共用一次授权。
+              安装和导出仍逐次请求确认。选择 N 会保留现有设置。
+            </p>
+            <small>
+              也可请 Codex 从已安装的镜织插件目录运行 node approvals.mjs，使用 --status 查看授权、--enable
+              授权常规创作或 --prompt 恢复逐次询问。这里的工作台权限仍然有效。
+            </small>
+          </details>
           {p && (
             <>
               <div className="line" />

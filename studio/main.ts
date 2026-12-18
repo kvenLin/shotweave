@@ -2,12 +2,22 @@ import http, { type ServerResponse, type IncomingMessage } from 'node:http'
 import { pipeline } from 'node:stream/promises'
 import fs from 'node:fs'
 import path from 'node:path'
-import { checkUpgrade, launch, newer, ticket, version, waitForUpgrade } from './lifecycle'
+import {
+  checkUpgrade,
+  launch,
+  listenLocal,
+  newer,
+  studioAddress,
+  ticket,
+  version,
+  waitForUpgrade,
+} from './lifecycle'
 import { lease } from './lease'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import {
   cfg,
+  configFile,
   guard,
   findProject,
   mediaPath,
@@ -19,10 +29,11 @@ import {
   jobs,
   reserveData,
 } from './base'
-import { invoke, url, state, importMedia, returnPicture } from './actions'
+import { invoke, state, importMedia, returnPicture } from './actions'
 import { collection } from './base'
 import { imageInstructions } from './images'
 import { tools } from './contracts'
+import policy from '../plugins/shotweave/tool-policy.json'
 import { types } from './media'
 import { recover, pending } from './queue'
 import { filmFile, importFilm, filmThumb } from './films'
@@ -33,7 +44,6 @@ let inFlight = 0
 let retiring = false
 const busy = () => inFlight > 0 || jobs.some(pending)
 const staticFiles = new Map<string, Buffer>()
-const host = new URL(url).host
 const files: Record<string, string> = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css' }
 function json(res: ServerResponse, data: unknown, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -79,6 +89,7 @@ function stream(req: IncomingMessage, res: ServerResponse, file: string) {
   }
 }
 async function handler(req: IncomingMessage, res: ServerResponse, token: string, server: http.Server) {
+  const { host, origin: url } = studioAddress
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
   res.setHeader(
@@ -159,6 +170,9 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
 }
 async function serve() {
   guard(await lease(home, 'service'), '这个镜织工作区已有服务')
+  // Several Codex clients can load this module together. Only the workspace
+  // owner may publish the first config, before any queued work can start.
+  if (!fs.existsSync(configFile)) save(configFile, cfg)
   const reservation = await reserveData(cfg.data)
   reservation?.commit()
   for (const [route, name] of Object.entries(files))
@@ -176,16 +190,20 @@ async function serve() {
         if (track) inFlight--
       })
   })
+  const url = await listenLocal(server)
   server.on('error', (e) => {
     console.error(e.message)
     process.exit(1)
   })
-  server.listen(Number(new URL(url).port), '127.0.0.1', () => {
+  try {
     switchData()
     recover()
     save(ticket, { pid: process.pid, token, url, version })
     console.log('ShotWeave ' + url)
-  })
+  } catch (e) {
+    server.close()
+    throw e
+  }
 }
 async function rpc(name: string, args: any, gui = false, client?: string) {
   const { token, url, version: serving } = await launch()
@@ -212,8 +230,17 @@ async function mcp() {
         directorGuide,
     },
   )
-  for (const [name, t] of Object.entries(tools)) {
-    server.registerTool(name, { description: t.desc, inputSchema: t.shape.shape }, async (args: any) => {
+  for (const name of Object.keys(tools) as (keyof typeof tools)[]) {
+    const t = tools[name]
+    const effect = policy[name]
+    const annotations = {
+      readOnlyHint: effect === 'read',
+      idempotentHint: effect === 'read',
+      destructiveHint: !['read', 'open', 'add'].includes(effect),
+      openWorldHint: effect === 'install',
+    }
+    const schema = { description: t.desc, inputSchema: t.shape.shape, annotations }
+    server.registerTool(name, schema, async (args: any) => {
       try {
         // Level analysis runs on the returned clip. Reuse the exact preview the client hears.
         const { levels: measure, ...preview } = name === 'inspect_voice' ? args : {}

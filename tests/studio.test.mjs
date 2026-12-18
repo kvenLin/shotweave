@@ -54,6 +54,42 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
     if (r.isError) throw Error(r.content[0].text)
     return JSON.parse(r.content[0].text)
   }
+  await t.test('The opt-in list covers only reviewed tools and labels writes accurately', async () => {
+    const policy = JSON.parse(fs.readFileSync('plugins/shotweave/tool-policy.json', 'utf8'))
+    const { tools } = await client.listTools()
+    assert.deepEqual(tools.map((t) => t.name).sort(), Object.keys(policy).sort())
+    const reads = new Set([
+      'inspect_environment',
+      'setup_plan',
+      'list_projects',
+      'list_films',
+      'get_project',
+      'get_direction',
+      'inspect_frame',
+      'inspect_voice',
+      'inspect_prompt',
+      'assess_shots',
+      'get_cast',
+      'search_global_assets',
+      'list_image_tasks',
+      'search_assets',
+      'pending_work',
+      'list_jobs',
+    ])
+    assert.equal(policy.install_profile, 'install')
+    assert.equal(policy.export_film, 'export')
+    for (const { name, annotations } of tools) {
+      assert.equal(annotations.readOnlyHint, reads.has(name), name)
+      assert.equal(annotations.idempotentHint, reads.has(name), name)
+      assert.equal(annotations.openWorldHint, name === 'install_profile', name)
+      if (
+        !reads.has(name) &&
+        !['open_studio', 'create_project', 'request_image', 'generate_shot'].includes(name)
+      )
+        assert.equal(annotations.destructiveHint, true, name)
+    }
+    assert(!tools.some((t) => t.name.includes('approval')))
+  })
   await t.test('MCP does not expose approval, files, config or admin commands', async () => {
     const result = await client.listTools()
     for (const name of [
@@ -75,6 +111,7 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
       assert(!result.tools.find((t) => t.name === name))
     assert.equal((await ai('open_studio', { show: false })).url, base)
     assert.equal((await ai('list_projects')).projects.length, 0)
+    await assert.rejects(ai('install_profile', { profile: 'ref' }), /confirm/)
     await assert.rejects(ai('install_profile', { profile: 'ref', confirm: true }), /安装权限/)
     await assert.rejects(post('list_projects', {}, { Origin: 'https://evil.invalid' }), /本机/)
     await assert.rejects(post('config', { data: '..' }), /绝对路径/)
@@ -101,6 +138,7 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
     assert.match(prompt, /<d>\[Chinese\] 在哪里？<\/d>/)
     assert.match(prompt, /Only after it ends/)
     assert.match(prompt, /non_diegetic_music:\nN\/A/)
+    await assert.rejects(ai('export_film', { project }), /confirm/)
     await assert.rejects(ai('export_film', { project, confirm: true }), /人工/)
     await assert.rejects(post('review', { project, shot, decision: 'approved' }), /选定/)
     await assert.rejects(ai('attach_media', { project, filename: '../config.json' }), /文件名/)

@@ -1,7 +1,7 @@
-// End-to-end check with a real Codex CLI, an empty profile and no model calls.
-import { spawn, execFileSync } from 'node:child_process'
-import { once } from 'node:events'
-import readline from 'node:readline'
+// End-to-end check with a real Codex CLI, an empty profile and a local Responses fixture.
+import { execFileSync } from 'node:child_process'
+import { runCodex, withCodex } from '../plugins/shotweave/codex-client.mjs'
+import { checkPrompts } from './test-approvals.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -9,9 +9,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
-const cli = process.env.SHOTWEAVE_CODEX || (process.platform === 'win32' ? 'codex.exe' : 'codex')
 const profile = fs.mkdtempSync(path.resolve('.test-plugin-'))
-const home = path.join(profile, 'studio')
+// Codex filters custom environment variables when spawning stdio servers.
+// Use the plugin's default location under this disposable user profile as well.
+const home = path.join(profile, '.shotweave', 'studio')
 const env = {
   ...process.env,
   CODEX_HOME: path.join(profile, 'codex'),
@@ -21,49 +22,16 @@ const env = {
   SHOTWEAVE_PORT: String(28000 + Math.floor(Math.random() * 24000)),
 }
 fs.mkdirSync(env.CODEX_HOME)
-const run = (...args) =>
-  execFileSync(cli, args, { env, cwd: profile, encoding: 'utf8', windowsHide: true, timeout: 90000 })
+const run = (...args) => runCodex(args, { env, cwd: profile, timeout: 90000 })
 const plugin = 'shotweave@shotweave'
 const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
 const market = process.argv[2] || process.cwd()
 
 async function discover() {
-  const child = spawn(cli, ['app-server'], {
-    env,
-    cwd: profile,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true,
-  })
-  const exited = once(child, 'exit')
-  let log = ''
-  child.stderr.on('data', (d) => {
-    log = (log + d).slice(-500)
-  })
-  const lines = readline.createInterface({ input: child.stdout })
-  const send = (m) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
-  let id = 0
-  function request(method, params) {
-    const key = ++id
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(Error(method + ' timed out: ' + log)), 22000)
-      const receive = (line) => {
-        const m = JSON.parse(line)
-        if (m.id !== key) return
-        clearTimeout(timer)
-        lines.off('line', receive)
-        if (m.error) reject(Error(JSON.stringify(m.error)))
-        else resolve(m.result)
-      }
-      lines.on('line', receive)
-      send({ method, id: key, params })
-    })
-  }
-  try {
-    await request('initialize', {
-      clientInfo: { name: 'shotweave_test', title: 'ShotWeave Test', version: '1.0.0' },
-      capabilities: { experimentalApi: true },
-    })
-    send({ method: 'initialized' })
+  await withCodex({ env, cwd: profile }, async (request) => {
+    const { config } = await request('config/read', {})
+    const server = config.plugins[plugin].mcp_servers.shotweave
+    assert.equal(server.default_tools_approval_mode, 'prompt')
     const skills = await request('skills/list', { cwds: [profile], forceReload: true })
     const ours = skills.data
       .flatMap((d) => d.skills)
@@ -99,11 +67,12 @@ async function discover() {
       m?.toolsError,
     )
     assert(m && m.tools.get_direction && m.tools.open_studio)
-  } finally {
-    child.stdin.end()
-    await Promise.race([exited, delay(2500, undefined, { ref: false })])
-    if (child.exitCode === null) child.kill()
-  }
+    assert.deepEqual(Object.keys(server.tools).sort(), Object.keys(m.tools).sort())
+    for (const name of Object.keys(m.tools)) {
+      const guarded = ['install_profile', 'export_film'].includes(name)
+      assert.equal(server.tools[name].approval_mode, guarded ? 'prompt' : 'approve', name)
+    }
+  })
 }
 let app
 const client = new Client({ name: 'codex-shotweave-check', version: '1' })
@@ -116,6 +85,26 @@ try {
   assert.equal(settings.length, 1)
   const transport = settings[0].transport
   assert.equal(path.resolve(transport.cwd), path.resolve(result.installedPath))
+  const authorize = (flag) =>
+    execFileSync(process.execPath, [path.join(result.installedPath, 'approvals.mjs'), flag], {
+      env,
+      cwd: profile,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 90000,
+    }).trim()
+  const configPath = path.join(env.CODEX_HOME, 'config.toml')
+  const readConfig = () => fs.readFileSync(configPath, 'utf8')
+  assert(!readConfig().includes('approval_mode'), 'Installation must not grant permissions')
+  fs.appendFileSync(configPath, '\n# preserve me\n[plugins."other@other"]\nenabled = false\n')
+  console.log(authorize('--enable'))
+  const enabled = readConfig()
+  assert(enabled.includes('# preserve me') && enabled.includes('other@other'))
+  assert.match(authorize('--enable'), /36\/38/)
+  assert.equal(readConfig(), enabled, 'Repeated grants must be idempotent')
+  assert.match(authorize('--prompt'), /0\/38/)
+  assert.match(authorize('--enable'), /36\/38/)
+  run('plugin', 'add', plugin, '--json')
   await discover()
   await client.connect(new StdioClientTransport({ ...transport, env, cwd: transport.cwd }))
   const tools = (await client.listTools()).tools
@@ -132,7 +121,10 @@ try {
   app = (await call('open_studio', { show: false })).url
   assert.equal(app, JSON.parse(fs.readFileSync(path.join(home, 'bridge.json'))).url)
   assert.equal((await (await fetch(app + '/ping')).json()).version, version)
-  const { project } = await call('create_project', {
+  const {
+    project,
+    shots: [shot],
+  } = await call('create_project', {
     title: '插件试拍',
     shots: [{ title: '递信', dialogue: '甲：终于等到你了。' }],
   })
@@ -141,6 +133,9 @@ try {
   assert.equal(direction.manual.trim(), fs.readFileSync('skills/shotweave-director/SKILL.md', 'utf8').trim())
   const p = await call('get_project', { project })
   assert(p.blockers.length && !p.exports.length)
+  await checkPrompts(env, profile, project, shot)
+  assert.deepEqual(await call('list_jobs'), [])
+  assert.equal((await call('get_project', { project })).shots[0].title, '窗边递信')
   console.log(
     'Installed ' +
       result.pluginId +

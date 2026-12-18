@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import net from 'node:net'
+import type { Server } from 'node:net'
+import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { cfg, guard, home, read } from './base'
@@ -64,18 +65,22 @@ function alive(pid: number) {
   }
 }
 
-async function portFor(preferred: number) {
+export const studioAddress = new URL('http://127.0.0.1')
+
+// Bind the actual HTTP server. A separate probe leaves a race between
+// releasing the port and the detached workbench claiming it on Windows.
+export async function listenLocal(server: Server) {
+  const preferred = Number(process.env.SHOTWEAVE_PORT || 17873)
   guard(Number.isInteger(preferred) && preferred > 0 && preferred <= 65535, '无效的 SHOTWEAVE_PORT')
   for (let n = preferred; n <= Math.min(preferred + 49, 65535); n++) {
-    const free = await new Promise<boolean>((resolve, reject) => {
-      const probe = net.createServer()
-      probe.once('error', (e: NodeJS.ErrnoException) => {
-        if (e.code === 'EADDRINUSE' || e.code === 'EACCES') resolve(false)
-        else reject(e)
-      })
-      probe.listen(n, '127.0.0.1', () => probe.close(() => resolve(true)))
-    })
-    if (free) return n
+    try {
+      await once(server.listen(n, '127.0.0.1'), 'listening')
+      studioAddress.port = String(n)
+      return studioAddress.origin
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code
+      if (code !== 'EADDRINUSE' && code !== 'EACCES') throw e
+    }
   }
   throw Error('工作台端口附近没有可用端口')
 }
@@ -143,8 +148,7 @@ async function retire(old: Service) {
 }
 
 async function boot(preferred: number) {
-  const port = await portFor(preferred)
-  const child = spawnLocal(['serve'], port)
+  const child = spawnLocal(['serve'], preferred)
   for (let i = 0; i < 100 && child.exitCode === null; i++) {
     await delay(100)
     const t = read<Address | null>(ticket, null)

@@ -79,7 +79,6 @@ function defaults(): Config {
   }
 }
 export const cfg: Config = { ...defaults(), ...read(configFile, {}) }
-if (!fs.existsSync(configFile)) save(configFile, cfg)
 export const exec = promisify(execFile)
 export type Progress = (n: number, msg: string) => void
 export type Run = { signal: AbortSignal; report: Progress }

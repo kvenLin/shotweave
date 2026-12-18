@@ -1,6 +1,6 @@
 # Run from the repository or the portable Windows bundle. Only migrate the
 # exact uncustomized MCP entry created by older versions of Connect-Codex.
-param([switch]$Local)
+param([switch]$Local, [switch]$AuthorizeCreation)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Split-Path $PSScriptRoot -Parent)).Path
 Set-Location -LiteralPath $root
@@ -68,4 +68,8 @@ try {
 }
 & $node (Join-Path $installed 'mcp.cjs') check-upgrade
 if ($LASTEXITCODE) { throw 'Plugin installed. The running workbench could not be updated. Check the local server log.' }
+if ($AuthorizeCreation) {
+    & $node (Join-Path $installed 'approvals.mjs') --enable
+    if ($LASTEXITCODE) { throw 'Plugin installed. Could not verify creation permissions.' }
+}
 Write-Output "ShotWeave $($install.version) installed. MCP and both skills are enabled. Open a new Codex chat."

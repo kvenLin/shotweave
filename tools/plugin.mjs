@@ -47,9 +47,13 @@ const allowed = new Set([
   '.codex-plugin/plugin.json',
   '.mcp.json',
   'mcp.cjs',
+  'approvals.mjs',
+  'codex-client.mjs',
+  'tool-policy.json',
   'assets/shotweave.svg',
   ...pairs.map((p) => p[1]),
 ])
+for (const name of allowed) assert(fs.existsSync(path.join(root, name)), 'Missing plugin file: ' + name)
 for (const name of fs.readdirSync(root, { recursive: true })) {
   if (fs.statSync(path.join(root, name)).isFile())
     assert(allowed.has(name.replaceAll('\\', '/')), 'Unexpected plugin file: ' + name)

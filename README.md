@@ -36,6 +36,26 @@ codex plugin add shotweave@shotweave
 - **项目位置**　插件默认使用 `%USERPROFILE%\.shotweave\studio`，与插件缓存分开。旧工作台可运行 `node plugins/shotweave/mcp.cjs link "已有工作台的 .data 绝对路径"`，仅记录位置到 `%USERPROFILE%\.shotweave\workspace.json`。不会搬动素材。已有关联或独立项目时脚本会保护原设置。显式的 `SHOTWEAVE_HOME` 优先。不要删除仍被关联的旧目录。
 - **检查**　`codex mcp get shotweave` 应指向插件安装目录的 `mcp.cjs`。在新对话中让 Codex 打开镜织并读当前项目的导演建议。查看工作台地址下的 `/ping` 可以核对版本和忙闲状态。
 
+### 常规创作一次授权
+
+双击 `Connect-Codex.cmd`，选择 **Y** 安装或更新插件，并为当前 Codex 用户授权常规创作。选择 **N** 保持现有授权。自动化安装可用 `.\tools\connect.ps1 -AuthorizeCreation`。只安装插件、启动工作台和连接 MCP 都不会自动授予权限。
+
+| 范围 | 一次授权后的行为 |
+| --- | --- |
+| 当前 36 项常规操作 | 跨对话生效。包括打开界面、读取项目、编辑剧本和分镜、导入素材、生图任务回填、调用本地视频生成和超分、取消有权管理的 AI 任务、调整剪辑。生成会占用本机资源。 |
+| 安装模型和依赖 `install_profile` | 每次向 Codex 请求确认，仍需开启工作台安装权限。 |
+| 导出 `export_film` | 每次向 Codex 请求确认，仍需明确的导出要求、项目导出权限和人工审核。 |
+| 将来新增的工具 | 默认询问。只有再次授权后，新增的常规操作才可自动执行。 |
+
+只写入当前用户的 `plugins."shotweave@shotweave".mcp_servers.shotweave` 配置。工作台仍执行项目范围、角色定稿、全局素材和人工审片限制。其他插件、外部生图和系统操作有各自的权限。具体确认界面受 Codex 客户端和组织策略影响。
+
+已经安装插件时，可直接在 PowerShell 运行以下两行查看状态。把末尾的 `--status` 换成 `--enable` 可一次授权，换成 `--prompt` 可将本版所有工具改为逐次询问。更改后打开新对话即可。
+
+```powershell
+$plugin = (codex mcp get shotweave --json | ConvertFrom-Json).transport.cwd
+node (Join-Path $plugin 'approvals.mjs') --status
+```
+
 ## 独立使用
 
 **Windows 便携包**　解压至可写目录，双击 `Start.cmd`。浏览器打开 [本地工作台](http://127.0.0.1:17873)。首次检查环境，按需要选版本安装。安装时需联网，启动工作台、读取已有项目和剪辑预览可在本机完成。
@@ -151,7 +171,7 @@ npm run package
 
 打包使用本机 Node.js Windows x64 和许可证，输出到 artifacts，默认不含模型、项目或 FFmpeg。通过环境中心安装媒体工具即可。关闭浏览器不会停止后台任务。默认数据入口在 .data，可在启动前设置 SHOTWEAVE_HOME 和 SHOTWEAVE_PORT，同一数据目录只运行一个服务。
 
-`npm run build` 将发布所需文件同步到 `plugins/shotweave`。每次发布需同时递增 package.json、package-lock.json 和插件清单的三段数字版本号。版本相同时会复用服务。`npm run plugin:test` 使用临时配置目录调用 Codex CLI 和 app-server，验证两份 Skills、工具发现、MCP 连接、剧本读写及人工审核限制。可用 `SHOTWEAVE_CODEX` 指定 Codex 可执行文件。`node tools/test-plugin.mjs kvenLin/shotweave` 从 GitHub 验证已发布版本。开发时可以运行 `./tools/connect.ps1 -Local` 使用本地市场。
+`npm run build` 将发布所需文件同步到 `plugins/shotweave`。每次发布需同时递增 package.json、package-lock.json 和插件清单的三段数字版本号。版本相同时会复用服务。`npm run plugin:test` 使用临时配置目录调用 Codex CLI 和 app-server，验证两份 Skills、工具发现、MCP 连接、剧本读写及人工审核限制。它还用本机模拟的 Responses 事件触发真实工具调用，检查常规操作、反复安装和导出请求的确认次数。测试不会下载模型或渲染成片。可用 `SHOTWEAVE_CODEX` 指定 Codex 可执行文件。`node tools/test-plugin.mjs kvenLin/shotweave` 从 GitHub 验证已发布版本。开发时可以运行 `./tools/connect.ps1 -Local` 使用本地市场。
 
 `npm test` 使用隔离目录和官方 MCP 客户端，不运行推理。若已准备好 Chrome 和独立测试工程，可按下面的方式验证真实生成与编码，需本地 GPU、可用权重与空间。脚本会写入专用测试目录，调用 Tela 时该应用也会保留自己的批次记录。
 

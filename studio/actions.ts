@@ -61,8 +61,8 @@ import { bridgeInfo } from './tela'
 import { ingest, still, listen } from './media'
 import { library, filmFile } from './films'
 import { enqueue, choose, taskView, pending, cancel, pump, addMedia } from './queue'
+import { studioAddress } from './lifecycle'
 
-export const url = 'http://127.0.0.1:' + Number(process.env.SHOTWEAVE_PORT || 17873)
 export function desktop(program: string, args: string[]) {
   const child = spawn(program, args, { windowsHide: true, detached: true, stdio: 'ignore' })
   child.on('error', () => log('worker', '无法打开', program))
@@ -274,6 +274,7 @@ export async function invoke(
       return library(list).filter((f) => a.archived || !f.archived)
     }
     case 'open_studio': {
+      const url = studioAddress.origin
       if (a.shot) {
         const active = findProject(prefs.active)
         if (agent) auth('read', active)
