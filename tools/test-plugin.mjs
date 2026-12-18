@@ -133,6 +133,25 @@ try {
   assert.equal(direction.manual.trim(), fs.readFileSync('skills/shotweave-director/SKILL.md', 'utf8').trim())
   const p = await call('get_project', { project })
   assert(p.blockers.length && !p.exports.length)
+  assert.equal(p.casting.globalAvailable, false)
+  assert.equal(
+    (await call('open_studio', { show: false, page: 'global_cast' })).url,
+    app + '/?page=global_cast',
+  )
+  // Use the isolated human UI endpoint once. A new Codex process must see the
+  // current library on list_projects, without another grant or a manual search.
+  for (const [name, args] of [
+    ['save_characters', { project: 'global', cast: [{ role: 'HarborKeeper', audio: '', aliases: ['甲'] }] }],
+    ['config', { shareGlobalByDefault: true }],
+  ]) {
+    const res = await fetch(app + '/api', {
+      method: 'POST',
+      headers: { 'X-ShotWeave': '1' },
+      body: JSON.stringify({ name, args }),
+    })
+    assert(res.ok)
+  }
+  assert.equal((await call('get_cast', { project })).casting.roles[0].globalRole, 'HarborKeeper')
   await checkPrompts(env, profile, project, shot)
   assert.deepEqual(await call('list_jobs'), [])
   assert.equal((await call('get_project', { project })).shots[0].title, '窗边递信')

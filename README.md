@@ -78,6 +78,16 @@ codex mcp add shotweave -- (Get-Command node.exe).Source (Resolve-Path dist/main
 
 > 用 shotweave 打开工作台。写一支 20 秒的竖屏短片。最后一艘渡船靠岸，等了七年的人却没有上船。先把剧本、分镜和每镜的英文动作写好，我来审片。
 
+## 全局角色一次授权
+
+1. 在右上角 **MCP → AI 接入** 打开「允许 AI 跨项目查询全局素材库」，保存一次。现有和新建项目默认跟随，关闭工作台或新开 Codex 对话后仍有效。可把单个项目设成「此项目禁用」或「此项目单独允许」。旧项目明确选过的权限保持有效。更换项目数据目录需要重新授权。
+2. 进入 **素材管理 → 全局素材 → 角色档案**。为角色选择定妆照和一段干净的原声音频，分别确认。可用顿号分隔常用别名。素材已入库、文件名相似或角色已有草稿，都不会被当作人工确认。可以直接对 Codex 说「打开镜织的全局角色档案」，对应 `open_studio` 的 `page=global_cast`。
+3. 在剧本中标注说话人，在分镜的 `roles` 写上无台词的出镜者。镜织会按角色名和别名匹配。新建项目时复制已确认且可用的资料，带有明确分镜时还会补齐合适的参考位。新建时选择禁用全局库或传 `privateCast: true` 即可隔离。
+4. 打开 **项目素材 → 角色档案 → 剧本匹配**，查看每个人的定妆和音色。旧项目、新会话及改稿后重新计算，只查看不改动项目。点「复用并补齐分镜」或请 AI 准备素材，可复用目前确认的匹配。保留已选资料、原始首尾帧模式、手写提示词和已有成片。重名歧义、待确认、退回或文件失效会提示核对。
+5. 「登记缺图」只创建尚未准备的角色定妆任务。接入的 AI 按授权领取、生成并回填。缺音色时优先使用已有干净录音，或请 AI 从试听过的单人 H3 原声镜头截取候选。候选需由你确认。浏览素材和创建项目不会自动花费生图额度、启动视频推理或导出。
+
+**给接入的 AI**　`open_studio`、`list_projects`、`get_project`、`pending_work`、`get_cast` 和 `get_direction` 会随当前可读项目返回 `casting`。有全局权限时包含角色索引和库版本。按 `reuse`、`needsReview`、`missingPortraits`、`missingVoices` 分别处理。复用时向 `import_global` 传 `matchScript: true`、项目 ID、当前 revision 和 libraryRevision。批量补图用 `request_image` 的 `target: "missing_portraits"` 和 note。音色截取用 `attach_media` 的 `voiceFrom`，其中 role 为角色名，take 为本项目视频 ID，time 和 seconds 为起点和时长，单位为秒。操作细节见[创作指南](skills/shotweave/SKILL.md)。
+
 ## 先定角色，再让 AI 按备注出图
 
 1. 点右上角的文件夹，进入「素材管理」。可直接维护**全局素材**，也可在当前项目下维护**项目素材**。按角色名、文件名、类型、关联镜头或审核结果筛选。素材支持预览、试听、重命名、归档和恢复。移动项目目录时，一并保存其中的 `global` 子目录。
@@ -147,12 +157,12 @@ codex mcp add shotweave -- (Get-Command node.exe).Source (Resolve-Path dist/main
 | complete_image_task、heartbeat_image_task、fail_image_task | 回填、续期、报告生图失败 |
 | attach_media、inspect_prompt、generate_shot、inspect_frame | 收件箱导入、检查提示、排队视频或超分、按原片秒数取帧 |
 | set_cast、get_cast、inspect_voice、search_assets | 提议角色资料、读取已确认版本、试听及检索素材。试听时可用 levels 附加电平及低声区间，按原片秒数回看片段 |
-| search_global_assets、import_global | 按项目授权查询全局库和复制角色或素材 |
+| search_global_assets、import_global | 按有效权限查询全局库，复制单项或按剧本补齐已确认的角色资料 |
 | assess_shots、write_assessment、respond_to_note | 获取拍前检查、写回首尾帧建议、答复修改意见 |
 | list_films | 浏览项目导出版本及定稿状态 |
 | list_jobs、cancel_job、edit_cut、export_film | 跟踪、取消自己的任务、选版裁剪、明确导出 |
 
-默认只开放当前项目，可单独限制读取、编辑、生成和导出。全局素材查询默认关闭，在「AI 接入」按项目开放，复制到项目还需编辑权限。AI 不能经 MCP 审核、替换人工确认的角色资料、向全局库发布或修改权限。安装另行授权。暂停本地队列只停止本地取新任务。取消图片任务会阻止回填，已经发出的外部请求需在客户端处理。
+默认只开放当前项目，可单独限制读取、编辑、生成和导出。全局素材查询初始关闭，可一次授权，单项目设置优先。查询仍需项目读取权限，复制还需编辑权限。AI 不能经 MCP 审核、替换人工确认的角色资料、向全局库发布或修改权限。安装另行授权。暂停本地队列只停止本地取新任务。取消图片任务会阻止回填，已经发出的外部请求需在客户端处理。
 
 0.3 起，`generate_shot` 只接受 `video` 和 `enhance`。图片按上表单独处理，原有图片和模型文件保留。生图任务可在 `pending_work` 和 `list_image_tasks` 读取。后者支持最长 40 秒的单次等待，认领有效期为 20 分钟，可续期。完整参数和失败处理见操作指南。
 

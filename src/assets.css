@@ -64,6 +64,38 @@
   overflow: auto;
 }
 .image-jobs,
+.cast-matches {
+  padding: 14px 16px;
+  background: linear-gradient(110deg, #1b2929, #1c2025 65%);
+  border: 1px solid #31403f;
+  border-radius: var(--round);
+  margin: 10px 0;
+}
+.match-list {
+  max-height: 162px;
+  overflow: auto;
+  margin: 8px 0;
+  font-size: 12px;
+}
+.match-list > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+  border-top: 1px solid #ffffff0d;
+  padding: 7px 0;
+  overflow-wrap: anywhere;
+}
+.match-list span {
+  color: var(--dim);
+}
+.match-list [data-source='global'],
+.match-list [data-source='project'] {
+  color: var(--green);
+}
+.match-list [data-source='review'],
+.match-list [data-source='missing'] {
+  color: #eac68e;
+}
 .character-list {
   display: flex;
   flex-direction: column;

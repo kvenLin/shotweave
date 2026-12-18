@@ -8,6 +8,7 @@ export type Actor = 'human' | 'agent' | 'worker'
 export type Target = 'first' | 'last' | 'reference'
 export type Voice = { role: string; audio: string }
 export type Character = Voice & {
+  aliases?: string[]
   portrait?: string
   portraitConfirmed?: boolean
   voiceConfirmed?: boolean
@@ -176,6 +177,7 @@ export type Config = {
   mirror: boolean
   agent: boolean
   activeOnly: boolean
+  shareGlobalByDefault: boolean
   allowSetup: boolean
   paused: boolean
   apiBase: string

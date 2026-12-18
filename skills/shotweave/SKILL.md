@@ -7,6 +7,15 @@ description: 在镜织工作台通过 MCP 为用户创建本地短片、准备 N
 
 创作或重拍时读取[镜织短片导演](../shotweave-director/SKILL.md)，或调用 get_direction 获取同版手册、每镜实际音色和候选观察。用 inspect_voice 直接试听已生成视频，再用 record_take_review 记录每条视频的取舍。人工审核与这些建议独立。
 
+## 每次创作先匹配角色
+
+1. 新会话先用 `list_projects` 或 `open_studio`。查看当前项目后读 `get_cast`、`pending_work` 的 `casting`。这些入口会实时提供全局库可用状态、授权范围内的角色索引、按剧本匹配的结果与缺项。不要把上一个项目的 ID、旧授权或本机目录当作本项目可用的素材。
+2. `create_project` 默认继承工作台权限，已确认的匹配项自动复制到项目。用户要求隔离时传 `privateCast: true`。把说话人写入 dialogue 的角色前缀，无台词的出镜者也写入 roles。用全局库中明确的别名核对小名或称呼，不能靠相似名字猜人。剧本或镜头更新后重新读匹配结果。
+3. 获准准备素材且 `globalAvailable` 为真时，先按 `casting.reuse` 复用。用 `import_global` 传 project、matchScript 为 true 和最新 revision、libraryRevision，补齐已确认的空位。核对返回的 imported、bound 和 skipped，再用 `get_cast` 和 `inspect_prompt` 看实际引用。首尾帧模式、已有手写提示词或已选成片需逐镜判断。只读咨询时不改动项目。
+4. portrait 和 voice 分开处理。project 表示项目已有定稿，global 表示可复用，pending 或 review 需核对已有候选、任务、重名或退回意见，unused 无需准备。先用 `search_assets` 与获准使用的 `search_global_assets` 查散素材。禁止代替用户确认、发布全局角色、改权限或把待审素材当成定稿。
+5. 只有用户已授权生图并需要补齐全部缺图时，才用 `request_image` 传 project、target 为 missing_portraits 和 note 批量登记。只需某个人时用 portrait。继续认领、调用客户端工具并回填。尊重已有任务和候选，不重复生图。
+6. `missingVoices` 优先用用户指定的干净音频。确实缺少时，在拍摄授权内选角色的 solo 镜头用 H3 原声试拍，单人说话、无配乐，先 `inspect_voice` 听清音色与底噪。用 `attach_media` 传 project 和 `voiceFrom: {role, take, time, seconds}` 从项目内单人镜头截取 1 至 12 秒候选。没有合适片段时说明缺项，等待用户指定素材或授权试拍。用户确认音色后再批量绑定。禁止私自换用外部配音、克隆服务或付费接口。
+
 ## 生图与回填
 
 用户请你处理生图待办时，先调用 `list_projects`、`pending_work` 和 `get_cast`。按指定项目和镜头工作。只有普通文字意见的事项先解释或调整，不自动消耗生图额度。需要新图时按以下步骤操作。
@@ -22,7 +31,7 @@ description: 在镜织工作台通过 MCP 为用户创建本地短片、准备 N
 
 - 用 `get_cast` 读已确认的角色档案，可加 shot 只看本镜。`portrait` 和 `voice` 为 null 表示未确认。用 `inspect_frame` 查看定妆照，用支持音频的客户端调用 `inspect_voice` 试听音色。用 `get_project` 查看候选，不要把未确认的角色资料标为已定稿。
 - `set_cast` 覆盖项目角色表，请先读取旧表并保留已有角色，只传 role、audio、portrait 和 description。未分配的 audio 用空字符串。确认标记仅可由用户操作。声音用干净的单人录音。按镜头对白的角色名关联，额外无对白角色写入 `edit_shot.values.roles`。正式生成前检查 binding 与 sentRefs，保留单镜覆盖。
-- 全局库需按项目授权。使用 `search_global_assets` 查询，再用 `import_global` 传项目 ID 和 role 或 asset。使用返回的项目内 ID 进行绑定。同名角色通过 asRole 区分。全局库发布、角色确认、素材审核、归档和权限设置由用户操作。
+- 全局库权限默认继承工作台设置，项目可单独禁用。手动选定一项时使用 `search_global_assets` 查询，再用 `import_global` 传项目 ID 和 role 或 asset。使用返回的项目内 ID 绑定。同名角色可用 asRole 区分。全局库发布、角色确认、素材审核、归档和权限设置由用户操作。
 
 ## 分镜与作品管理
 

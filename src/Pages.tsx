@@ -36,7 +36,8 @@ export function Welcome() {
   )
 }
 export function Create() {
-  const { act, go, show } = useStudio()
+  const { act, go, show, state } = useStudio()
+  const [privateCast, isolate] = useState(false)
   const [title, name] = useState(''),
     [ratio, frame] = useState('9:16'),
     [idea, describe] = useState('')
@@ -69,13 +70,19 @@ export function Create() {
           placeholder="例如，入夜前最后一班渡船靠岸，有人点亮了一盏等了七年的灯。"
         />
       </Field>
+      {state.config.shareGlobalByDefault && (
+        <label className="switch">
+          <input type="checkbox" checked={privateCast} onChange={(e) => isolate(e.target.checked)} />
+          此项目禁用全局库，不复用角色资料
+        </label>
+      )}
       <div className="end">
         <button onClick={() => show('')}>取消</button>
         <button
           className="primary"
           disabled={!title.trim()}
           onClick={async () => {
-            if (await act('create_project', { title, ratio, idea })) {
+            if (await act('create_project', { title, ratio, idea, privateCast })) {
               go('剧本')
               show('')
             }

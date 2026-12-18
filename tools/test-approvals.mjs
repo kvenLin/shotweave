@@ -31,8 +31,13 @@ export async function checkPrompts(env, cwd, project, shot) {
     const response = { id: 'resp_' + step, object: 'response', output: [] }
     emit({ type: 'response.created', response: { ...response, status: 'in_progress' } })
     const prev = data.input?.at(-1)
-    if (attempts[step - 1]?.[0] === 'list_projects' && !JSON.stringify(prev)?.includes(project)) {
-      console.error('Codex selected another test workspace. Stopping before any project writes.')
+    if (
+      attempts[step - 1]?.[0] === 'list_projects' &&
+      ![project, 'HarborKeeper'].every((word) => JSON.stringify(prev)?.includes(word))
+    ) {
+      console.error(
+        'Codex did not discover the test project and global role. Stopping before any project writes.',
+      )
       step = attempts.length
     }
     const attempt = attempts[step++]
@@ -102,6 +107,7 @@ export async function checkPrompts(env, cwd, project, shot) {
         )
         assert.deepEqual(prompts, ['install_profile', 'export_film', 'install_profile', 'export_film'])
         console.log('Codex ran without prompts:', ran.join(', '))
+        console.log('New Codex session received the authorized global role index.')
         console.log('Codex approval prompts:', prompts.join(', '))
       } finally {
         clearTimeout(timeout)

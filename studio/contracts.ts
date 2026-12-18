@@ -16,6 +16,7 @@ const character = voice.extend({
   description: z.string().trim().max(1200).optional(),
 })
 const humanCast = character.extend({
+  aliases: z.array(role).max(12).optional(),
   portraitConfirmed: z.boolean().optional(),
   voiceConfirmed: z.boolean().optional(),
 })
@@ -53,6 +54,7 @@ export const inputs = z
   .partial()
   .strict()
 const create = z.object({
+  privateCast: z.boolean().optional().describe('为此项目禁用全局库，默认继承工作台权限'),
   title,
   ratio: set(ratios).default('9:16'),
   idea: text.default(''),
@@ -68,7 +70,18 @@ export const tools = {
     z.object({
       show: z.boolean().default(true),
       page: z
-        .enum(['script', 'board', 'prepare', 'generate', 'edit', 'films', 'assets', 'cast', 'images'])
+        .enum([
+          'script',
+          'board',
+          'prepare',
+          'generate',
+          'edit',
+          'films',
+          'assets',
+          'cast',
+          'global_cast',
+          'images',
+        ])
         .optional(),
       shot: key.optional(),
     }),
@@ -88,7 +101,7 @@ export const tools = {
     '安装清单中选定版本和缺失依赖。需要用户在环境中心开启允许 AI 安装。',
     z.object({ profile, confirm: z.literal(true) }),
   ),
-  list_projects: tool('read', '列出已授权的项目、当前项目和权限。', z.object({})),
+  list_projects: tool('read', '列出已授权的项目和当前项目 casting，先看全局角色索引与缺项。', z.object({})),
   list_films: tool(
     'read',
     '列出授权项目的导出版本、备注、定稿、可用性与保存路径。',
@@ -176,7 +189,7 @@ export const tools = {
   ),
   get_cast: tool(
     'read',
-    '读取项目或本镜角色已确认的定妆照、音色与实际引用。null 表示尚未定稿，不可当成已确认。',
+    '读取角色及实际引用。casting 按剧本匹配已确认的定妆和音色，区分可复用、待确认、缺失。先复用再生成。',
     z.object({ ...pid, shot: key.optional() }),
   ),
   search_global_assets: tool(
@@ -191,17 +204,21 @@ export const tools = {
   ),
   import_global: tool(
     'write',
-    '从授权的全局库复制一份素材或一个角色到当前项目，不覆盖同名角色。',
-    z.object(transfer),
+    'matchScript=true 时按最新剧本补齐已确认的定妆和音色并绑定空位，不覆盖项目选择。也可按 asset 或 role 单独导入。',
+    z.object({
+      ...transfer,
+      matchScript: z.literal(true).optional(),
+      libraryRevision: z.number().int().optional(),
+    }),
   ),
   request_image: tool(
     'generate',
-    '登记图片需求，首帧/尾帧需 shot，定妆照需 role。调用方继续认领、使用自身生图工具并回填。',
+    '登记图片任务。missing_portraits 仅登记剧本缺失的定妆照，跳过已有候选和待办。单张定妆用 portrait，首尾帧需 shot。仍由客户端生图回填。',
     z.object({
       ...ver,
       shot: key.optional(),
       role: role.optional(),
-      target: z.enum(['first', 'last', 'reference', 'portrait']),
+      target: z.enum(['first', 'last', 'reference', 'portrait', 'missing_portraits']),
       note: message,
       source: key.optional(),
     }),
@@ -265,8 +282,16 @@ export const tools = {
   ),
   attach_media: tool(
     'write',
-    '复制项目 inbox 内的媒体并回填，可选关联镜头。禁止任意路径读取。',
-    z.object({ ...ver, shot: key.optional(), filename: z.string().min(1).max(160) }),
+    '从项目 inbox 导入 filename。或传 voiceFrom，从已试听的单人原声镜头截取缺失的角色音色，保存为待确认候选。',
+    z.object({
+      ...ver,
+      shot: key.optional(),
+      filename: z.string().min(1).max(160).optional(),
+      voiceFrom: z
+        .object({ role, take: key, time: z.number().min(0), seconds: z.number().min(1).max(12) })
+        .strict()
+        .optional(),
+    }),
   ),
   generate_shot: tool(
     'generate',
@@ -319,6 +344,7 @@ export const configSchema = z
     mirror: z.boolean(),
     agent: z.boolean(),
     activeOnly: z.boolean(),
+    shareGlobalByDefault: z.boolean(),
     allowSetup: z.boolean(),
     paused: z.boolean(),
     apiBase: z.string(),
@@ -357,7 +383,7 @@ export const uiOnly = {
   close_note: z.object({ ...sid, request: key, closed: z.boolean() }),
   switch_project: z.object(pid),
   config: configSchema,
-  rights: z.object({ ...pid, rights: rightsSchema, shareGlobal: z.boolean().optional() }),
+  rights: z.object({ ...pid, rights: rightsSchema, shareGlobal: z.boolean().nullable().optional() }),
   review: z.object({
     ...lib,
     shot: key.optional(),

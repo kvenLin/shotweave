@@ -224,7 +224,7 @@ async function mcp() {
     { name: 'shotweave', version },
     {
       instructions:
-        '用 open_studio 打开工作台。先查 pending_work 和 get_cast。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
+        '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
         ' 回复意见用 respond_to_note。不得自行审核。\n' +
         directorGuide,

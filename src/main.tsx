@@ -99,9 +99,11 @@ function App() {
   const p = state?.project!
   const entry = useRef(new URLSearchParams(location.search))
   useEffect(() => {
+    const key = entry.current.get('page') || ''
+    const library = { assets: '素材库', cast: '角色音色', global_cast: '全局角色' } as const
+    const target = Object.hasOwn(library, key) ? library[key as keyof typeof library] : undefined
     if (!p) {
-      if (state && ['assets', 'cast'].includes(entry.current.get('page') || ''))
-        show(entry.current.get('page') === 'cast' ? '角色音色' : '素材库')
+      if (state && target) show(target)
       return
     }
     const routes: Record<string, Page> = {
@@ -112,10 +114,9 @@ function App() {
       edit: '剪辑',
       films: '作品库',
     }
-    const key = entry.current.get('page') || ''
     select(entry.current.get('shot') || '')
     entry.current = new URLSearchParams()
-    show(key === 'assets' ? '素材库' : key === 'cast' ? '角色音色' : key === 'images' ? '生图任务' : '')
+    show(target || (key === 'images' ? '生图任务' : ''))
     if (Object.hasOwn(routes, key)) go(routes[key])
     else if (!p.shots.some((s) => s.take)) go('剧本')
     else go('剪辑')
@@ -283,6 +284,7 @@ function App() {
         {panel === '镜头备注' && s && <Notes key={s.id} />}
         {panel === '素材库' && <Library key={p?.id || 'global'} />}
         {panel === '角色音色' && <Library key={p?.id || 'global'} characters />}
+        {panel === '全局角色' && <Library key="global" owner={state.shelf} characters />}
         {panel === '生图任务' && p && <ImageDesk />}
         {panel === '新建项目' && <Create />}
         {panel === '任务队列' && <Queue />}

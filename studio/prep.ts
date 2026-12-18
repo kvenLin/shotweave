@@ -90,7 +90,9 @@ export function assetFilter(
           a.note,
           a.target === 'first' ? '首帧' : a.target === 'last' ? '尾帧' : '',
           a.role,
-          ...(p.cast?.filter((v) => v.audio === a.id || v.portrait === a.id).map((v) => v.role) ?? []),
+          ...(p.cast
+            ?.filter((v) => v.audio === a.id || v.portrait === a.id)
+            .flatMap((v) => [v.role, ...(v.aliases || [])]) ?? []),
         ]
           .join(' ')
           .toLowerCase()

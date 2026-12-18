@@ -27,6 +27,7 @@ import { useStudio, media, Empty, UploadButton, Badge, ReviewBar, pad, status, F
 import { Overlay } from './Overlay'
 import { Find } from './Board'
 import { names, RequestPicture, ImageLink } from './ImageDesk'
+import type { Casting } from '../studio/casting'
 export type Choice = { title: string; kind?: 'image' | 'audio' | 'extra'; onPick: (a: Asset) => void }
 type LibraryProps = { choice?: Choice; close?: () => void; owner?: Project; characters?: boolean }
 export function Library({ choice, close, owner, characters = false }: LibraryProps) {
@@ -421,6 +422,102 @@ function AssetTools({
   )
 }
 
+const sourceText = {
+  project: '项目已确认',
+  global: '全局可复用',
+  pending: '待确认',
+  missing: '缺少',
+  review: '需核对',
+  unused: '无需准备',
+}
+function CastMatches({ owner }: { owner: Project }) {
+  const { read, act, state, notify } = useStudio()
+  const [report, setReport] = useState<Casting>()
+  const [busy, lock] = useState(false)
+  const access = owner.shareGlobal ?? state.config.shareGlobalByDefault
+  useEffect(() => {
+    let active = true
+    setReport(undefined)
+    read('get_cast', { project: owner.id }).then((r) => {
+      if (active) setReport(r?.casting)
+    })
+    return () => {
+      active = false
+    }
+  }, [owner.id, owner.rev, state.shelf.rev, access])
+  if (!report || !report.roles.length || report.revision !== owner.rev || report.globalAvailable !== access)
+    return null
+  async function apply(missing: boolean) {
+    if (!report || busy) return
+    lock(true)
+    try {
+      if (missing) {
+        const r = await act('request_image', {
+          project: owner.id,
+          target: 'missing_portraits',
+          note: '按剧本中角色的外观和时代背景创作单人定妆照，保持项目整体风格。',
+        })
+        if (r) notify('已登记 ' + r.tasks.length + ' 张缺少的定妆照，交给接入的 AI 生图')
+      } else {
+        const r = await act('import_global', {
+          project: owner.id,
+          matchScript: true,
+          libraryRevision: report.libraryRevision,
+        })
+        if (r)
+          notify(
+            '复用 ' +
+              r.imported.length +
+              ' 份资料，补齐 ' +
+              r.bound.length +
+              ' 个分镜' +
+              (r.skipped.length ? '，部分项目需手动核对' : ''),
+          )
+      }
+    } finally {
+      lock(false)
+    }
+  }
+  return (
+    <section className="cast-matches">
+      <div className="row wrap">
+        <strong className="grow">剧本匹配 · {report.roles.length} 人</strong>
+        <small>{access ? '已连接全局库' : '仅项目资料'}</small>
+        {access &&
+          report.roles.some((r) => [r.voice, r.portrait].some((v) => v === 'project' || v === 'global')) && (
+            <button disabled={busy} onClick={() => apply(false)}>
+              <Globe2 />
+              复用并补齐分镜
+            </button>
+          )}
+        {report.missingPortraits.length > 0 && (
+          <button disabled={busy} onClick={() => apply(true)}>
+            <Sparkles />
+            登记缺图 · {report.missingPortraits.length}
+          </button>
+        )}
+      </div>
+      <div className="match-list">
+        {report.roles.map((r) => (
+          <div key={r.role}>
+            <b>
+              {r.role}
+              {r.globalRole && r.globalRole !== r.role ? ' · ' + r.globalRole : ''}
+            </b>
+            <span data-source={r.portrait}>定妆 · {sourceText[r.portrait]}</span>
+            <span data-source={r.voice}>音色 · {sourceText[r.voice]}</span>
+          </div>
+        ))}
+      </div>
+      <small>
+        保留已有选择、首尾帧和已拍镜头。
+        {report.needsReview.length > 0 && '待确认项请在项目或全局角色档案核对。'}
+        {report.missingVoices.length > 0 && '缺音色时可让 AI 从单人对白镜头准备原声候选。'}
+      </small>
+    </section>
+  )
+}
+
 function Characters({ owner }: { owner: Project }) {
   const { act, ask, p } = useStudio()
   const shared = owner.id === 'global'
@@ -441,7 +538,7 @@ function Characters({ owner }: { owner: Project }) {
         suggestions.set(v.role, { role: v.role, audio: v.audio })
     }
   const filtered = roles.filter((c) =>
-    (c.role + ' ' + (c.description || '')).toLowerCase().includes(q.trim().toLowerCase()),
+    [c.role, ...(c.aliases || []), c.description].join(' ').toLowerCase().includes(q.trim().toLowerCase()),
   )
   const save = async (cast: Character[], apply = false) =>
     act('save_characters', { project: owner.id, revision: owner.rev, cast, apply }, '角色档案已保存')
@@ -455,6 +552,7 @@ function Characters({ owner }: { owner: Project }) {
           新建角色
         </button>
       </div>
+      {!shared && <CastMatches owner={owner} />}
       {suggestions.size > 0 && (
         <div className="row left wrap">
           <small>来自分镜</small>
@@ -630,6 +728,7 @@ function CharacterEditor({
     [apply, batch] = useState(false)
   const [choice, pick] = useState<Choice>()
   const [baseline] = useState(() => JSON.stringify(owner.cast || []))
+  const [aliases, alias] = useState((initial.aliases || []).join('、'))
   const [original] = useState(() => (owner.cast || []).find((c) => c.role === initial.role)?.role)
   const photo = asset(owner, record.portrait || ''),
     audio = asset(owner, record.audio)
@@ -649,9 +748,16 @@ function CharacterEditor({
   const submit = async () => {
     const roles = owner.cast || []
     if (JSON.stringify(roles) !== baseline) return notify('角色表已变化，请关闭后重新打开')
-    if (
-      await save(original ? roles.map((c) => (c.role === original ? record : c)) : [...roles, record], apply)
-    )
+    const clean = [
+      ...new Set(
+        aliases
+          .split(/[,，、]/)
+          .map((v) => v.trim())
+          .filter((v) => v && v !== record.role),
+      ),
+    ]
+    const entry = shared ? { ...record, aliases: clean } : record
+    if (await save(original ? roles.map((c) => (c.role === original ? entry : c)) : [...roles, entry], apply))
       close()
   }
   const candidates = owner.assets.filter(
@@ -710,6 +816,16 @@ function CharacterEditor({
               placeholder="角色名"
             />
           </Field>
+          {shared && (
+            <Field name="剧本别名" hint="用顿号分隔。别名重叠时会提示核对，不自动套用。">
+              <input
+                aria-label="剧本别名"
+                placeholder="小名、称呼或英文名"
+                value={aliases}
+                onChange={(e) => alias(e.target.value)}
+              />
+            </Field>
+          )}
           <Field name="外形和声音特征">
             <textarea
               rows={3}

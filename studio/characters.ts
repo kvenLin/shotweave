@@ -58,6 +58,7 @@ export async function transfer(
   from: Project,
   to: Project,
   options: { asset?: string; role?: string; asRole?: string },
+  copied?: string[],
 ) {
   const { asset: uid, role, asRole } = options
   guard(!!uid !== !!role, '请选择一份素材或一个角色')
@@ -77,7 +78,9 @@ export async function transfer(
       const folder = thumb ? 'thumb' : 'media'
       const rel = folder + '/' + key + path.extname(src)
       ensure(path.join(dirOf(to.id), folder))
-      await fs.promises.copyFile(src, path.join(dirOf(to.id), rel), fs.constants.COPYFILE_EXCL)
+      const destination = path.join(dirOf(to.id), rel)
+      await fs.promises.copyFile(src, destination, fs.constants.COPYFILE_EXCL)
+      copied?.push(destination)
       return rel
     }
     const added: Asset = {

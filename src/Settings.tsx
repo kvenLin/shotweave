@@ -48,7 +48,7 @@ export function Settings() {
   const [c, set] = useState<Config>(state.config)
   const [diag, info] = useState<Info>()
   const [rights, permit] = useState<Scope[]>(p?.rights || [])
-  const [shareGlobal, share] = useState(!!p?.shareGlobal)
+  const [shareGlobal, share] = useState<boolean | null>(p?.shareGlobal ?? null)
   const [profile, choose] = useState<keyof typeof titles>(c.profile as keyof typeof titles)
   const plan = diag?.plans.find((x) => x.profile === profile)
   const [loading, busy] = useState(false)
@@ -68,7 +68,7 @@ export function Settings() {
     if (Object.keys(updates).length && !(await act('config', updates, '设置已保存'))) return false
     if (
       p &&
-      (JSON.stringify(p.rights) !== JSON.stringify(rights) || shareGlobal !== !!p.shareGlobal) &&
+      (JSON.stringify(p.rights) !== JSON.stringify(rights) || shareGlobal !== (p.shareGlobal ?? null)) &&
       !(await act('rights', { project: p.id, rights, shareGlobal }, '权限已更新'))
     )
       return false
@@ -265,6 +265,10 @@ export function Settings() {
           </h3>
           {check('agent', '允许 MCP 访问工作台')}
           {check('activeOnly', '只允许访问当前项目')}
+          {check('shareGlobalByDefault', '允许 AI 跨项目查询全局素材库，按剧本复用已确认角色')}
+          <small>
+            本数据目录中的现有项目和新项目默认继承，跨对话有效。仅有读取权限时可查阅，有编辑权限时可复制。更换项目数据目录后需重新开启。
+          </small>
           {check('allowSetup', '允许 AI 安装清单内的工具和权重')}
           <details>
             <summary>Codex 插件 · 常规创作一次授权</summary>
@@ -296,10 +300,20 @@ export function Settings() {
                   </label>
                 ))}
               </div>
-              <label className="switch">
-                <input type="checkbox" checked={shareGlobal} onChange={(e) => share(e.target.checked)} />
-                允许此项目的 AI 查询全局素材与角色，有编辑权限时可复制到项目
-              </label>
+              <Field
+                name="本项目的全局库权限"
+                hint="项目单独设置优先。禁用后保留已复制的素材，不再匹配全局库。"
+              >
+                <select
+                  aria-label="本项目的全局库权限"
+                  value={shareGlobal === null ? 'inherit' : shareGlobal ? 'allow' : 'deny'}
+                  onChange={(e) => share(e.target.value === 'inherit' ? null : e.target.value === 'allow')}
+                >
+                  <option value="inherit">跟随工作台 · {c.shareGlobalByDefault ? '允许' : '关闭'}</option>
+                  <option value="deny">此项目禁用</option>
+                  <option value="allow">此项目单独允许</option>
+                </select>
+              </Field>
               <small>
                 生图由接入的 AI 领取。Codex 默认用内置 ImageGen，其他客户端使用你已授权的生图
                 API。工作台不会自动启动对话。

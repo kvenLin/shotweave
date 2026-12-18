@@ -71,6 +71,7 @@ function defaults(): Config {
     mirror: false,
     agent: true,
     activeOnly: true,
+    shareGlobalByDefault: false,
     allowSetup: false,
     paused: false,
     apiBase: '',

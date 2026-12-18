@@ -34,6 +34,7 @@ import directorGuide from '../skills/shotweave-director/SKILL.md'
 import {
   bindingOf,
   ordered,
+  speakers,
   refsFor,
   assetFilter,
   castFor,
@@ -42,6 +43,7 @@ import {
   availableImageTask,
 } from './prep'
 import { setCast, transfer, unconfirm } from './characters'
+import { globalAccess, casting, reuseCast, preparePortraits } from './casting'
 import {
   requestImage,
   taskList,
@@ -101,6 +103,10 @@ export function state() {
     audit: audit.slice(0, 80),
   }
 }
+function activeCasting() {
+  const p = projects.get(prefs.active)
+  return p?.rights.includes('read') ? casting(p) : undefined
+}
 function auth(scope: Scope, p?: Project) {
   guard(cfg.agent, '工作台已暂停 AI 访问')
   if (scope === 'install') guard(cfg.allowSetup, '请在工作台的环境设置里开启 AI 安装权限')
@@ -155,13 +161,45 @@ function newProject(a: any) {
     music: '',
     musicGain: 0.14,
     rights: ['read', 'write', 'generate', 'export'],
+    ...(a.privateCast ? { shareGlobal: false } : {}),
     exports: [],
   }
   p.shots.forEach((s) => refCheck(p, s))
-  inbox(p)
-  commit(p)
-  activate(p.id)
   return p
+}
+async function resolveCast(
+  p: Project,
+  agent: boolean,
+  mode: 'idea' | 'storyboard' | 'compose' | 'reuse',
+  current?: Project,
+) {
+  const library = shelf,
+    version = library.rev,
+    copied: string[] = []
+  try {
+    const result = await reuseCast(p, mode !== 'idea', copied)
+    checkRev(library, version)
+    if (current) checkRev(current, p.rev)
+    if (agent) auth('write', current)
+    guard(globalAccess(p), '全局库授权已撤销')
+    for (const s of p.shots) if (result.bound.includes(s.id)) refCheck(p, s)
+    if (mode !== 'reuse' || result.imported.length || result.bound.length) {
+      commit(p)
+      copied.length = 0
+      if (current)
+        log(
+          agent ? 'agent' : 'human',
+          mode === 'compose' ? '生成分镜并匹配角色' : '按剧本复用角色',
+          result.imported.join('、'),
+          p.id,
+        )
+    }
+    return result
+  } catch (e) {
+    // Only newly-created UUID copies, never an original or a reused project file.
+    await Promise.allSettled(copied.map((f) => fs.promises.unlink(f)))
+    throw e
+  }
 }
 async function author(p: Project, shot?: Shot) {
   const api = new URL(cfg.apiBase.replace(/\/$/, '') + '/chat/completions')
@@ -200,6 +238,67 @@ function checkRev(p: Project, revision?: number) {
     collection(p.id) === p && (revision === undefined || p.rev === revision),
     '项目已更新，请核对最新内容后再保存',
   )
+}
+// Keep an audition as a candidate. The reference must be confirmed in the UI before reuse.
+async function extractVoice(
+  p: Project,
+  input: { role: string; take: string; time: number; seconds: number },
+  agent: boolean,
+) {
+  const { role, take, time, seconds } = input
+  const rev = p.rev
+  const item = asset(p, take)
+  const shot = p.shots.find((s) => s.takes.includes(take))
+  guard(
+    item?.kind === 'video' &&
+      item.review !== 'changes' &&
+      !item.archived &&
+      shot &&
+      speakers(shot).length === 1 &&
+      speakers(shot)[0] === role,
+    '请选择已试听的单人对白镜头',
+  )
+  guard(time + seconds <= item.duration + 0.04, '选取区间超出原声时长')
+  const missing = () =>
+    guard(casting(p).missingVoices.includes(role), '音色已有来源、需要核对或该角色没有对白')
+  missing()
+  const audio = await listen(p, take, time, seconds)
+  checkRev(p, rev)
+  if (agent) auth('write', p)
+  missing()
+  const dest = structuredClone(p)
+  const existing = dest.cast?.find((c) => c.role === role)
+  guard(existing || (dest.cast?.length || 0) < 80, '角色表已满')
+  const uid = id(),
+    file = 'media/' + uid + '.wav',
+    full = path.join(dirOf(p.id), file)
+  if (existing) existing.audio = uid
+  else (dest.cast ??= []).push({ role, audio: uid })
+  dest.assets.unshift({
+    id: uid,
+    kind: 'audio',
+    role,
+    name: role + ' · 原声候选.wav',
+    file,
+    thumbnail: '',
+    width: 0,
+    height: 0,
+    duration: seconds,
+    created: now(),
+    review: 'pending',
+    note: '',
+    parent: take,
+  })
+  ensure(path.dirname(full))
+  fs.writeFileSync(full, Buffer.from(audio.data, 'base64'), { flag: 'wx' })
+  try {
+    commit(dest)
+  } catch (e) {
+    fs.unlinkSync(full)
+    throw e
+  }
+  log(agent ? 'agent' : 'human', '提取原声音色候选', role, p.id)
+  return { asset: uid, role, revision: dest.rev, confirmed: false }
 }
 export async function importMedia(p: Project, file: string, name: string, sid?: string, agent = false) {
   const a = await ingest(p, file, name)
@@ -286,7 +385,7 @@ export async function invoke(
       const address =
         a.page || a.shot ? url + '/?page=' + (a.page || 'prepare') + (a.shot ? '&shot=' + a.shot : '') : url
       if (a.show) open(address)
-      return { url: address }
+      return { url: address, casting: activeCasting() }
     }
     case 'inspect_environment':
       return {
@@ -301,7 +400,12 @@ export async function invoke(
     case 'install_profile':
       return { job: enqueue(actor, 'install', undefined, undefined, a) }
     case 'list_projects':
-      return { active: prefs.active, projects: summaries(agent), activeOnly: cfg.activeOnly }
+      return {
+        active: prefs.active,
+        projects: summaries(agent),
+        activeOnly: cfg.activeOnly,
+        casting: activeCasting(),
+      }
     case 'list_jobs':
       return jobs
         .filter(
@@ -328,7 +432,11 @@ export async function invoke(
       return { ok: true }
     }
     case 'config': {
-      if (Object.keys(a).some((k) => !['agent', 'allowSetup', 'paused', 'activeOnly'].includes(k)))
+      if (
+        Object.keys(a).some(
+          (k) => !['agent', 'allowSetup', 'paused', 'activeOnly', 'shareGlobalByDefault'].includes(k),
+        )
+      )
         guard(!jobs.some(pending), '请先等待队列完成再更换运行配置')
       for (const field of ['data', 'models', 'cache', 'exports'])
         if (a[field]) guard(path.isAbsolute(a[field]), '请使用绝对路径')
@@ -344,7 +452,10 @@ export async function invoke(
       }
       try {
         Object.assign(cfg, a)
-        if (cfg.data !== old.data) switchData()
+        if (cfg.data !== old.data) {
+          cfg.shareGlobalByDefault = false
+          switchData()
+        }
         save(configFile, cfg)
         reservation?.commit()
       } catch (e) {
@@ -359,8 +470,20 @@ export async function invoke(
     }
     case 'create_project': {
       const p = newProject(a)
+      const matched = globalAccess(p)
+        ? await resolveCast(p, agent, a.shots ? 'storyboard' : 'idea')
+        : undefined
+      if (!matched) commit(p)
+      activate(p.id)
       log(actor, '创建项目', p.title, p.id)
-      return { project: p.id, revision: p.rev, shots: p.shots.map((s) => s.id), inbox: inbox(p) }
+      return {
+        project: p.id,
+        revision: p.rev,
+        shots: p.shots.map((s) => s.id),
+        inbox: inbox(p),
+        matched,
+        casting: casting(p),
+      }
     }
     case 'pick': {
       const script = a.file
@@ -390,9 +513,17 @@ export async function invoke(
   const current = agent ? findProject(a.project) : collection(a.project)
   if (agent && tool) auth(tool.scope, current)
   checkRev(current, a.revision)
+  if (name === 'import_global' && a.matchScript) {
+    guard(!a.role && !a.asset && !a.asRole, '整片匹配不可同时指定单份素材')
+    guard(globalAccess(current), '本项目尚未授权读取全局库')
+    checkRev(shelf, a.libraryRevision)
+    const result = await resolveCast(structuredClone(current), agent, 'reuse', current)
+    const live = findProject(current.id)
+    return { ...result, revision: live.rev, casting: casting(live) }
+  }
   if (name === 'import_global' || name === 'publish_global') {
     const exporting = name === 'publish_global'
-    if (agent) guard(current.shareGlobal && !exporting, '本项目尚未授权读取全局库')
+    if (agent) guard(globalAccess(current) && !exporting, '本项目尚未授权读取全局库')
     const from = exporting ? current : shelf,
       to = exporting ? shelf : current
     const dest = structuredClone(to),
@@ -402,7 +533,7 @@ export async function invoke(
     checkRev(to, dest.rev)
     if (agent) {
       auth('write', current)
-      guard(current.shareGlobal, '授权已撤销')
+      guard(globalAccess(current), '授权已撤销')
     }
     Object.assign(to, dest)
     commit(to)
@@ -410,10 +541,15 @@ export async function invoke(
     return { ...result, revision: to.rev }
   }
   if (name === 'search_global_assets') {
-    guard(current.shareGlobal, '本项目尚未授权读取全局库')
+    guard(globalAccess(current), '本项目尚未授权读取全局库')
     const list = assetFilter(shelf, shelf.assets, a)
     return {
-      cast: castFor(shelf).filter((c) => !a.query || c.role.includes(a.query)),
+      cast: castFor(shelf).filter(
+        (c) =>
+          !a.query ||
+          c.role.includes(a.query) ||
+          shelf.cast?.find((x) => x.role === c.role)?.aliases?.some((v) => v.includes(a.query)),
+      ),
       total: list.length,
       items: list
         .slice(a.offset, a.offset + 50)
@@ -427,7 +563,8 @@ export async function invoke(
       characters: castFor(current, shot),
       binding: shot && bindingOf(current, shot),
       sentRefs: shot?.refs,
-      globalAvailable: !!current.shareGlobal,
+      globalAvailable: globalAccess(current),
+      casting: casting(current, shot),
     }
   }
   if (name === 'list_image_tasks') {
@@ -447,11 +584,17 @@ export async function invoke(
     activate(current.id)
     return true
   }
-  if (name === 'get_project') return { ...current, inbox: inbox(current), blockers: blocks(current) }
+  if (name === 'get_project')
+    return { ...current, inbox: inbox(current), blockers: blocks(current), casting: casting(current) }
   if (name === 'get_direction') {
     const shots = current.shots.filter((s) => !a.shot || a.shot === s.id)
     guard(!a.shot || shots.length, '镜头不存在')
-    return { revision: current.rev, manual: directorGuide, shots: shots.map((s) => direction(current, s)) }
+    return {
+      revision: current.rev,
+      manual: directorGuide,
+      casting: casting(current, a.shot ? shots[0] : undefined),
+      shots: shots.map((s) => direction(current, s)),
+    }
   }
   if (name === 'search_assets') {
     const list = assetFilter(current, current.assets, a)
@@ -483,6 +626,7 @@ export async function invoke(
         .map((n) => ({ ...n, shot: s.id, index: index + 1, title: s.title, needsAnswer: !n.answer })),
     )
     const images = {
+      casting: casting(current),
       imageTasks: taskList(current),
       cast: castFor(current),
       imageInstructions,
@@ -515,6 +659,11 @@ export async function invoke(
     }
   }
   if (name === 'attach_media') {
+    if (a.voiceFrom) {
+      guard(!a.filename && !a.shot, '提取音色时不能同时导入文件')
+      return extractVoice(current, a.voiceFrom, agent)
+    }
+    guard(a.filename, '请指定收件箱文件名或单人原声片段')
     guard(!/[\\/:*?"<>|]/.test(a.filename), '请直接指定文件名')
     const dir = inbox(current),
       src = path.join(dir, a.filename)
@@ -561,6 +710,14 @@ export async function invoke(
       break
     }
     case 'request_image':
+      if (a.target === 'missing_portraits') {
+        if (agent) auth('write', current)
+        guard(!a.shot && !a.role && !a.source, '批量补缺不能指定单张来源')
+        const tasks = preparePortraits(p, a.note)
+        if (!tasks.length) return { revision: p.rev, tasks, casting: casting(p) }
+        extra = { tasks, instructions: imageInstructions }
+        break
+      }
       extra = { task: requestImage(p, a), instructions: imageInstructions }
       break
     case 'claim_image_task':
@@ -693,7 +850,7 @@ export async function invoke(
       return { job: enqueue(actor, 'export', p, undefined, a) }
     case 'rights':
       p.rights = a.rights
-      if (a.shareGlobal !== undefined) p.shareGlobal = a.shareGlobal
+      if (a.shareGlobal !== undefined) p.shareGlobal = a.shareGlobal ?? undefined
       break
     case 'review': {
       if (s) {
@@ -876,6 +1033,11 @@ export async function invoke(
       p.shots = plan ? plan.shots.map(mkShot) : draft(p.script)
       p.shots.forEach((s) => refCheck(p, s))
       p.scriptReview = 'pending'
+      if (globalAccess(p)) {
+        checkRev(current, rev)
+        const matched = await resolveCast(p, agent, 'compose', current)
+        return { revision: p.rev, matched, casting: casting(p) }
+      }
       break
     }
     default:
@@ -885,5 +1047,13 @@ export async function invoke(
   Object.assign(current, p)
   commit(current)
   log(actor, name, (s ? s.title : p.title) + (a.decision ? ' · ' + a.decision : ''), p.id)
-  return { revision: current.rev, shot: result, ...extra }
+  const report = [
+    'edit_project',
+    'edit_shot',
+    'add_shot',
+    'set_cast',
+    'compose_script',
+    'request_image',
+  ].includes(name)
+  return { revision: current.rev, shot: result, ...extra, ...(report ? { casting: casting(current) } : {}) }
 }
