@@ -1,0 +1,68 @@
+import { chromium } from 'playwright-core'
+import { mkdirSync } from 'node:fs'
+import assert from 'node:assert/strict'
+mkdirSync('artifacts', { recursive: true })
+const browser = await chromium.launch({ channel: 'chrome', headless: true })
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors = []
+  page.setDefaultTimeout(5500)
+  page.on('pageerror', (e) => {
+    errors.push(e.message)
+    console.error(e.message)
+  })
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.log('Browser', m.text())
+  })
+  const base = 'http://127.0.0.1:' + (process.env.SHOTWEAVE_PORT || 17873)
+  await page.goto(base)
+  const shot = (name) => page.screenshot({ path: 'artifacts/' + name + '.png' })
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
+  const esc = () => page.keyboard.press('Escape')
+  await page.waitForSelector('.bar')
+  if (await page.locator('.welcome').count()) {
+    await shot('welcome')
+    await click('新建项目')
+    await page.locator('input[maxlength]').fill('小样')
+    await esc()
+  } else {
+    await page.waitForSelector('.stage video')
+    await page.waitForFunction(() => document.querySelector('video')?.readyState >= 2)
+    await page.waitForTimeout(600)
+    await shot('edit')
+    await click('播放')
+    await page.waitForTimeout(650)
+    assert(await page.locator('video').evaluate((v) => !v.paused && v.currentTime > 0.2))
+    await click('暂停')
+    await click('下一镜')
+    await page.waitForTimeout(260)
+    await click('画面生成')
+    await shot('generator')
+    await click('预览提示')
+    await page.waitForSelector('pre')
+    await esc()
+    await click('剧本')
+    await shot('script')
+    await click('分镜')
+    await shot('board')
+    await click('素材库')
+    await page.locator('.card').first().click()
+    await esc()
+    await click('剪辑')
+    await click('导出')
+    assert(await page.getByText('确认导出').isDisabled())
+    await esc()
+    await click('设置')
+    await page.waitForSelector('.diagnosis')
+    await shot('settings')
+    await click('工作目录')
+    await click('AI 接入')
+    await esc()
+    await page.setViewportSize({ width: 1200, height: 720 })
+    await shot('compact')
+  }
+  assert.deepEqual(errors, [])
+  console.log('UI checks passed')
+} finally {
+  await browser.close()
+}

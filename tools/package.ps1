@@ -1,0 +1,23 @@
+param([string]$MediaDir)
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
+if (-not (Test-Path 'dist/main.cjs')) { throw 'Run npm run build first.' }
+$bundle = Join-Path $PWD ('artifacts/ShotWeave-' + (Get-Date -Format yyyyMMddHHmmss))
+$bin = Join-Path $bundle 'bin'
+New-Item -ItemType Directory -Path $bin -Force | Out-Null
+$node = (Get-Command node.exe).Source
+if (Test-Path 'runtime/node.exe') { $node = (Resolve-Path 'runtime/node.exe').Path }
+Copy-Item -LiteralPath $node -Destination $bin
+Copy-Item -LiteralPath (Join-Path (Split-Path $node -Parent) 'LICENSE') -Destination (Join-Path $bin 'NODE-LICENSE.txt')
+if ($MediaDir) {
+    foreach ($part in @('bin/ffmpeg.exe', 'bin/ffprobe.exe', 'LICENSE', 'README.txt')) {
+        Copy-Item -LiteralPath (Join-Path $MediaDir $part) -Destination $bin
+    }
+}
+foreach ($file in @('Start.cmd','Connect-Codex.cmd','README.md','AGENTS.md','skills','docs','dist')) {
+    Copy-Item -LiteralPath $file -Destination $bundle -Recurse
+}
+$zip = Join-Path $PWD 'artifacts/ShotWeave-Windows-x64.zip'
+Compress-Archive -Path $bundle -DestinationPath $zip -CompressionLevel Optimal -Force
+Write-Output $bundle
+Get-FileHash -LiteralPath $zip -Algorithm SHA256 | Format-List

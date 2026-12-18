@@ -1,0 +1,206 @@
+import { asset, newShot, type Project, type Shot } from './types'
+import { randomUUID } from 'node:crypto'
+export const guide = [
+  [
+    '先定人，再定景',
+    '每位角色绑定一张清晰定妆图和一段干净音色。写明位置、视线、光向和服装，换景仍保留五官与肤色。',
+  ],
+  ['先听完，再反应', '听者保持安静。上一句收尾，留一次呼吸，再抬手或移开目光。每个镜头只推进一个动作。'],
+  [
+    '用上一镜接动作',
+    '首帧选动作发生之前。接续时先对视，再靠近，避免跳过动机。接触时用稍远的机位检查侧脸、手和遮挡。',
+  ],
+  [
+    '声音跟着表演',
+    '台词逐句绑定说话人，话外留风、水或衣料声。H3 同步生成原声，配乐留到剪辑阶段，给尾音留余量。',
+  ],
+  ['保留原片再超分', '先看原片眼神、口型、手指和切点。合格后再做轻量细节增强，切换版本不会覆盖原片。'],
+]
+const styles: Record<string, string> = {
+  电影写实: 'Natural cinematic light, true skin texture, subtle lens falloff and muted film colors.',
+  温柔日常: 'A warm candid observation with soft window light, subtle smiles and unhurried gestures.',
+  悬疑夜景: 'Low-key practical lighting, cool moonlit shadows, restrained reactions, readable eyes.',
+  纪实观察: 'Observational documentary, eye-level lens, minute handheld drift and available light.',
+  自然风光: 'Deep landscape layers, atmospheric perspective, tactile wind, natural color.',
+  产品特写: 'Macro product photography, controlled softbox reflections and stable geometry.',
+}
+const rules: [RegExp, string][] = [
+  [/湖|河边|岸边|水面/, 'Still water with reflections and a distant shore.'],
+  [/雨|伞/, 'Fine rain catches the light and touches fabric.'],
+  [/雪/, 'A dusting of snow moves slowly in cold air.'],
+  [/傍晚|日落|夕阳|黄昏/, 'Late sunset rim light.'],
+  [/早晨|清晨|日出/, 'Pale morning light.'],
+  [/山|云海/, 'Layers of mountains recede into mist.'],
+  [/街|城市/, 'A lived-in street with distant pedestrians.'],
+  [/室内|屋里|家里|房间/, 'A quiet interior lit by a side window.'],
+  [/门/, 'A doorway frames the subject.'],
+  [/古装|修仙|仙侠|道友/, 'Period Chinese robes and hair ornaments move with a light breeze.'],
+  [/现代/, 'Contemporary clothing and surroundings.'],
+  [/剑/, 'A slender Chinese sword retains its shape.'],
+  [/符/, 'A small rectangular paper charm held between two fingertips.'],
+  [/鸭/, 'A white duck glides across the water with a gentle wake.'],
+  [/猫/, 'A small cat moves naturally, whiskers catching the light.'],
+  [/船/, 'A small boat rocks gently on the water.'],
+  [/花/, 'Delicate blossoms sway nearby.'],
+  [/灯/, 'A small warm light glows.'],
+  [/低头|垂眸/, 'The subject slowly glances down.'],
+  [/抬眼|抬头/, 'The gaze lifts first, followed by the chin.'],
+  [/对视|相望/, 'They meet each other’s gaze in silence.'],
+  [/笑/, 'The eyes soften before a small smile appears.'],
+  [/牵手|伸手/, 'After a pause one relaxed hand reaches out gently.'],
+  [/飞行|御剑/, 'The camera tracks a smooth forward glide on a single sword.'],
+  [/走|散步/, 'Natural alternating footsteps and weight transfer.'],
+  [/回头|转身/, 'A slight shift of the eyes leads the turn.'],
+  [/风/, 'Soft wind moves only loose hair and fabric.'],
+  [/拥抱|抱住/, 'They approach slowly and lean into a gentle embrace.'],
+  [/哭|泪/, 'A quiet breath and wet eyes, restrained emotion.'],
+  [/特写|近景/, 'Tight close-up with soft background.'],
+  [/远景|全景/, 'A wide establishing view.'],
+  [/推进|推镜/, 'A slow optical push in.'],
+  [/拉远|后退/, 'Ease the camera backwards slowly.'],
+]
+const cjk = /[\u3400-\u9fff]/
+const headings = [
+  'subject_definitions',
+  'summary',
+  'retention_analysis',
+  'detailed_description',
+  'overall_soundscape',
+  'non_diegetic_music',
+]
+export function draft(text: string) {
+  const parts = text.trim().split(/\n+/).filter(Boolean)
+  const scenes = parts.length === 1 ? parts[0].split(/(?<=[。！？.!?])\s*(?![”」])/).filter(Boolean) : parts
+  return scenes.slice(0, 80).map((line, i) => {
+    const speech = Array.from(line.matchAll(/“(.+?)”|「(.+?)」|"(.+?)"/g), (m) => m[1] || m[2] || m[3])
+    const role = line.match(/^([\u4e00-\u9fa5a-zA-Z]{1,7})[：:](.*)/)
+    const dialogue = role ? role[1] + '：' + role[2].replace(/[“”]/g, '') : speech.join('\n')
+    const description = line.replace(/“.+?”|「.+?」|".+?"/g, '').trim() || line
+    return {
+      ...structuredClone(newShot),
+      id: randomUUID(),
+      title: description.slice(0, 14),
+      description,
+      dialogue,
+      seconds: Math.min(12, Math.max(4, Math.ceil(dialogue.length / 4) + 2)),
+      seed: 12904 + i,
+    }
+  })
+}
+export function compose(p: Project, s: Shot, image = false) {
+  const warn: string[] = []
+  const input = s.refs.map((id) => asset(p, id)).filter((a) => a && (!image || a.kind === 'image'))
+  const pics = input.filter((a) => a?.kind === 'image'),
+    audio = input.filter((a) => a?.kind === 'audio')
+  const acts = (s.dialogue || '')
+    .trim()
+    .split('\n')
+    .map((v) => v.trim())
+    .filter(Boolean)
+  const labels = acts.map((line) => line.match(/^([^:：]{1,16})[：:]/)?.[1] || 'S1')
+  const roles = [...new Set(labels)]
+  const visual = s.english.trim() || s.description.trim()
+  const hints = rules.filter(([k]) => k.test(visual + ' ' + p.look)).map(([, a]) => a)
+  const describe = cjk.test(visual) ? hints.join(' ') : visual
+  if (cjk.test(visual)) warn.push('本地规则只提取已识别的动作与场景，建议交给接入的 AI 补齐英文画面。')
+  if (!describe) warn.push('画面缺少具体动作，请在英文画面栏补充，或让 AI 扩写。')
+  if (acts.join('').length > 4.8 * s.seconds) warn.push('对白偏长，建议延长镜头或拆成两镜。')
+  if (audio.length > 0 && roles.length !== audio.length)
+    warn.push('音色数量与说话人数量不同，请核对参考顺序。')
+  if (/竖|举|抬/.test(s.description) && /指|手/.test(s.description) && acts.length > 1)
+    warn.push('检查首帧中手是否已经抬起，动作应晚于提问。')
+  const definitions = Array.from({ length: Math.max(1, pics.length, audio.length, roles.length) }, (_, i) => {
+    const n = i + 1
+    const ref =
+      s.mode === 'frames' && !image
+        ? 'the supplied frame'
+        : pics[i]
+          ? '<Picture ' + n + '>'
+          : 'the same scene'
+    const voice =
+      !image && audio[i]
+        ? ' Use <Audio ' + n + '> only for this speaker’s natural timbre and accent, never its words.'
+        : ''
+    return (
+      '<Subject ' +
+      n +
+      '> (S' +
+      n +
+      ') is the ' +
+      (roles[i] ? 'speaker' : 'subject') +
+      ' from ' +
+      ref +
+      '.' +
+      voice
+    )
+  })
+  if (s.mode === 'frames' && !image) definitions.splice(1)
+  if (!image)
+    input
+      .filter((a) => a?.kind === 'video')
+      .forEach((_, i) => definitions.push('Use <Video ' + (i + 1) + '> for movement and continuity.'))
+  const look = styles[s.style] + (p.look && !cjk.test(p.look) ? ' ' + p.look : '')
+  const summary = describe || 'A quiet moment with one clear intention and a single natural action.'
+  if (image)
+    return {
+      prompt: [
+        ...definitions,
+        summary,
+        look,
+        'One cinematic still just BEFORE the main action. Anatomically natural hands, dark clear pupils, no text or graphics.',
+      ].join(' '),
+      warn,
+    }
+  const timing = acts.map((line, i) => {
+    const person = roles.indexOf(labels[i]) + 1,
+      at = 0.35 + (i * (s.seconds - 0.65)) / acts.length
+    const words = line.replace(/^[^:：]{1,16}[：:]/, '').replace(/[<>]/g, '')
+    return (
+      'At ' +
+      at.toFixed(1) +
+      's only <Subject ' +
+      person +
+      '> (S' +
+      person +
+      ') says softly <d>[Chinese] ' +
+      words +
+      '</d>. The listener keeps lips still and waits until the final syllable before reacting.'
+    )
+  })
+  const silence =
+    'The subject remains completely silent with lips naturally closed, no dialogue, no narration, no vocal sounds.'
+  const action =
+    /指|举手/.test(s.description) && acts.length > 1
+      ? 'Keep both hands below the frame during the question. Only after it ends does the listener raise a single index finger.'
+      : ''
+  const cut = /接吻|亲吻|相拥/.test(s.description)
+    ? 'Hold eye contact first, tilt in complementary directions, slowly approach, then draw back. Pull to a medium shot, keeping both profiles distinct.'
+    : ''
+  const body = [
+    definitions.join('\n'),
+    summary,
+    'Preserve exact identity, age, face, dark irises, hair, real skin texture, wardrobe, screen direction and light. ' +
+      look,
+    '[Shot 1] 0.0-' +
+      s.seconds.toFixed(1) +
+      's. One continuous take. ' +
+      summary +
+      ' ' +
+      action +
+      ' ' +
+      cut +
+      ' ' +
+      (timing.join(' ') || silence) +
+      ' End on a half-second of relaxed breathing. Keep the image free of overlays and writing.',
+    (acts.length ? 'Intimate synchronized natural Mandarin, unforced pacing and distinct voices. ' : '') +
+      'Quiet location ambience, subtle wind and cloth.',
+    'N/A',
+  ]
+  const prompt = s.prompt.trim() || headings.map((h, i) => h + ':\n' + body[i]).join('\n\n')
+  if (!headings.every((h) => prompt.includes(h + ':')) || cjk.test(prompt.replace(/<d>.*?<\/d>/gs, '')))
+    warn.push('手写提示词需有六段英文，中文对白放入 <d>[Chinese] …</d>。')
+  return { prompt, warn }
+}
+export const authorBrief =
+  'Write an original short film from the user idea. Output a single JSON object {title,script,look,shots:[{title,description,english,dialogue,seconds}]}. Use Chinese for title, script, description and one dialogue line per speaker with name：words. Use cinematic English only for look and english. Describe exact blocking and time ordering, maintain identities and light. 3 to 8 shots of 3 to 10 seconds. One action per shot. No music. ' +
+  guide.map((g) => g.join(' ')).join(' ')

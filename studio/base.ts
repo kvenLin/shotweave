@@ -1,0 +1,183 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { spawn, execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import type { Config, Project, Job, Entry, Actor } from './types'
+export const id = randomUUID
+export const now = () => new Date().toISOString()
+export const root = path.resolve(__dirname, '..')
+export const home = path.resolve(process.env.SHOTWEAVE_HOME || path.join(root, '.data'))
+export const first = (...paths: string[]) => paths.find((v) => v && fs.existsSync(v)) || ''
+export const ensure = (d: string) => {
+  fs.mkdirSync(d, { recursive: true })
+  return d
+}
+export const configFile = path.join(ensure(home), 'config.json')
+export function read<T>(file: string, empty: T): T {
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : empty
+}
+export function save(file: string, value: any) {
+  ensure(path.dirname(file))
+  const tmp = file + '.' + id() + '.tmp'
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600, flush: true })
+  fs.renameSync(tmp, file)
+}
+export function guard(test: unknown, msg: string): asserts test {
+  if (!test) throw Error(msg)
+}
+export const under = (p: string, dir: string) => {
+  const rel = path.relative(fs.realpathSync(dir), fs.realpathSync(p))
+  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)
+}
+const near = [path.resolve(root, '..'), path.resolve(root, '../../..')]
+const local = (s: string) => first(...near.map((v) => path.join(v, s)))
+const appDir = process.env.ProgramFiles || 'C:\\Program Files'
+function findTela() {
+  for (const d of [
+    path.resolve(root, '..'),
+    appDir,
+    path.join(process.env.LOCALAPPDATA || home, 'Programs'),
+    path.join(path.parse(root).root, 'software'),
+  ]) {
+    if (!fs.existsSync(d)) continue
+    const file = first(
+      ...fs
+        .readdirSync(d)
+        .filter((v) => /^tela[- ]studio/i.test(v))
+        .sort()
+        .reverse()
+        .map((v) => path.join(d, v, 'resources/bin/tela.exe')),
+    )
+    if (file) return file
+  }
+  return local('runtime/bin/tela.exe')
+}
+function defaults(): Config {
+  return {
+    data: path.join(home, 'projects'),
+    models: local('models') || path.join(home, 'models'),
+    cache: path.join(home, 'cache'),
+    exports: path.join(home, 'exports'),
+    tela: findTela(),
+    ffmpeg: first(path.join(root, 'bin', 'ffmpeg.exe'), local('tools/ffmpeg/ffmpeg.exe')) || 'ffmpeg.exe',
+    python: first(path.join(path.parse(root).root, 'env/ComfyUI/.venv/Scripts/python.exe')),
+    port: 17861,
+    engine: 'auto',
+    budget: '12gb',
+    version: 'cuda128',
+    profile: 'fl',
+    mirror: false,
+    agent: true,
+    activeOnly: true,
+    allowSetup: false,
+    paused: false,
+    apiBase: '',
+    apiModel: '',
+    keyEnv: 'SHOTWEAVE_LLM_KEY',
+  }
+}
+export const cfg: Config = { ...defaults(), ...read(configFile, {}) }
+if (!fs.existsSync(configFile)) save(configFile, cfg)
+export const exec = promisify(execFile)
+export type Progress = (n: number, msg: string) => void
+export type Run = { signal: AbortSignal; report: Progress }
+export function run(
+  program: string,
+  args: string[],
+  ctx: Run,
+  line?: (s: string) => void,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd = root,
+) {
+  ctx.signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(program, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env })
+    let log = ''
+    function output(b: Buffer) {
+      const s = b.toString()
+      log = (log + s).slice(-1800)
+      line?.(s)
+    }
+    child.stdout.on('data', output)
+    child.stderr.on('data', output)
+    const stop = () => {
+      if (!child.killed) child.kill()
+    }
+    ctx.signal.addEventListener('abort', stop, { once: true })
+    child.once('error', reject)
+    child.once('close', (code) => {
+      ctx.signal.removeEventListener('abort', stop)
+      if (ctx.signal.aborted) return reject(Error('已停止'))
+      if (code === 0) resolve()
+      else
+        reject(
+          Error(
+            (/out of memory|allocation failed/i.test(log)
+              ? '显存不足，切换至 6 GB，缩短时长或先试小样。\n'
+              : '') +
+              path.basename(program) +
+              ' ' +
+              (code ?? '') +
+              ' ' +
+              log.slice(-800),
+          ),
+        )
+    })
+  })
+}
+export const fileOf = (pid: string) => {
+  guard(/^[\w-]+$/.test(pid), '项目编号无效')
+  return path.join(cfg.data, pid, 'project.json')
+}
+export const dirOf = (pid: string) => path.dirname(fileOf(pid))
+export const findProject = (pid: string) => {
+  const p = projects.get(pid)
+  guard(p, '项目不存在')
+  return p
+}
+export const projects = new Map<string, Project>()
+export const prefs = { active: '' }
+export const jobs: Job[] = read(path.join(home, 'jobs.json'), [])
+export const audit: Entry[] = read(path.join(home, 'activity.json'), [])
+export function log(actor: Actor, action: string, detail: string, project = '') {
+  audit.unshift({ actor, action, detail: detail.slice(0, 360), project, at: now() })
+  audit.splice(400)
+  save(path.join(home, 'activity.json'), audit)
+}
+export function switchData() {
+  ensure(cfg.data)
+  const fresh = new Map<string, Project>()
+  for (const d of fs.readdirSync(cfg.data, { withFileTypes: true })) {
+    if (!d.isDirectory() || !/^[0-9a-f-]{36}$/i.test(d.name)) continue
+    const p = read<Project | null>(fileOf(d.name), null)
+    if (p?.id === d.name && Array.isArray(p.shots) && Array.isArray(p.assets)) fresh.set(p.id, p)
+  }
+  projects.clear()
+  for (const [k, v] of fresh) projects.set(k, v)
+  const prev = read(path.join(home, 'active.json'), '')
+  prefs.active = projects.has(prev) ? prev : projects.keys().next().value || ''
+}
+export function activate(pid: string) {
+  findProject(pid)
+  prefs.active = pid
+  save(path.join(home, 'active.json'), pid)
+}
+export function commit(p: Project) {
+  p.rev++
+  p.updated = now()
+  save(fileOf(p.id), p)
+  projects.set(p.id, p)
+}
+export function mediaPath(p: Project, aid: string, thumb = false) {
+  const a = p.assets.find((x) => x.id === aid)
+  guard(a, '素材不存在')
+  const rel = thumb ? a.thumbnail : a.file
+  guard(rel && /^(media|thumb)[\\/][\w-]+\.[a-z0-9]+$/i.test(rel), '素材路径无效')
+  const src = path.join(dirOf(p.id), rel)
+  guard(fs.existsSync(src) && under(src, dirOf(p.id)), '素材文件不可用')
+  return src
+}
+export function fixed(s: string) {
+  return path.normalize(s)
+}

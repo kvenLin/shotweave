@@ -1,0 +1,451 @@
+import { useState, useEffect } from 'react'
+import {
+  Cpu,
+  Download,
+  FolderOpen,
+  HardDrive,
+  Plug,
+  RefreshCw,
+  Shield,
+  Check,
+  Pause,
+  Play,
+  ChevronRight,
+  Clock3,
+  ArrowUpRight,
+  X,
+} from 'lucide-react'
+import { useStudio, Field, Modal, Empty } from './ui'
+import { CopyText } from './Generator'
+import { blocks, type Config, type Scope } from '../studio/types'
+import type { diagnostics } from '../studio/environment'
+import type { bridgeInfo } from '../studio/tela'
+const setup = ['环境中心', '工作目录', 'AI 接入'] as const
+const titles = {
+  ffmpeg: 'FFmpeg 8.0.1 · 媒体处理',
+  ref: '多参考视频 · INT4',
+  image: '图片生成 · Ref2VA',
+  fl: '首尾帧 / 文生 · INT4',
+  nv: '首尾帧 / 文生 · NVFP4',
+  int8: '首尾帧 / 文生 · INT8',
+  sr: 'Real-ESRGAN x2plus',
+  cuda128: 'Tela 0.5.17 · CUDA 12.8',
+  cuda134: 'Tela 0.5.17 · CUDA 13.4',
+}
+const labels = {
+  data: '项目数据',
+  models: '模型目录',
+  cache: '缓存与安装包',
+  exports: '导出目录',
+  tela: 'Tela 程序',
+  ffmpeg: 'FFmpeg 程序',
+  python: '超分 Python',
+}
+const size = (v: number) => (v > 1e9 ? (v / 1e9).toFixed(2) + ' GB' : (v / 1e6).toFixed(1) + ' MB')
+type Info = Awaited<ReturnType<typeof diagnostics>> & { bridge: Awaited<ReturnType<typeof bridgeInfo>> }
+export function Settings() {
+  const { state, p, act, read, panel, show } = useStudio()
+  const [c, set] = useState<Config>(state.config)
+  const [diag, info] = useState<Info>()
+  const [rights, permit] = useState<Scope[]>(p?.rights || [])
+  const [profile, choose] = useState<keyof typeof titles>(c.profile as keyof typeof titles)
+  const plan = diag?.plans.find((x) => x.profile === profile)
+  const [loading, busy] = useState(false)
+  const change = (key: keyof Config, value: any) => set((old) => ({ ...old, [key]: value }))
+  async function test() {
+    busy(true)
+    info(await read('inspect_environment'))
+    busy(false)
+  }
+  useEffect(() => {
+    if (panel === '环境中心') test()
+  }, [panel])
+  async function save() {
+    const updates = Object.fromEntries(
+      Object.entries(c).filter(([k, v]) => v !== state.config[k as keyof Config] && k !== 'paused'),
+    )
+    if (Object.keys(updates).length && !(await act('config', updates, '设置已保存'))) return false
+    if (
+      p &&
+      JSON.stringify(p.rights) !== JSON.stringify(rights) &&
+      !(await act('rights', { project: p.id, rights }, '权限已更新'))
+    )
+      return false
+    return true
+  }
+  function check(k: keyof Config, name: string) {
+    return (
+      <label className="switch">
+        <input type="checkbox" checked={!!c[k]} onChange={(e) => change(k, e.target.checked)} />
+        {name}
+      </label>
+    )
+  }
+  const gpu = diag?.gpu
+  return (
+    <Modal title="工作台设置" wide>
+      <div className="tabs">
+        {setup.map((n, i) => (
+          <button key={n} className={n === panel ? 'on' : ''} onClick={() => show(n)}>
+            {[<Cpu />, <FolderOpen />, <Shield />][i]}
+            {n}
+          </button>
+        ))}
+      </div>
+      {panel === '环境中心' ? (
+        <>
+          <div className="row">
+            <h3 className="grow">01　检查本机环境</h3>
+            <button disabled={loading} onClick={test}>
+              <RefreshCw className={loading ? 'spin' : ''} />
+              {loading ? '检测中' : '重新检测'}
+            </button>
+          </div>
+          {diag && (
+            <>
+              <div className="diagnosis">
+                <Cpu />
+                <div className="grow">
+                  <strong>{gpu ? gpu.name : '没有识别到 NVIDIA 显卡'}</strong>
+                  <p>
+                    {gpu
+                      ? '空闲 ' +
+                        (gpu.free / 1024).toFixed(1) +
+                        ' / ' +
+                        (gpu.total / 1024).toFixed(1) +
+                        ' GB　驱动 ' +
+                        gpu.driver +
+                        '　建议预算 ' +
+                        diag.recommend
+                      : '先安装显卡驱动'}
+                  </p>
+                </div>
+                {!gpu && (
+                  <a href={diag.driverUrl} target="_blank" rel="noreferrer">
+                    打开驱动下载页 ↗
+                  </a>
+                )}
+              </div>
+              <div className="row wrap">
+                {[
+                  [diag.cli, 'Tela CLI'],
+                  [diag.bridge.online, 'Tela MCP'],
+                  [diag.ffmpeg, 'FFmpeg'],
+                  [diag.sr, 'x2plus'],
+                ].map(([ready, t]) => (
+                  <span key={String(t)} className={'check ' + (ready ? 'ok' : '')}>
+                    <i />
+                    {t} · {ready ? '可用' : '未就绪'}
+                  </span>
+                ))}
+              </div>
+              <small>
+                {diag.next}　{diag.bridge.running ? 'Tela 正在执行外部任务' : ''}
+              </small>
+            </>
+          )}
+          <div className="line" />
+          <h3>02　选择模型与引擎</h3>
+          <div className="two">
+            <Field name="生成路径">
+              <select value={c.engine} onChange={(e) => change('engine', e.target.value)}>
+                <option value="auto">优先 Tela MCP，缺少预设时用 CLI</option>
+                <option value="mcp">视频仅用 Tela MCP</option>
+                <option value="cli">直接运行 Tela CLI</option>
+              </select>
+            </Field>
+            <Field name="默认权重">
+              <select
+                value={c.profile}
+                onChange={(e) => {
+                  change('profile', e.target.value)
+                  choose(e.target.value as any)
+                }}
+              >
+                {(['fl', 'nv', 'int8'] as const).map((k) => (
+                  <option key={k} value={k}>
+                    {titles[k]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field name="CLI 显存预算">
+              <select value={c.budget} onChange={(e) => change('budget', e.target.value)}>
+                {['6gb', '8gb', '12gb', '16gb', 'auto'].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </Field>
+            <Field name="Tela MCP 端口">
+              <input type="number" value={c.port} onChange={(e) => change('port', +e.target.value)} />
+            </Field>
+          </div>
+          <small>MCP 沿用 Tela 预设的显存预算。生图使用 CLI。NVFP4 建议使用 Blackwell 显卡。</small>
+          <h3>03　下载或校验所需文件</h3>
+          <select aria-label="安装版本" value={profile} onChange={(e) => choose(e.target.value as any)}>
+            {Object.entries(titles).map(([k, title]) => (
+              <option key={k} value={k}>
+                {title}
+              </option>
+            ))}
+          </select>
+          {plan && (
+            <div className="checklist">
+              {plan.items.map((v: any) => (
+                <div className="row" key={v.id} title={v.location}>
+                  {v.ready ? <Check /> : <Download />}
+                  <span className="grow">{v.name}</span>
+                  <small>
+                    {v.ready ? '已检测到' : '待下载'} · {size(v.size)}
+                  </small>
+                </div>
+              ))}
+            </div>
+          )}
+          {profile === 'sr' && (
+            <small>首次安装可能额外下载数 GB 的 PyTorch CUDA 环境。安装包与权重会验证 SHA-256。</small>
+          )}
+          <div className="row wrap">
+            {check('mirror', '权重使用 hf-mirror.com 镜像')}
+            <button
+              disabled={!plan || loading}
+              onClick={async () => {
+                if ((await save()) && (await act('install_profile', { profile, confirm: true })))
+                  show('任务队列')
+              }}
+            >
+              <Download />
+              {plan?.bytes ? '安装 ' + size(plan.bytes) : '校验与配置'}
+            </button>
+          </div>
+          {check('allowSetup', '允许已连接的 AI 安装上述清单中的版本')}
+          <details>
+            <summary>交给 Codex 配置</summary>
+            <CopyText
+              display
+              text={
+                '使用 shotweave MCP 的 inspect_environment 和 setup_plan 检查环境。请为我配置 ' +
+                titles[profile] +
+                '，核对适配与下载空间后调用 install_profile，完成后用 list_jobs 和 inspect_environment 复查。不要改动已有工程。'
+              }
+            />
+          </details>
+        </>
+      ) : panel === '工作目录' ? (
+        <>
+          <p>项目数据目录可以切换。原目录中的项目会保留，切回后即可继续。切换目录不会自动复制大文件。</p>
+          {(Object.keys(labels) as (keyof typeof labels)[]).map((k, i) => (
+            <div className="path" key={k}>
+              <span>{labels[k]}</span>
+              <input aria-label={labels[k]} value={c[k]} onChange={(e) => change(k, e.target.value)} />
+              <button
+                title="选择路径"
+                onClick={async () => {
+                  const value = await read('pick', { file: i >= 4 })
+                  if (value) change(k, value)
+                }}
+              >
+                <FolderOpen />
+              </button>
+            </div>
+          ))}
+          {p && (
+            <button onClick={() => act('open_folder', { place: 'inbox', project: p.id })}>
+              <FolderOpen />
+              打开本项目 AI 素材收件箱
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <h3>
+            <Plug /> MCP 控制
+          </h3>
+          {check('agent', '允许 MCP 访问工作台')}
+          {check('activeOnly', '只允许访问当前项目')}
+          {check('allowSetup', '允许 AI 安装清单内的工具和权重')}
+          {p && (
+            <>
+              <div className="line" />
+              <h3>{p.title} · 项目权限</h3>
+              <div className="row wrap">
+                {(['read', 'write', 'generate', 'export'] as Scope[]).map((k, i) => (
+                  <label className="switch" key={k}>
+                    <input
+                      type="checkbox"
+                      checked={rights.includes(k)}
+                      onChange={(e) =>
+                        permit(e.target.checked ? [...rights, k] : rights.filter((x) => x !== k))
+                      }
+                    />
+                    {['读取', '编辑', '生成', '明确要求后导出'][i]}
+                  </label>
+                ))}
+              </div>
+            </>
+          )}
+          <small>
+            AI 无权通过审核、切换目录或修改权限。取消读取会禁止访问本项目。已运行的任务需在队列中单独取消。
+          </small>
+          <div className="line" />
+          <h3>可选文本模型</h3>
+          <p>
+            默认使用接入 MCP 的 AI。仅点击 API
+            创作或扩写时，才将对应的文本发送到下方地址。密钥从服务端环境变量读取。
+          </p>
+          <Field name="兼容 OpenAI 的 API 地址">
+            <input
+              value={c.apiBase}
+              placeholder="https://host/v1"
+              onChange={(e) => change('apiBase', e.target.value)}
+            />
+          </Field>
+          <div className="two">
+            <Field name="模型">
+              <input value={c.apiModel} onChange={(e) => change('apiModel', e.target.value)} />
+            </Field>
+            <Field name="密钥环境变量名">
+              <input value={c.keyEnv} onChange={(e) => change('keyEnv', e.target.value)} />
+            </Field>
+          </div>
+        </>
+      )}
+      <div className="end">
+        <button onClick={() => show('')}>取消</button>
+        <button
+          className="primary"
+          onClick={async () => {
+            if (await save()) show('')
+          }}
+        >
+          保存设置
+        </button>
+      </div>
+    </Modal>
+  )
+}
+export function Queue() {
+  const { state, act, show } = useStudio()
+  const [logs, tab] = useState(false)
+  const paused = state.config.paused
+  return (
+    <Modal title="任务队列">
+      <div className="row">
+        <button className={!logs ? 'primary' : ''} onClick={() => tab(false)}>
+          任务
+        </button>
+        <button className={logs ? 'primary' : ''} onClick={() => tab(true)}>
+          操作记录
+        </button>
+        <button className="link" onClick={() => act('config', { paused: !paused })}>
+          {paused ? <Play /> : <Pause />}
+          {paused ? '继续排队' : '暂停取新任务'}
+        </button>
+      </div>
+      {logs ? (
+        state.audit.map((e, i) => (
+          <article key={i}>
+            <span>
+              {{ agent: 'AI', human: '用户', worker: '工作台' }[e.actor]} · {e.action}
+            </span>
+            <p>{e.detail}</p>
+            <small>{new Date(e.at).toLocaleString()}</small>
+          </article>
+        ))
+      ) : state.jobs.length ? (
+        state.jobs.map((j) => (
+          <article key={j.id}>
+            <div className="row">
+              <strong className="grow">{j.title}</strong>
+              <small className={j.state === 'failed' ? 'danger' : ''}>
+                {
+                  {
+                    done: '已完成',
+                    failed: '失败',
+                    cancelled: '已取消',
+                    running: '执行中',
+                    queued: '排队中',
+                  }[j.state]
+                }
+              </small>
+              {['running', 'queued'].includes(j.state) && (
+                <button className="icon" title="取消" onClick={() => act('cancel_job', { job: j.id })}>
+                  <X />
+                </button>
+              )}
+            </div>
+            {j.state === 'running' && <progress max="1" value={j.progress} />}
+            <p>{j.message}</p>
+            <small>{new Date(j.created).toLocaleString()}</small>
+            {j.action === 'export' && j.state === 'done' && (
+              <button onClick={() => act('reveal', { project: j.project, export: j.result })}>
+                定位文件
+              </button>
+            )}
+            {j.action === 'install' && (
+              <button className="link" onClick={() => show('环境中心')}>
+                检查环境
+                <ChevronRight />
+              </button>
+            )}
+          </article>
+        ))
+      ) : (
+        <Empty>
+          <Clock3 />
+          还没有任务
+        </Empty>
+      )}
+    </Modal>
+  )
+}
+export function Export() {
+  const { p, act, show } = useStudio()
+  const [size, set] = useState(1080)
+  const blocked = blocks(p)
+  return (
+    <Modal title="导出成片">
+      <h3>{p.title}</h3>
+      <p>
+        {p.ratio}　·　H.264 / AAC　·　24 fps　·　{p.shots.length} 个镜头
+      </p>
+      <Field name="输出规格">
+        <select value={size} onChange={(e) => set(+e.target.value)}>
+          <option value={1080}>1080P · 高清原比例</option>
+          <option value={720}>720P · 小文件</option>
+        </select>
+      </Field>
+      {blocked.length > 0 ? (
+        <div className="warn">
+          {blocked.map((t) => (
+            <div key={t}>{t}</div>
+          ))}
+        </div>
+      ) : (
+        <p>所有镜头已审核通过。确认后才会渲染整条时间线，与原素材分开保存。</p>
+      )}
+      <div className="row">
+        <button onClick={() => act('open_folder', { place: 'exports' })}>
+          <HardDrive />
+          导出目录
+        </button>
+        <button
+          className="primary"
+          disabled={!!blocked.length}
+          onClick={async () => {
+            if (await act('export_film', { project: p.id, size, confirm: true })) show('任务队列')
+          }}
+        >
+          确认导出
+          <ArrowUpRight />
+        </button>
+      </div>
+      {p.exports.map((v) => (
+        <button key={v.id} onClick={() => act('reveal', { project: p.id, export: v.id })}>
+          <FolderOpen />
+          {v.name}
+        </button>
+      ))}
+    </Modal>
+  )
+}

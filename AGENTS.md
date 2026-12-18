@@ -1,0 +1,9 @@
+# 镜织
+
+协作制作短片时先读 [镜织操作指南](skills/shotweave/SKILL.md)。已接入的 MCP 名为 shotweave。默认用 open_studio 打开界面。剧本、素材、生成结果与人工意见以工作台中的最新版本为准。
+
+开发用 Node.js 22.19+ 和 npm。修改后执行 `npm run check`、`npm run build`、`npm test`。测试服务使用独立 SHOTWEAVE_HOME 与 SHOTWEAVE_PORT。真实推理前确认 GPU 空闲且没有其他用户任务。避免把用户工作目录作为测试目录。
+
+新增工具时在 studio/contracts.ts 标注权限，在 studio/actions.ts 做服务端校验。UI 专用操作禁止加入 MCP 工具表。所有重任务进入串行队列，导出先做人工审核检查。
+
+不得提交 .data、模型、运行时、素材、日志、密钥、私有项目截图或本机配置。公共演示使用专门制作的样片。
