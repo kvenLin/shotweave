@@ -5,6 +5,7 @@ await Promise.all([
   build({
     entryPoints: ['studio/main.ts'],
     platform: 'node',
+    loader: { '.md': 'text' },
     format: 'cjs',
     bundle: true,
     target: 'node22',

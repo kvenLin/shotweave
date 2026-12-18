@@ -32,7 +32,7 @@ export function Prompt() {
         state.guide.map(([name, body], i) => (
           <article key={i}>
             <h3>
-              0{i + 1}　{name}
+              {String(i + 1).padStart(2, '0')}　{name}
             </h3>
             <p>{body}</p>
           </article>
@@ -45,7 +45,7 @@ export function Prompt() {
             text={
               '使用 shotweave MCP，读取项目 ' +
               p.id +
-              ' 的 get_project 和 pending_work。根据我的创意与反馈，完善剧本和分镜，用 edit_shot 写入每镜忠实的英文动作 english、中文对白和建议时长，保留已有素材，逐镜检查 inspect_prompt。先给我看剧本，未经要求不导出。'
+              ' 的 get_project、pending_work 和 get_direction，按导演手册完善剧本和分镜。用 edit_shot 写入每镜忠实的英文动作 english、中文对白和建议时长，保留已有素材。先给我看剧本。获准拍摄后，试听并核对音色、检查 inspect_prompt，生成后逐条看画面、听原声并用 record_take_review 记录建议。未经明确要求不导出。'
             }
           />
         </>

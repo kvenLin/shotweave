@@ -74,6 +74,16 @@ codex mcp get shotweave
 
 ## MCP 与权限
 
+### 让 AI 跟着镜头工作
+
+连接时 MCP 会发送[导演手册](skills/shotweave-director/SKILL.md)。无需另外安装到用户目录。客户端如果没有显示连接说明，可以通过 `get_direction` 读取同一份手册。使用旧版的用户请先等队列完成，退出旧服务再打开新版，并在 AI 客户端重新连接。已有项目无需迁移。
+
+> 用镜织按导演手册读剧本、备注和角色，先试对白最难的一镜。听实际原声，看对方从哪个词开始有反应。帮我记下每个版本的问题、可用区间和选用理由。把合适的版本放在时间线上，留给我审片。
+
+- **生成前**　展开「对白调度」检查对白节奏和音色。按语言、字数、标点及换人估算时长，便于提前发现台词过密或空等。手写原文优先。音色计数表示当前参考列表会提交的音频，不能保证模型还原程度。
+- **评片时**　请接入的 AI 用 `inspect_frame` 看动作，用 `inspect_voice` 分段试听当前视频的原声。通过 `record_take_review` 写回具体版本。新的 AI 可从 `pending_work.unreviewedTakes` 继续。需要客户端支持看图、听音，未听到的部分交给人复核。
+- **选版时**　在剪辑页展开「AI 评片」查看表演和声音建议。建议区间以该条原片的秒数计，包含入点，出点不含。应用建议才会改变剪辑。切换版本后再切回，原来的裁剪和音量会恢复。评片不改变人工审核结果，应用剪辑后需要重新审片。
+
 用 `open_studio` 的 page 参数可直接打开对应阶段。script、board、prepare、generate、edit、films 分别进入剧本、分镜、素材准备、视频生成、剪辑和作品库。assets、cast、images 分别打开素材库、角色档案和生图任务。传入当前项目的 shot ID 可定位到指定镜头。只需本地链接时将 show 设为 false。
 
 详细流程见 [给接手 Agent 的指南](skills/shotweave/SKILL.md)。从 `open_studio` 开始。MCP 工具表由 [contracts.ts](studio/contracts.ts) 生成。
@@ -81,12 +91,13 @@ codex mcp get shotweave
 | 主要入口 | 用途 |
 | --- | --- |
 | open_studio、list_projects、get_project、pending_work | 打开界面、读取授权范围、反馈和阻碍 |
+| get_direction、record_take_review | 读取相邻镜头、试读与音色次序、逐版本记录观察及剪辑建议 |
 | inspect_environment、setup_plan、install_profile | 检测、列安装清单、按授权安装 |
 | create_project、edit_project、add_shot、edit_shot、arrange_shots | 项目和分镜写入，支持 revision 冲突检查 |
 | request_image、list_image_tasks、claim_image_task | 登记、读取和领取图片任务，返回实际参考路径与备注 |
 | complete_image_task、heartbeat_image_task、fail_image_task | 回填、续期、报告生图失败 |
 | attach_media、inspect_prompt、generate_shot、inspect_frame | 收件箱导入、检查提示、排队视频或超分、按原片秒数取帧 |
-| set_cast、get_cast、inspect_voice、search_assets | 提议角色资料、读取已确认版本、试听、检索素材 |
+| set_cast、get_cast、inspect_voice、search_assets | 提议角色资料、读取已确认版本、试听及检索素材。试听时可用 levels 附加电平及低声区间，按原片秒数回看片段 |
 | search_global_assets、import_global | 按项目授权查询全局库和复制角色或素材 |
 | assess_shots、write_assessment、respond_to_note | 获取拍前检查、写回首尾帧建议、答复修改意见 |
 | list_films | 浏览项目导出版本及定稿状态 |

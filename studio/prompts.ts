@@ -1,6 +1,21 @@
 import { asset, newShot, type Project, type Shot } from './types'
 import { bindingOf, linesOf, castFor } from './prep'
+import { delivery } from './director'
 export const guide = [
+  ['先写这句话的用意', '试探、掩饰、打趣或改口。写清是什么令对方改变主意。让动作承担一部分台词。'],
+  [
+    '让停顿里有事发生',
+    '两人对话可试同框。手上在做什么，眼睛看向哪里，哪个字让动作停下来。短称呼和下半句尽量一口气说完。',
+  ],
+  [
+    '先试听，再固定声音',
+    '正式对白优先多参考。按发言顺序逐一核对实际发送的音色，保留口音，语气跟着新剧情走。',
+  ],
+  [
+    '逐版本评片',
+    '看动作前后和切口，听真实对白。比较表情、轮次、语速和环境声。空等能剪就剪，有硬伤再针对性补拍。',
+  ],
+  ['让环境声过切点', '延续同一空间的底声。对白时收住旋律，把音乐的变化放在人物改变态度或动作落定处。'],
   [
     '先定人，再定景',
     '每位角色绑定一张清晰定妆图和一段干净音色。写明位置、视线、光向和服装，换景仍保留五官与肤色。',
@@ -163,26 +178,38 @@ export function compose(p: Project, s: Shot) {
     .forEach((_, i) => definitions.push('Use <Video ' + (i + 1) + '> for movement and continuity.'))
   const look = styles[s.style] + (p.look && !cjk.test(p.look) ? ' ' + p.look : '')
   const summary = describe || 'A quiet moment with one clear intention and a single natural action.'
-  const timing = acts.map((line, i) => {
-    const person = roles.indexOf(labels[i]) + 1,
-      at = 0.35 + (i * (s.seconds - 0.65)) / acts.length
-    const words = line.replace(/[<>]/g, '')
+  const plan = delivery(s)
+  if (!s.prompt.trim() && plan.spare > 1.5)
+    warn.push('台词短，余量较长。给停顿设计一个具体反应，或在剪辑时收紧。')
+  const timing = plan.beats.map(({ text, role, at, turn }) => {
+    const person = roles.indexOf(role || bind.voices[0]?.role || 'S1') + 1
+    const words = text.replace(/[<>]/g, '')
+    const deliveryNote = /[?？]$/.test(words)
+      ? 'asks, watching for the answer'
+      : turn
+        ? 'answers in response to the last speaker'
+        : 'speaks in a conversational register'
     return (
-      'At ' +
+      'Around ' +
       at.toFixed(1) +
       's only <Subject ' +
       person +
       '> (S' +
       person +
-      ') says softly <d>[Chinese] ' +
+      ') ' +
+      deliveryNote +
+      ' <d>[Chinese] ' +
       words +
-      '</d>. The listener keeps lips still and waits until the final syllable before reacting.'
+      '</d>.' +
+      (words.length <= 10 && /[,，]/.test(words)
+        ? ' Carry the short address and its continuation in one breath.'
+        : '')
     )
   })
   const silence =
     'The subject remains completely silent with lips naturally closed, no dialogue, no narration, no vocal sounds.'
   const action =
-    /指|举手/.test(s.description) && acts.length > 1
+    /(?:竖起|举起|伸出)(?:一根)?(?:食指|手指)/.test(s.description) && acts.length > 1
       ? 'Keep both hands below the frame during the question. Only after it ends does the listener raise a single index finger.'
       : ''
   const cut = /接吻|亲吻|相拥/.test(s.description)
@@ -203,7 +230,10 @@ export function compose(p: Project, s: Shot) {
       cut +
       ' ' +
       (timing.join(' ') || silence) +
-      ' End on a half-second of relaxed breathing. Keep the image free of overlays and writing.',
+      (speaking.size > 1
+        ? ' Only the speaker articulates. Let the listener register the words with a change in gaze before answering. No overlap.'
+        : '') +
+      ' Follow the physical action through the end of the line. Leave a short editing handle without holding a pose. Keep the image free of overlays and writing.',
     (acts.length ? 'Intimate synchronized natural Mandarin, unforced pacing and distinct voices. ' : '') +
       'Quiet location ambience, subtle wind and cloth.',
     'N/A',

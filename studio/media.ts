@@ -52,7 +52,7 @@ export async function still(p: Project, aid: string, time: number) {
 }
 export async function listen(p: Project, aid: string, time: number, seconds: number) {
   const a = asset(p, aid)
-  guard(a?.kind === 'audio' && !a.archived, '请指定项目内的音频')
+  guard(a && (a.kind === 'audio' || a.kind === 'video') && !a.archived, '请指定项目内的音频或视频')
   guard(time < a.duration, '起点超出音频范围')
   const { stdout } = await exec(
     cfg.ffmpeg,
@@ -63,6 +63,7 @@ export async function listen(p: Project, aid: string, time: number, seconds: num
       mediaPath(p, aid),
       '-t',
       String(seconds),
+      '-vn',
       '-ac',
       '1',
       '-ar',

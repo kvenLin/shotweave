@@ -398,6 +398,10 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
       const prompt = await ai('inspect_prompt', ref)
       assert.match(prompt.prompt, /speaker from <Picture 2>/)
       assert.match(prompt.prompt, /<Audio 1>/)
+      assert.deepEqual(
+        prompt.direction.voices.map((v) => [v.role, v.sent, v.slot]),
+        [['甲', audio, 1]],
+      )
       await post('publish_global', { project, role: '甲' })
       await assert.rejects(ai('search_global_assets', { project }), /授权/)
       const { project: other } = await ai('create_project', { title: '港口' })
@@ -433,6 +437,122 @@ test('ShotWeave integration', { timeout: 50000 }, async (t) => {
       assert.equal((await cast()).portrait.id, portrait)
       await assert.rejects(post('manage_asset', { project, asset: portrait, archived: true }), /角色/)
       assert.equal((await get()).shots[0].binding.first, first)
+    },
+  )
+  await t.test(
+    'Director context travels with the client. Turn timing and voice warnings reflect the shot',
+    async () => {
+      assert.match(client.getInstructions(), /镜织短片导演/)
+      const {
+        project,
+        shots: [first, shot],
+      } = await ai('create_project', {
+        title: '试读',
+        shots: [
+          { title: '上岸', description: '他走上来。' },
+          { title: '问答', dialogue: '船长：坐船吗？\n乘客：这是我头一回坐船。', seconds: 6, mode: 'frames' },
+        ],
+      })
+      const {
+        manual,
+        shots: [d],
+      } = await ai('get_direction', { project, shot })
+      assert.match(manual, /record_take_review/)
+      assert.equal(d.previous.title, '上岸')
+      assert.equal(d.next, null)
+      const [a, b] = d.estimate.beats
+      assert.ok(b.turn && a.length < b.length && b.at > a.at + a.length)
+      assert.deepEqual(
+        d.voices.map((x) => x.sent),
+        [null, null],
+      )
+      assert.match(d.advice.join(' '), /音色/)
+      assert.equal(
+        (await ai('get_direction', { project, shot: first })).shots[0].estimate.suggestedSeconds,
+        null,
+      )
+    },
+  )
+  await t.test(
+    'Per-take observations never approve or recut. Switching takes restores each cut and gain',
+    async (t) => {
+      const { spawnSync } = await import('node:child_process')
+      const { config: cfg } = await (await fetch(base + '/state')).json()
+      if (
+        [cfg.ffmpeg, path.join(path.dirname(cfg.ffmpeg), 'ffprobe.exe')].some(
+          (exe) => spawnSync(exe, ['-version'], { windowsHide: true }).status !== 0,
+        )
+      )
+        return t.skip('FFmpeg and FFprobe required for real media tests')
+      const {
+        project,
+        shots: [shot, other],
+        inbox,
+      } = await ai('create_project', { title: '版本试剪', shots: [{ title: '答话' }, { title: '离岸' }] })
+      const ref = { project, shot }
+      const get = async () => (await ai('get_project', { project })).shots[0]
+      const make = async (filename, hz) => {
+        const r = spawnSync(
+          cfg.ffmpeg,
+          [
+            '-v',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=size=128x72:rate=24:duration=1',
+            '-f',
+            'lavfi',
+            '-i',
+            'sine=frequency=' + hz + ':duration=1',
+            '-af',
+            "volume=0:enable='between(t,0.19,0.81)'",
+            '-c:v',
+            'libx264',
+            '-c:a',
+            'aac',
+            path.join(inbox, filename),
+          ],
+          { windowsHide: true },
+        )
+        assert.equal(r.status, 0, r.stderr?.toString())
+        return (await ai('attach_media', { ...ref, filename })).id
+      }
+      const take = await make('first.mp4', 440)
+      const alt = await make('next.mp4', 550)
+      const heard = await client.callTool({
+        name: 'inspect_voice',
+        arguments: { project, asset: take, seconds: 0.5 },
+      })
+      assert.equal(heard.content[0].type, 'audio')
+      assert.equal(heard.content.length, 1)
+      const withLevels = await client.callTool({
+        name: 'inspect_voice',
+        arguments: { project, asset: take, time: 0.08, seconds: 0.9, levels: true },
+      })
+      const stats = JSON.parse(withLevels.content[1].text)
+      assert.ok(stats.peakDbfs > stats.rmsDbfs && stats.peakDbfs < 0)
+      assert.equal(stats.start, 0.08)
+      assert.equal(stats.quiet.length, 1)
+      assert.ok(Math.abs(stats.quiet[0].start - 0.19) < 0.08 && Math.abs(stats.quiet[0].end - 0.81) < 0.08)
+      assert.equal(Buffer.from(heard.content[0].data, 'base64').subarray(0, 4).toString(), 'RIFF')
+      await ai('edit_cut', { ...ref, take, trimIn: 0.125, trimOut: 0.875, volume: 0.73 })
+      const note = { ...ref, take, recommendation: 'trim', performance: '动作提前', sound: '开头有噪声' }
+      await assert.rejects(ai('record_take_review', { ...note, shot: other }), /本镜/)
+      await assert.rejects(ai('record_take_review', note), /区间/)
+      await assert.rejects(ai('record_take_review', { ...note, range: { start: 0.2, end: 1.5 } }), /区间/)
+      await ai('record_take_review', { ...note, range: { start: 0.25, end: 0.75 } })
+      const cut = (s) => [s.take, s.trimIn, s.trimOut, s.volume, s.review]
+      assert.deepEqual(cut(await get()), [take, 0.125, 0.875, 0.73, 'pending'])
+      const d = (await ai('get_direction', ref)).shots[0]
+      assert.equal(d.takes.find((x) => x.selected).observation.sound, note.sound)
+      assert.deepEqual((await ai('pending_work', { project })).unreviewedTakes, [{ shot, take: alt }])
+      await ai('edit_cut', { ...ref, take: alt, trimIn: 0.25, trimOut: 0.75, volume: 0.59 })
+      await ai('edit_cut', { ...ref, take })
+      assert.deepEqual(cut(await get()), [take, 0.125, 0.875, 0.73, 'pending'])
+      await ai('edit_cut', { ...ref, take: alt })
+      assert.deepEqual(cut(await get()), [alt, 0.25, 0.75, 0.59, 'pending'])
+      await assert.rejects(ai('export_film', { project, confirm: true }), /人工/)
     },
   )
 })

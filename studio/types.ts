@@ -34,6 +34,13 @@ export type ImageTask = {
 export type Binding = { first: string; last: string; extras: string[]; voices: Voice[] }
 export type Advice = 'keep' | 'redo' | 'optional'
 export type Assessment = { reason: string; first: Advice; last: Advice; fingerprint: string; at: string }
+export type TakeReview = {
+  recommendation: 'use' | 'trim' | 'retake' | 'check'
+  performance: string
+  sound: string
+  at: string
+  range?: { start: number; end: number }
+}
 export type RequestNote = {
   id: string
   area: 'story' | Target | 'voice' | 'prompt' | 'video' | 'assessment'
@@ -83,6 +90,8 @@ export type Shot = {
   prompt: string
   images: string[]
   takes: string[]
+  takeReviews?: Record<string, TakeReview>
+  savedCuts?: Record<string, { trimIn: number; trimOut: number; volume: number }>
   take: string
   trimIn: number
   trimOut: number

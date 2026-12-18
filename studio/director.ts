@@ -1,0 +1,81 @@
+import { asset, type Project, type Shot } from './types'
+import { bindingOf, linesOf, speakers } from './prep'
+
+// A pacing suggestion, not ASR. Long takes may need business after the line, not slower speech.
+export function delivery(s: Shot) {
+  const lines = linesOf(s.dialogue).filter((x) => x.text)
+  let cursor = 0.32
+  const beats = lines.map(({ role, text }, i) => {
+    const syllables = (text.match(/[\u3400-\u9fff]|\d/g) || []).length
+    const words = (text.match(/[a-z]+/gi) || []).length
+    const punctuation = (text.match(/[，,；;…]/g) || []).length
+    const length = Math.max(0.42, syllables / 4.35 + words / 2.6 + Math.min(0.5, punctuation * 0.12))
+    const turn = i > 0 && lines[i - 1].role !== role
+    if (i) cursor += turn ? 0.3 : 0.18
+    const at = cursor
+    cursor += length
+    return { role, text, at, length, turn }
+  })
+  const expected = cursor + 0.48
+  const factor = Math.min(1, s.seconds / expected)
+  return {
+    beats: beats.map((b) => ({
+      ...b,
+      at: +(b.at * factor).toFixed(2),
+      length: +(b.length * factor).toFixed(2),
+    })),
+    suggestedSeconds: beats.length ? Math.ceil(expected) : null,
+    spare: beats.length ? +(s.seconds - expected).toFixed(2) : 0,
+  }
+}
+
+export function direction(p: Project, s: Shot) {
+  const i = p.shots.findIndex((item) => item.id === s.id)
+  const adjacent = (x?: Shot) =>
+    x ? { title: x.title, dialogue: x.dialogue, action: x.description, take: x.take } : null
+  const b = bindingOf(p, s)
+  const audio = s.refs.filter((id) => asset(p, id)?.kind === 'audio')
+  const voices = speakers(s).map((role) => {
+    const cast = p.cast?.find((c) => c.role === role)
+    const bound = b.voices.find((v) => v.role === role)?.audio
+    const sent = s.mode === 'reference' && bound && audio.includes(bound) ? bound : null
+    return {
+      role,
+      sent,
+      slot: sent ? audio.indexOf(sent) + 1 : null,
+      confirmed: cast?.voiceConfirmed ? cast.audio : null,
+      candidate: cast?.audio || null,
+    }
+  })
+  const plan = delivery(s)
+  const advice: string[] = []
+  if (plan.beats.length && s.mode !== 'reference')
+    advice.push('本镜未发送音色。对白优先多参考，首尾帧模式只收图片。')
+  for (const v of voices) {
+    if (!v.sent) advice.push(v.role + ' 没有随镜头发送音色，先试听单人参考。')
+    else if (v.confirmed && v.sent !== v.confirmed) advice.push(v.role + ' 单镜覆盖了已确认音色，请核对。')
+  }
+  if (plan.spare > 1.5) advice.push('对白后余量较长，安排有动机的反应或缩短剪辑，避免等台词。')
+  if (plan.spare < -0.35) advice.push('对白偏密，试读后考虑留长或拆镜。')
+  if (voices.length > 1) advice.push('双人同框时先交代左右位置，核对听者没有抢话，动作发生在触发它的词之后。')
+  const takes = s.takes.map((id) => ({
+    id,
+    name: asset(p, id)?.name,
+    duration: asset(p, id)?.duration,
+    selected: s.take === id,
+    observation: s.takeReviews?.[id] || null,
+  }))
+  return {
+    shot: s.id,
+    title: s.title,
+    notes: s.notes,
+    previous: adjacent(p.shots[i - 1]),
+    next: adjacent(p.shots[i + 1]),
+    mode: s.mode,
+    manual: !!s.prompt.trim(),
+    voices,
+    estimate: plan,
+    advice,
+    takes,
+  }
+}

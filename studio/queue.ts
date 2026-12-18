@@ -29,10 +29,16 @@ export function recover() {
 export function choose(p: Project, s: Shot, aid: string) {
   const a = asset(p, aid)
   guard(a?.kind === 'video', '请选择当前项目的视频')
+  if (s.take && s.take !== aid) {
+    s.savedCuts ??= {}
+    s.savedCuts[s.take] = { trimIn: s.trimIn, trimOut: s.trimOut, volume: s.volume }
+  }
   if (!s.takes.includes(aid)) s.takes.unshift(aid)
   s.take = aid
-  s.trimIn = 0
-  s.trimOut = Math.floor((a.duration + 0.001) * 24) / 24
+  const saved = s.savedCuts?.[aid]
+  s.trimIn = saved?.trimIn ?? 0
+  s.trimOut = saved?.trimOut ?? Math.floor((a.duration + 0.001) * 24) / 24
+  s.volume = saved?.volume ?? s.volume
   s.review = 'pending'
 }
 export function addMedia(p: Project, a: Asset, s?: Shot, select = true) {

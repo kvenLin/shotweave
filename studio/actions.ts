@@ -28,6 +28,8 @@ import {
 import { inputs, tools, uiOnly, type ToolName } from './contracts'
 import { asset, blocks, newShot, type Project, type Shot, type Actor, type Scope } from './types'
 import { compose, guide, draft, authorBrief } from './prompts'
+import { direction } from './director'
+import directorGuide from '../skills/shotweave-director/SKILL.md'
 import {
   bindingOf,
   ordered,
@@ -433,6 +435,11 @@ export async function invoke(
     return true
   }
   if (name === 'get_project') return { ...current, inbox: inbox(current), blockers: blocks(current) }
+  if (name === 'get_direction') {
+    const shots = current.shots.filter((s) => !a.shot || a.shot === s.id)
+    guard(!a.shot || shots.length, '镜头不存在')
+    return { revision: current.rev, manual: directorGuide, shots: shots.map((s) => direction(current, s)) }
+  }
   if (name === 'search_assets') {
     const list = assetFilter(current, current.assets, a)
     return { total: list.length, items: list.slice(a.offset, a.offset + 50).map(({ recipe, ...v }) => v) }
@@ -466,6 +473,11 @@ export async function invoke(
       imageTasks: taskList(current),
       cast: castFor(current),
       imageInstructions,
+      unreviewedTakes: current.shots.flatMap((s) =>
+        s.takes
+          .filter((id) => !s.takeReviews?.[id] && !asset(current, id)?.archived)
+          .map((take) => ({ shot: s.id, take })),
+      ),
       assetFeedback: current.assets
         .filter((a) => !a.archived && a.review === 'changes')
         .map(({ id, name, note, kind }) => ({ id, name, note, kind })),
@@ -634,10 +646,34 @@ export async function invoke(
         if (note.area === 'assessment' && !note.closed && !note.answer) note.answer = a.reason
       break
     }
+    case 'record_take_review': {
+      const media = asset(p, a.take)
+      guard(
+        s.takes.includes(a.take) && media?.kind === 'video' && !media.archived,
+        '请选择本镜的可用视频版本',
+      )
+      const { recommendation, performance, sound, range } = a
+      if (range)
+        guard(
+          range.end - range.start >= 1 / 24 - 0.00001 && range.end <= media.duration + 0.002,
+          '建议区间超出原片或不足一帧',
+        )
+      guard(recommendation !== 'trim' || range, '请选择建议剪辑区间')
+      s.takeReviews ??= {}
+      s.takeReviews[a.take] = { recommendation, performance, sound, range, at: now() }
+      break
+    }
     case 'inspect_prompt':
       return a.image || a.target
         ? { ...stillPlan(p, s, a.target), imageInstructions }
-        : { ...compose(p, s), guide, refs: s.refs, cast: castFor(p, s), checks: assess(p, s) }
+        : {
+            ...compose(p, s),
+            guide,
+            refs: s.refs,
+            cast: castFor(p, s),
+            checks: assess(p, s),
+            direction: direction(p, s),
+          }
     case 'generate_shot':
       return { job: enqueue(actor, a.kind, p, s, a) }
     case 'export_film':

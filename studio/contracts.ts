@@ -95,6 +95,23 @@ export const tools = {
     z.object({ project: key.optional(), archived: z.boolean().default(false) }),
   ),
   get_project: tool('read', '读取剧本、镜头、资产 ID、人工意见和导出阻碍。', z.object(pid)),
+  get_direction: tool(
+    'read',
+    '对照导演手册，读相邻镜头、实发音色、对白时长估算和每条候选的评片建议。',
+    z.object({ ...pid, shot: key.optional() }),
+  ),
+  record_take_review: tool(
+    'write',
+    '记录某条视频的表演与原声观察，可建议取用区间（原片秒数，右端不含）。不会代审或更改剪辑。',
+    z.object({
+      ...sid,
+      take: key,
+      recommendation: z.enum(['use', 'trim', 'retake', 'check']),
+      performance: message,
+      sound: message,
+      range: z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict().optional(),
+    }),
+  ),
   inspect_frame: tool(
     'read',
     '查看项目内图片或视频指定秒的预览帧，核对眼神、手势和口型，不改变审核结果。',
@@ -102,12 +119,13 @@ export const tools = {
   ),
   inspect_voice: tool(
     'read',
-    '试听项目内的音色素材。asset 为 get_cast 的 voice.id 或镜头音频 ID，最多返回 10 秒单声道 WAV。',
+    '试听项目内的音色素材或视频原声。asset 为音频或视频 ID，最多返回 10 秒单声道 WAV。',
     z.object({
       ...pid,
       asset: key,
       time: z.number().min(0).default(0),
       seconds: z.number().min(0.25).max(10).default(6),
+      levels: z.boolean().optional().describe('附加电平和低声区间，辅助查停顿。时间为原片秒数，需试听确认。'),
     }),
   ),
   create_project: tool(

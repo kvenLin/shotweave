@@ -12,6 +12,7 @@ import {
   BookOpenText,
 } from 'lucide-react'
 import { compose } from '../studio/prompts'
+import { direction } from '../studio/director'
 import { assess } from '../studio/assessment'
 import { presets, type Shot } from '../studio/types'
 import { useStudio, Field } from './ui'
@@ -42,6 +43,7 @@ export function Production() {
   const { revision, ...values } = params
   const v = { ...s, ...values }
   const report = assess(p, v)
+  const director = direction(p, v)
   const prompt = values.prompt === ' ' ? '' : compose(p, v).prompt
   const changed = !!editing,
     conflict = changed && revision !== p.rev
@@ -173,6 +175,27 @@ export function Production() {
           </div>
           <p>{s.description || '尚未填写画面描述'}</p>
           {s.dialogue && <blockquote>{s.dialogue}</blockquote>}
+          {director.estimate.beats.length > 0 && (
+            <details className="direction-note">
+              <summary>
+                对白调度 · 估算约 {director.estimate.suggestedSeconds} 秒 · 音色{' '}
+                {director.voices.filter((x) => x.sent).length}/{director.voices.length}
+              </summary>
+              <p>
+                {director.manual
+                  ? '已手写原文。下方为试读建议，不会改动原文。'
+                  : '按字数、换气和接话估算。实际节奏以试拍为准。'}
+              </p>
+              {director.estimate.beats.map((b, i) => (
+                <p key={i}>
+                  {b.at.toFixed(2)} 秒　{b.role}　{b.text}
+                </p>
+              ))}
+              {director.advice.map((item, i) => (
+                <p key={i}>{item}</p>
+              ))}
+            </details>
+          )}
           <Field
             name="英文动作"
             hint={

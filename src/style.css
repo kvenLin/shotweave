@@ -809,6 +809,22 @@ p,
   color: var(--muted);
   margin-top: 10px;
 }
+.direction-note {
+  background: #151e20;
+  border: 1px solid #2c4644;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.direction-note summary {
+  color: var(--green);
+  cursor: pointer;
+}
+.direction-note > p, .direction-note > .row {
+  margin-top: 8px;
+}
+.direction-note b { color: #c4d9d6; }
 .versions,
 .bind {
   display: flex;

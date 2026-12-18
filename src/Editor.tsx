@@ -47,6 +47,10 @@ function Inspector({
   const { p, s, inspect, act, select, ask } = useStudio()
   const [generate, set] = useState(!s.take)
   const a = asset(p, s.take)
+  const observation = s.takeReviews?.[s.take]
+  const range = observation?.range
+  const different =
+    range && (Math.abs(range.start - s.trimIn) > 0.001 || Math.abs(range.end - s.trimOut) > 0.001)
   async function cut(values: any) {
     return act('edit_cut', { project: p.id, shot: s.id, ...values })
   }
@@ -127,6 +131,42 @@ function Inspector({
             </select>
             {a && (
               <>
+                {observation && (
+                  <details className="direction-note" key={s.take}>
+                    <summary>
+                      AI 评片 ·{' '}
+                      {
+                        { use: '建议采用', trim: '建议裁剪', retake: '建议补拍', check: '需要复核' }[
+                          observation.recommendation
+                        ]
+                      }
+                    </summary>
+                    <p>
+                      <b>表演　</b>
+                      {observation.performance}
+                    </p>
+                    <p>
+                      <b>原声　</b>
+                      {observation.sound}
+                    </p>
+                    {range && (
+                      <div className="row">
+                        <small className="grow">
+                          {num(range.start)} – {num(range.end)} 秒
+                        </small>
+                        <button
+                          className="link"
+                          disabled={!different}
+                          onClick={async () => {
+                            if (await cut({ trimIn: range.start, trimOut: range.end })) seek(range.start)
+                          }}
+                        >
+                          {different ? '应用建议切点' : '切点已匹配'}
+                        </button>
+                      </div>
+                    )}
+                  </details>
+                )}
                 <div className="line" />
                 <div className="row">
                   <strong className="grow">裁剪</strong>

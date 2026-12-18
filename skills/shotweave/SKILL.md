@@ -5,6 +5,8 @@ description: 在镜织工作台通过 MCP 为用户创建本地短片、准备 N
 
 # 镜织协作
 
+创作或重拍时读取[镜织短片导演](../shotweave-director/SKILL.md)，或调用 get_direction 获取同版手册、每镜实际音色和候选观察。用 inspect_voice 直接试听已生成视频，再用 record_take_review 记录每条视频的取舍。人工审核与这些建议独立。
+
 ## 生图与回填
 
 用户请你处理生图待办时，先调用 `list_projects`、`pending_work` 和 `get_cast`。按指定项目和镜头工作。只有普通文字意见的事项先解释或调整，不自动消耗生图额度。需要新图时按以下步骤操作。

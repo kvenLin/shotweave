@@ -14,6 +14,8 @@ import { tools } from './contracts'
 import { types } from './media'
 import { recover } from './queue'
 import { filmFile, importFilm, filmThumb } from './films'
+import directorGuide from '../skills/shotweave-director/SKILL.md'
+import { levels } from './levels'
 
 const ticket = path.join(home, 'bridge.json')
 const host = new URL(url).host
@@ -200,17 +202,29 @@ async function mcp() {
       instructions:
         '用 open_studio 打开工作台。先查 pending_work 和 get_cast。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
-        ' 先用 assess_shots 和 inspect_frame 核对帧、对白和音色，write_assessment 写回。回复意见用 respond_to_note。提交视频前核对 inspect_prompt。不得自行审核。只有用户明确要求导出时才调用 export_film。',
+        ' 回复意见用 respond_to_note。不得自行审核。\n' +
+        directorGuide,
     },
   )
   for (const [name, t] of Object.entries(tools)) {
     server.registerTool(name, { description: t.desc, inputSchema: t.shape.shape }, async (args: any) => {
       try {
-        const result = await rpc(name, args, false, server.server.getClientVersion()?.name)
+        // Level analysis runs on the returned clip. Reuse the exact preview the client hears.
+        const { levels: measure, ...preview } = name === 'inspect_voice' ? args : {}
+        const result = await rpc(
+          name,
+          name === 'inspect_voice' ? preview : args,
+          false,
+          server.server.getClientVersion()?.name,
+        )
         if (name === 'inspect_frame')
           return { content: [{ type: 'image' as const, data: result.data, mimeType: result.mimeType }] }
-        if (name === 'inspect_voice')
-          return { content: [{ type: 'audio' as const, data: result.data, mimeType: result.mimeType }] }
+        if (name === 'inspect_voice') {
+          const clip = { type: 'audio' as const, data: result.data, mimeType: result.mimeType }
+          if (!measure) return { content: [clip] }
+          const reading = levels(result.data, args.time ?? 0)
+          return { content: [clip, { type: 'text' as const, text: JSON.stringify(reading) }] }
+        }
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] }
       } catch (e) {
         return { isError: true, content: [{ type: 'text' as const, text: (e as Error).message }] }
