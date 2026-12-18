@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "shotweave": {
+      "command": "node",
+      "args": ["./mcp.cjs", "mcp"],
+      "cwd": "."
+    }
+  }
+}

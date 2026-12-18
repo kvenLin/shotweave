@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { Config, Project, Job, Entry, Actor } from './types'
+import { lease, directoryKey, type Lease } from './lease'
 export const id = randomUUID
 export const now = () => new Date().toISOString()
 export const root = path.resolve(__dirname, '..')
@@ -88,7 +89,7 @@ export function run(
   ctx: Run,
   line?: (s: string) => void,
   env: NodeJS.ProcessEnv = process.env,
-  cwd = root,
+  cwd = home,
 ) {
   ctx.signal.throwIfAborted()
   return new Promise<void>((resolve, reject) => {
@@ -149,6 +150,22 @@ export function log(actor: Actor, action: string, detail: string, project = '') 
   audit.unshift({ actor, action, detail: detail.slice(0, 360), project, at: now() })
   audit.splice(400)
   save(path.join(home, 'activity.json'), audit)
+}
+let unlockData: Lease | undefined
+let dataKey = ''
+export async function reserveData(dir: string) {
+  const key = directoryKey(ensure(dir))
+  if (dataKey === key) return
+  const release = await lease(dir, 'projects')
+  guard(release, '该项目目录已由另一镜织工作台打开')
+  return {
+    commit() {
+      unlockData?.()
+      unlockData = release
+      dataKey = key
+    },
+    cancel: release,
+  }
 }
 export function switchData() {
   ensure(cfg.data)

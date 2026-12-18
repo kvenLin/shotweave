@@ -17,6 +17,8 @@ if ($MediaDir) {
 foreach ($file in @('Start.cmd','Connect-Codex.cmd','README.md','AGENTS.md','skills','docs','dist')) {
     Copy-Item -LiteralPath $file -Destination $bundle -Recurse
 }
+New-Item -ItemType Directory -Path (Join-Path $bundle 'tools') -Force | Out-Null
+Copy-Item -LiteralPath 'tools/connect.ps1' -Destination (Join-Path $bundle 'tools')
 $zip = Join-Path $PWD 'artifacts/ShotWeave-Windows-x64.zip'
 Compress-Archive -Path $bundle -DestinationPath $zip -CompressionLevel Optimal -Force
 Write-Output $bundle

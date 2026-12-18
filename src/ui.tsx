@@ -3,6 +3,7 @@ import { createContext, useContext, useRef, useState, type ReactNode } from 'rea
 import { Check, RefreshCw, Upload, Music2, Plus } from 'lucide-react'
 import type { Project, Asset, LibraryItem, Config, Entry, Job, Review, Shot } from '../studio/types'
 export type State = {
+  release?: string
   shelf: Project
   films: LibraryItem[]
   projects: Pick<Project, 'id' | 'title' | 'ratio'>[]

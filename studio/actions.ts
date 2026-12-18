@@ -15,6 +15,7 @@ import {
   guard,
   id,
   jobs,
+  reserveData,
   log,
   now,
   projects,
@@ -331,11 +332,22 @@ export async function invoke(
       for (const field of ['data', 'models', 'cache', 'exports'])
         if (a[field]) guard(path.isAbsolute(a[field]), '请使用绝对路径')
       const old = { ...cfg }
+      const reservation = a.data && a.data !== old.data ? await reserveData(a.data) : undefined
+      if (
+        a.data &&
+        a.data !== old.data &&
+        (JSON.stringify(cfg) !== JSON.stringify(old) || jobs.some(pending))
+      ) {
+        reservation?.cancel()
+        throw Error('项目目录或任务有更新，请重试')
+      }
       try {
         Object.assign(cfg, a)
         if (cfg.data !== old.data) switchData()
         save(configFile, cfg)
+        reservation?.commit()
       } catch (e) {
+        reservation?.cancel()
         Object.assign(cfg, old)
         switchData()
         throw e

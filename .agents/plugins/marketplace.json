@@ -1,0 +1,12 @@
+{
+  "name": "shotweave",
+  "interface": { "displayName": "镜织 · ShotWeave" },
+  "plugins": [
+    {
+      "name": "shotweave",
+      "source": { "source": "local", "path": "./plugins/shotweave" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

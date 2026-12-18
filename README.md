@@ -4,7 +4,39 @@
 
 ![用独立湖面样片演示剪辑、时间线和版本审核](docs/preview.png)
 
-## 开始使用
+## 安装 Codex 插件
+
+Windows 11 x64 用户先确认 `node --version` 至少为 22.19，且 Codex 能找到 `node`。插件包含已构建的界面、MCP 和两份创作指南，首次打开无需 npm 安装或编译。模型、CUDA、FFmpeg 和个人项目单独管理。插件安装不会自动下载模型。
+
+**新用户**　在 PowerShell 中执行以下两条命令，然后开一个新 Codex 对话。
+
+```powershell
+codex plugin marketplace add kvenLin/shotweave
+codex plugin add shotweave@shotweave
+```
+
+> 打开镜织，写一部 20 秒的短片。先做分镜和选角，试拍最难的一镜，听原声、看动作后给我审片。
+
+插件通过 [Codex 插件清单](plugins/shotweave/.codex-plugin/plugin.json) 注册 `shotweave` 和两份 Skills。要指定指导内容，可以点选 `shotweave:shotweave` 或 `shotweave:shotweave-director`。MCP 连接说明和 `get_direction` 也提供导演手册。工具由当前会话的 AI 按需求调用。工作台不会在后台自行发起创作。
+
+**旧版用户**　从已有工作台目录运行更新后的 `Connect-Codex.cmd`。脚本会安装 GitHub 插件，关联本目录的 `.data`，再把旧版启动器添加的同名 MCP 切换到插件。安装失败时保留原注册，检测到其他路径或自定义权限会停止迁移。安装插件前已有手动设置时，请先核对 `codex mcp get shotweave`。避免重复注册同名服务。
+
+**更新**　可再次运行 `Connect-Codex.cmd`，或让 Codex 在本机执行以下命令。第一条刷新市场，第二条安装该市场最新的插件。
+
+```powershell
+codex plugin marketplace upgrade shotweave
+codex plugin add shotweave@shotweave
+```
+
+新版 MCP 首次连接时自动检查后台服务。安装脚本也会主动检查。已打开的对话可能保留旧工具列表，打开新对话即可加载新版插件，无需手动退出或重启工作台。工作台不会自行从 GitHub 拉取代码。
+
+- **同版本**　连接现有工作台。旧对话不会把较新的服务降级。
+- **有新版本**　队列空闲时交接，优先沿用原地址。排队、暂停和运行中的任务、上传和正在处理的操作会推迟切换。待处理队列清空后，后台检查程序自动接续。浏览器保留当前编辑，原页面可以继续使用，打开新页面即可看到最新界面。
+- **多个对话**　同一工作区共用服务。初次启动默认端口 17873，遇到占用会向后查找最多 50 个端口。请使用 `open_studio` 返回的地址。同一项目目录有独占保护，避免两个服务同时写入。
+- **项目位置**　插件默认使用 `%USERPROFILE%\.shotweave\studio`，与插件缓存分开。旧工作台可运行 `node plugins/shotweave/mcp.cjs link "已有工作台的 .data 绝对路径"`，仅记录位置到 `%USERPROFILE%\.shotweave\workspace.json`。不会搬动素材。已有关联或独立项目时脚本会保护原设置。显式的 `SHOTWEAVE_HOME` 优先。不要删除仍被关联的旧目录。
+- **检查**　`codex mcp get shotweave` 应指向插件安装目录的 `mcp.cjs`。在新对话中让 Codex 打开镜织并读当前项目的导演建议。查看工作台地址下的 `/ping` 可以核对版本和忙闲状态。
+
+## 独立使用
 
 **Windows 便携包**　解压至可写目录，双击 `Start.cmd`。浏览器打开 [本地工作台](http://127.0.0.1:17873)。首次检查环境，按需要选版本安装。安装时需联网，启动工作台、读取已有项目和剪辑预览可在本机完成。
 
@@ -18,14 +50,11 @@ npm run build
 npm start
 ```
 
-**让 Codex 打开**　已安装 Codex CLI 时双击 `Connect-Codex.cmd`，从新会话开始。脚本仅在同名服务不存在时注册。手动注册可在项目根目录运行下面的命令。
+**其他 MCP 客户端**　使用 stdio，命令为 node 的绝对路径，参数依次为 dist/main.cjs 的绝对路径和 mcp。便携包可使用自带的 bin/node.exe。只需要手动 MCP 时，也可用 Codex CLI 单独注册。已安装插件的 Codex 用户跳过这一步。
 
 ```powershell
 codex mcp add shotweave -- (Get-Command node.exe).Source (Resolve-Path dist/main.cjs).Path mcp
-codex mcp get shotweave
 ```
-
-便携包可把上述 node 路径换成 `(Resolve-Path bin/node.exe).Path`。其他 MCP 客户端使用 stdio，命令为 node 的绝对路径，参数依次为 dist/main.cjs 的绝对路径和 mcp。需要取消注册时运行 `codex mcp remove shotweave`。
 
 > 用 shotweave 打开工作台。写一支 20 秒的竖屏短片。最后一艘渡船靠岸，等了七年的人却没有上船。先把剧本、分镜和每镜的英文动作写好，我来审片。
 
@@ -76,7 +105,7 @@ codex mcp get shotweave
 
 ### 让 AI 跟着镜头工作
 
-连接时 MCP 会发送[导演手册](skills/shotweave-director/SKILL.md)。无需另外安装到用户目录。客户端如果没有显示连接说明，可以通过 `get_direction` 读取同一份手册。使用旧版的用户请先等队列完成，退出旧服务再打开新版，并在 AI 客户端重新连接。已有项目无需迁移。
+连接时 MCP 会发送[导演手册](skills/shotweave-director/SKILL.md)。无需另外安装到用户目录。客户端如果没有显示连接说明，可以通过 `get_direction` 读取同一份手册。升级后已有项目可直接使用。
 
 > 用镜织按导演手册读剧本、备注和角色，先试对白最难的一镜。听实际原声，看对方从哪个词开始有反应。帮我记下每个版本的问题、可用区间和选用理由。把合适的版本放在时间线上，留给我审片。
 
@@ -105,20 +134,24 @@ codex mcp get shotweave
 
 默认只开放当前项目，可单独限制读取、编辑、生成和导出。全局素材查询默认关闭，在「AI 接入」按项目开放，复制到项目还需编辑权限。AI 不能经 MCP 审核、替换人工确认的角色资料、向全局库发布或修改权限。安装另行授权。暂停本地队列只停止本地取新任务。取消图片任务会阻止回填，已经发出的外部请求需在客户端处理。
 
-从旧版更新后请重新构建、退出工作台再启动，并在新的 Codex 对话加载工具。0.3 起，`generate_shot` 只接受 `video` 和 `enhance`。图片按上表单独处理，原有图片和模型文件保留。生图任务可在 `pending_work` 和 `list_image_tasks` 读取。后者支持最长 40 秒的单次等待，认领有效期为 20 分钟，可续期。完整参数和失败处理见操作指南。
+0.3 起，`generate_shot` 只接受 `video` 和 `enhance`。图片按上表单独处理，原有图片和模型文件保留。生图任务可在 `pending_work` 和 `list_image_tasks` 读取。后者支持最长 40 秒的单次等待，认领有效期为 20 分钟，可续期。完整参数和失败处理见操作指南。
 
-服务只监听本地回环，默认 17873，Tela MCP 默认 17861。工作台面向可信的单用户电脑，本地进程和拥有终端权限的 Agent 仍可能访问本机文件。不要将端口代理到公网。MCP 导出要求 confirm 为真且全部审核通过，是否收到用户明确指令由接入方遵守。密钥、项目和缓存请放到仓库以外或默认忽略的 .data 目录。
+服务只监听本地回环，优先使用 17873，Tela MCP 默认 17861。工作台面向可信的单用户电脑，本地进程和拥有终端权限的 Agent 仍可能访问本机文件。不要将端口代理到公网。MCP 导出要求 confirm 为真且全部审核通过，是否收到用户明确指令由接入方遵守。密钥、项目和缓存请放到仓库以外或默认忽略的 .data 目录。
 
 ## 开发与验证
 
 ```powershell
 npm run check
 npm run build
+npm run plugin:check
 npm test
+npm run plugin:test
 npm run package
 ```
 
-打包使用本机 Node.js Windows x64 和许可证，输出到 artifacts，默认不含模型、项目或 FFmpeg。通过环境中心安装媒体工具即可。改完服务端后从项目菜单退出工作台再重新启动，关闭浏览器不会停止后台任务。默认数据入口在 .data，可在启动前设置 SHOTWEAVE_HOME 和 SHOTWEAVE_PORT，同一数据目录只运行一个服务。
+打包使用本机 Node.js Windows x64 和许可证，输出到 artifacts，默认不含模型、项目或 FFmpeg。通过环境中心安装媒体工具即可。关闭浏览器不会停止后台任务。默认数据入口在 .data，可在启动前设置 SHOTWEAVE_HOME 和 SHOTWEAVE_PORT，同一数据目录只运行一个服务。
+
+`npm run build` 将发布所需文件同步到 `plugins/shotweave`。每次发布需同时递增 package.json、package-lock.json 和插件清单的三段数字版本号。版本相同时会复用服务。`npm run plugin:test` 使用临时配置目录调用 Codex CLI 和 app-server，验证两份 Skills、工具发现、MCP 连接、剧本读写及人工审核限制。可用 `SHOTWEAVE_CODEX` 指定 Codex 可执行文件。`node tools/test-plugin.mjs kvenLin/shotweave` 从 GitHub 验证已发布版本。开发时可以运行 `./tools/connect.ps1 -Local` 使用本地市场。
 
 `npm test` 使用隔离目录和官方 MCP 客户端，不运行推理。若已准备好 Chrome 和独立测试工程，可按下面的方式验证真实生成与编码，需本地 GPU、可用权重与空间。脚本会写入专用测试目录，调用 Tela 时该应用也会保留自己的批次记录。
 

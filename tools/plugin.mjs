@@ -1,0 +1,57 @@
+// The Git marketplace copies just plugins/shotweave. Never copy the checkout
+// wholesale: it may contain projects, credentials, local engines and models.
+import fs from 'node:fs'
+import path from 'node:path'
+import assert from 'node:assert/strict'
+const root = 'plugins/shotweave'
+const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'))
+const check = process.argv.includes('--check')
+const manifest = read(root + '/.codex-plugin/plugin.json')
+const market = read('.agents/plugins/marketplace.json').plugins.find((p) => p.name === manifest.name)
+assert.equal(market.source.path, './' + root)
+assert.equal(manifest.version, read('package.json').version)
+assert.equal(manifest.skills, './skills/')
+const server = read(path.join(root, manifest.mcpServers)).mcpServers.shotweave
+assert.equal(server.cwd, '.')
+assert(fs.existsSync(path.join(root, server.args[0])))
+const files = [
+  'main.cjs',
+  'enhance.py',
+  'public/index.html',
+  'public/app.js',
+  'public/app.css',
+  'THIRD-PARTY.txt',
+]
+const pairs = files.map((f) => ['dist/' + f, 'app/' + f])
+for (const f of [
+  'shotweave/SKILL.md',
+  'shotweave-director/SKILL.md',
+  'shotweave-director/agents/openai.yaml',
+]) {
+  pairs.push(['skills/' + f, 'skills/' + f])
+}
+for (const [src, target] of pairs) {
+  const dest = path.join(root, target)
+  const content = fs.readFileSync(src, 'utf8').replaceAll('\r\n', '\n')
+  if (check) {
+    assert(
+      fs.readFileSync(dest, 'utf8').replaceAll('\r\n', '\n') === content,
+      'Plugin out of sync: ' + target,
+    )
+  } else {
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    fs.writeFileSync(dest, content)
+  }
+}
+const allowed = new Set([
+  '.codex-plugin/plugin.json',
+  '.mcp.json',
+  'mcp.cjs',
+  'assets/shotweave.svg',
+  ...pairs.map((p) => p[1]),
+])
+for (const name of fs.readdirSync(root, { recursive: true })) {
+  if (fs.statSync(path.join(root, name)).isFile())
+    assert(allowed.has(name.replaceAll('\\', '/')), 'Unexpected plugin file: ' + name)
+}
+console.log('ShotWeave plugin ' + manifest.version + ' · ' + allowed.size + ' files')

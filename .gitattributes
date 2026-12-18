@@ -3,3 +3,5 @@
 *.ps1 text eol=crlf
 *.png binary
 *.jpg binary
+plugins/shotweave/app/** linguist-generated=true
+plugins/shotweave/skills/** linguist-generated=true

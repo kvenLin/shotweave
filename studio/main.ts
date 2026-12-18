@@ -2,22 +2,37 @@ import http, { type ServerResponse, type IncomingMessage } from 'node:http'
 import { pipeline } from 'node:stream/promises'
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
-import { setTimeout as delay } from 'node:timers/promises'
+import { checkUpgrade, launch, newer, ticket, version, waitForUpgrade } from './lifecycle'
+import { lease } from './lease'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { cfg, guard, findProject, mediaPath, home, ensure, id, save, read, switchData } from './base'
+import {
+  cfg,
+  guard,
+  findProject,
+  mediaPath,
+  home,
+  ensure,
+  id,
+  save,
+  switchData,
+  jobs,
+  reserveData,
+} from './base'
 import { invoke, url, state, importMedia, returnPicture } from './actions'
 import { collection } from './base'
 import { imageInstructions } from './images'
 import { tools } from './contracts'
 import { types } from './media'
-import { recover } from './queue'
+import { recover, pending } from './queue'
 import { filmFile, importFilm, filmThumb } from './films'
 import directorGuide from '../skills/shotweave-director/SKILL.md'
 import { levels } from './levels'
 
-const ticket = path.join(home, 'bridge.json')
+let inFlight = 0
+let retiring = false
+const busy = () => inFlight > 0 || jobs.some(pending)
+const staticFiles = new Map<string, Buffer>()
 const host = new URL(url).host
 const files: Record<string, string> = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css' }
 function json(res: ServerResponse, data: unknown, status = 200) {
@@ -43,14 +58,7 @@ function stream(req: IncomingMessage, res: ServerResponse, file: string) {
     }
     res.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + size)
   }
-  const mime =
-    types[ext] ||
-    (
-      { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css' } as Record<
-        string,
-        string
-      >
-    )[ext]
+  const mime = types[ext]
   guard(mime, '类型不支持')
   res.writeHead(range ? 206 : 200, {
     'Content-Type': mime,
@@ -61,12 +69,16 @@ function stream(req: IncomingMessage, res: ServerResponse, file: string) {
   if (req.method === 'HEAD') res.end()
   else {
     const f = fs.createReadStream(file, { start, end })
-    res.once('close', () => f.destroy())
+    inFlight++
+    res.once('close', () => {
+      inFlight--
+      f.destroy()
+    })
     f.on('error', () => res.destroy())
     f.pipe(res)
   }
 }
-async function handler(req: IncomingMessage, res: ServerResponse, token: string) {
+async function handler(req: IncomingMessage, res: ServerResponse, token: string, server: http.Server) {
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
   res.setHeader(
@@ -78,12 +90,32 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string)
     '仅允许来自本机工作台的请求',
   )
   const { pathname: route, searchParams: q } = new URL(req.url || '/', url)
+  guard(!retiring, '镜织正在切换版本，请稍后重试')
+  if (route === '/handoff' && req.method === 'POST') {
+    guard(
+      !req.headers.origin &&
+        req.headers.authorization === 'Bearer ' + token &&
+        req.headers['x-shotweave'] === '1',
+      '无效的更新请求',
+    )
+    guard(newer(String(req.headers['x-shotweave-version']), version), '仅支持较新版本接管')
+    if (busy()) return json(res, { ready: false })
+    retiring = true
+    res.setHeader('Connection', 'close')
+    json(res, { ready: true })
+    server.close()
+    return
+  }
   if (req.method === 'GET' || req.method === 'HEAD') {
-    if (route === '/ping') return json(res, { app: 'shotweave', pid: process.pid })
-    if (route === '/state') return json(res, state())
+    if (route === '/ping') return json(res, { app: 'shotweave', pid: process.pid, version, busy: busy() })
+    if (route === '/state') return json(res, { ...state(), release: version })
     const film = /^\/film\/([\w-]+)\/([\w-]+)$/.exec(route)
     if (film) return stream(req, res, (q.has('thumb') ? filmThumb : filmFile)(findProject(film[1]), film[2]))
-    if (Object.hasOwn(files, route)) return stream(req, res, path.join(__dirname, 'public', files[route]))
+    if (Object.hasOwn(files, route)) {
+      const type = route === '/' ? 'text/html' : route === '/app.css' ? 'text/css' : 'text/javascript'
+      res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store' })
+      return res.end(staticFiles.get(route))
+    }
     const m = /^\/media\/([\w-]+)\/([\w-]+)$/.exec(route)
     if (m) return stream(req, res, mediaPath(collection(m[1]), m[2], q.has('thumb')))
     return json(res, {}, 404)
@@ -125,14 +157,25 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string)
   guard(typeof name === 'string', '操作名称无效')
   json(res, await invoke(ai ? 'agent' : 'human', name, args, client))
 }
-function serve() {
+async function serve() {
+  guard(await lease(home, 'service'), '这个镜织工作区已有服务')
+  const reservation = await reserveData(cfg.data)
+  reservation?.commit()
+  for (const [route, name] of Object.entries(files))
+    staticFiles.set(route, fs.readFileSync(path.join(__dirname, 'public', name)))
   const token = id() + id()
-  const server = http.createServer((req, res) =>
-    handler(req, res, token).catch((e) => {
-      if (res.headersSent) res.destroy()
-      else json(res, { error: e.message || String(e) }, 400)
-    }),
-  )
+  const server = http.createServer((req, res) => {
+    const track = req.method === 'POST' && req.url !== '/handoff'
+    if (track) inFlight++
+    handler(req, res, token, server)
+      .catch((e) => {
+        if (res.headersSent) res.destroy()
+        else json(res, { error: e.message || String(e) }, 400)
+      })
+      .finally(() => {
+        if (track) inFlight--
+      })
+  })
   server.on('error', (e) => {
     console.error(e.message)
     process.exit(1)
@@ -140,51 +183,12 @@ function serve() {
   server.listen(Number(new URL(url).port), '127.0.0.1', () => {
     switchData()
     recover()
-    save(ticket, { pid: process.pid, token, url })
+    save(ticket, { pid: process.pid, token, url, version })
     console.log('ShotWeave ' + url)
   })
 }
-async function ready() {
-  try {
-    const t = read(ticket, { pid: 0, url: '' })
-    const ping = await fetch(url + '/ping', { signal: AbortSignal.timeout(900), redirect: 'error' })
-    const r = (await ping.json()) as any
-    if (t.url !== url || r.app !== 'shotweave' || r.pid !== t.pid)
-      throw Error('端口已被其他实例占用，请检查 SHOTWEAVE_PORT')
-    return true
-  } catch (e) {
-    if ((e as Error).message.startsWith('端口')) throw e
-    return false
-  }
-}
-let starting: Promise<void> | undefined
-async function launch() {
-  if (await ready()) return
-  if (starting) return starting
-  starting = (async () => {
-    const fd = fs.openSync(path.join(home, 'server.log'), 'a')
-    const server = spawn(process.execPath, [__filename, 'serve'], {
-      detached: true,
-      windowsHide: true,
-      stdio: ['ignore', fd, fd],
-    })
-    server.unref()
-    fs.closeSync(fd)
-    for (let i = 0; i < 65; i++) {
-      await delay(150)
-      if (await ready()) return
-    }
-    throw Error('工作台启动失败，请检查 ' + path.join(home, 'server.log'))
-  })()
-  try {
-    await starting
-  } finally {
-    starting = undefined
-  }
-}
 async function rpc(name: string, args: any, gui = false, client?: string) {
-  await launch()
-  const token = read(ticket, { token: '' }).token
+  const { token, url, version: serving } = await launch()
   const r = await fetch(url + (gui ? '/api' : '/agent'), {
     method: 'POST',
     redirect: 'error',
@@ -192,12 +196,14 @@ async function rpc(name: string, args: any, gui = false, client?: string) {
     body: JSON.stringify({ name, args, client }),
   })
   const data = (await r.json()) as any
+  if (!r.ok && newer(version, serving) && data.error?.includes('该入口不支持'))
+    throw Error('旧版工作台仍在处理任务。队列空闲后会自动升级，届时可使用这个工具。')
   if (!r.ok) throw Error(data.error)
   return data
 }
 async function mcp() {
   const server = new McpServer(
-    { name: 'shotweave', version: '0.3.0' },
+    { name: 'shotweave', version },
     {
       instructions:
         '用 open_studio 打开工作台。先查 pending_work 和 get_cast。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
@@ -231,6 +237,9 @@ async function mcp() {
       }
     })
   }
+  server.server.oninitialized = () => {
+    void checkUpgrade().catch((e) => console.error(e.message))
+  }
   await server.connect(new StdioServerTransport())
 }
 async function main() {
@@ -240,8 +249,13 @@ async function main() {
     case 'mcp':
       return mcp()
     case 'start':
-      await launch()
-      console.log(url)
+      console.log((await launch()).url)
+      break
+    case 'wait-upgrade':
+      await waitForUpgrade()
+      break
+    case 'check-upgrade':
+      await checkUpgrade()
       break
     default:
       console.log((await rpc('open_studio', { show: true }, true)).url)

@@ -13,3 +13,5 @@
 素材绑定以 studio/prep.ts 为准，保留旧版 refs 的读取能力。拍前规则写入 studio/assessment.ts，生成前请保持前端预览与服务端原文一致。作品重命名和归档只更新记录。原始媒体、已选素材与人工意见不得被自动覆盖。
 
 不得提交 .data、模型、运行时、素材、日志、密钥、私有项目截图或本机配置。公共演示使用专门制作的样片。
+
+插件入口为 .agents/plugins/marketplace.json。发布前同步递增 package.json、package-lock.json 和 plugins/shotweave/.codex-plugin/plugin.json 的三段数字版本。npm run build 会生成允许发布的前后端代码、许可证及两份 Skills，保留这些插件文件。请勿手工编辑 plugins/shotweave/app 或插件内的 Skills 副本。执行 npm run plugin:check 和 npm run plugin:test 验证安装与发现。独立程序与插件共用升级逻辑，不能为升级增加 MCP 管理工具，也不能终止正在执行的工作。

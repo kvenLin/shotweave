@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { cfg, exec, guard, mediaPath, id, now, ensure, root, run, dirOf, type Run } from './base'
+import { cfg, exec, guard, mediaPath, id, now, ensure, run, dirOf, type Run } from './base'
 import { type Asset, type Media, type Project, blocks, duration, asset } from './types'
 import { hash, python, model, entry, ffprobe } from './environment'
 
@@ -174,6 +174,8 @@ export async function ingest(
     note: '',
   }
 }
+// A plugin cache can be replaced while an older service drains its queue.
+const enhanceScript = fs.readFileSync(path.join(__dirname, 'enhance.py'))
 export async function enhance(p: Project, take: string, work: string, strength: number, ctx: Run) {
   const py = python()
   guard(py, '请先安装超分环境')
@@ -184,15 +186,12 @@ export async function enhance(p: Project, take: string, work: string, strength: 
   )
   const src = mediaPath(p, take),
     out = path.join(work, 'enhanced.mp4')
-  await run(
-    py,
-    ['-I', path.join(root, 'dist/enhance.py'), cfg.ffmpeg, ffprobe(), src, out, weight, String(strength)],
-    ctx,
-    (str) => {
-      const m = /FRAME (\d+) (\d+)/.exec(str)
-      if (m) ctx.report(+m[1] / +m[2], 'Real-ESRGAN · ' + m[1] + ' / ' + m[2] + ' 帧')
-    },
-  )
+  const script = path.join(work, 'enhance.py')
+  fs.writeFileSync(script, enhanceScript)
+  await run(py, ['-I', script, cfg.ffmpeg, ffprobe(), src, out, weight, String(strength)], ctx, (str) => {
+    const m = /FRAME (\d+) (\d+)/.exec(str)
+    if (m) ctx.report(+m[1] / +m[2], 'Real-ESRGAN · ' + m[1] + ' / ' + m[2] + ' 帧')
+  })
   return out
 }
 export async function render(p: Project, size: number, work: string, ctx: Run) {

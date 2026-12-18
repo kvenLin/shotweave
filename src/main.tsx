@@ -1,4 +1,5 @@
 import { Films } from './Films'
+import { version } from '../package.json'
 import { LibraryBig } from 'lucide-react'
 import { Hints, useQuestion } from './Overlay'
 import { Board, Notes, EditShot } from './Board'
@@ -60,6 +61,7 @@ function App() {
     [aid, open] = useState(''),
     [message, setMsg] = useState(''),
     [menu, toggle] = useState(false),
+    [dismissed, dismiss] = useState(''),
     [offline, down] = useState(false)
   const timer = useRef(0),
     seq = useRef(0)
@@ -118,7 +120,7 @@ function App() {
     else if (!p.shots.some((s) => s.take)) go('剧本')
     else go('剪辑')
   }, [p?.id, !!state])
-  if (!state) return <Empty>{offline ? '服务未连接，请重新启动镜织。' : '正在载入工作台…'}</Empty>
+  if (!state) return <Empty>{offline ? '正在重新连接本地工作台…' : '正在载入工作台…'}</Empty>
   const s = p?.shots.find((x) => x.id === sid) || p?.shots[0]
   const read = async (name: string, args: any = {}) => {
     try {
@@ -296,7 +298,31 @@ function App() {
             <X />
           </div>
         )}
-        {offline && <div className="toast">本地服务已断开，请重新启动镜织。</div>}
+        {offline && (
+          <div className="toast" role="status">
+            正在重新连接。若已退出，可让 Codex 打开镜织。
+          </div>
+        )}
+        {!offline &&
+          !message &&
+          state.release &&
+          state.release !== version &&
+          state.release !== dismissed && (
+            <div className="toast" role="status">
+              镜织 {state.release} 已就绪，本页保留当前编辑。
+              <a href={location.href} target="_blank" rel="noreferrer" className="link">
+                打开新版
+              </a>
+              <button
+                type="button"
+                className="icon"
+                aria-label="关闭版本提示"
+                onClick={() => dismiss(state.release!)}
+              >
+                <X />
+              </button>
+            </div>
+          )}
       </div>
     </Studio.Provider>
   )

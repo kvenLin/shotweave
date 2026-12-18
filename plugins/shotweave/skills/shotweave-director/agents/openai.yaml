@@ -1,0 +1,4 @@
+interface:
+  display_name: "镜织短片导演"
+  short_description: "为本地 H3 设计人物对白、表演与镜头衔接并逐条评片"
+  default_prompt: "用 $shotweave-director 先看当前项目和角色资料，设计有动机的表演，生成后回看原声和画面，保留人工审核。"
