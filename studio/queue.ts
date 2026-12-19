@@ -1,9 +1,24 @@
 import path from 'node:path'
 import fs from 'node:fs'
-import { prefs, findProject, ensure, guard, cfg, home, save, jobs, now, id, log, commit, dirOf } from './base'
-import { generate, recipe } from './tela'
+import {
+  prefs,
+  findProject,
+  ensure,
+  guard,
+  cfg,
+  home,
+  save,
+  jobs,
+  now,
+  id,
+  log,
+  commit,
+  dirOf,
+  type Run,
+} from './base'
+import { generate, recipe, videoInfo } from './tela'
 import { assess } from './assessment'
-import { install } from './environment'
+import { install, probe } from './environment'
 import { ingest, enhance, render } from './media'
 import { repair, repairPlan } from './repair'
 import {
@@ -17,7 +32,12 @@ import {
   type Action,
 } from './types'
 const file = path.join(home, 'jobs.json')
-const persist = () => save(file, jobs)
+export const listeners = new Set<() => void>()
+const notify = () => listeners.forEach((send) => send())
+const persist = () => {
+  save(file, jobs)
+  notify()
+}
 export const pending = (j: Job) => j.state === 'queued' || j.state === 'running'
 let active: AbortController | undefined
 export function recover() {
@@ -56,6 +76,7 @@ export function enqueue(
   p: Project | undefined,
   s: Shot | undefined,
   opts: any,
+  retryOf?: string,
 ) {
   const pid = p?.id || '',
     sid = s?.id || ''
@@ -109,6 +130,8 @@ export function enqueue(
     message: '等待执行',
     progress: 0,
     recipe: spec,
+    retryOf,
+    video: action === 'video' && p && s ? videoInfo(p, s, opts.quality) : undefined,
   }
   jobs.unshift(j)
   persist()
@@ -116,9 +139,82 @@ export function enqueue(
   setImmediate(pump)
   return j.id
 }
-export const taskView = (j: Job) => {
-  const { recipe, ...rest } = j
-  return rest
+export function queueView(source: Job[] = jobs, history = 120) {
+  const running = source.filter((j) => j.state === 'running')
+  const waiting = source.filter((j) => j.state === 'queued').reverse()
+  const ended = history ? source.filter((j) => !pending(j)).slice(0, history) : []
+  let position = 0
+  return [...running, ...waiting, ...ended].map(({ recipe, ...j }) => {
+    if (j.state === 'queued') j.position = ++position
+    if (j.started)
+      j.elapsedSeconds = Math.floor(
+        ((j.state === 'running' ? Date.now() : Date.parse(j.updated)) - Date.parse(j.started)) / 1000,
+      )
+    if (j.state === 'running') {
+      const d = j.download
+      if (d && d.rate > 0) j.etaSeconds = Math.ceil((d.total - d.bytes) / d.rate)
+      else if (j.video && j.progress < 0.91 && j.elapsedSeconds) {
+        if (j.video.route === 'mcp' && j.progress > 0.16)
+          j.etaSeconds = Math.ceil((j.elapsedSeconds * (1 - j.progress)) / j.progress)
+        else if (j.video.sampleSeconds && j.video.step && j.video.step >= 3) {
+          const since = (Date.now() - Date.parse(j.updated)) / 1000
+          const left = (j.video.steps - j.video.step + 1) * j.video.sampleSeconds - since
+          if (left > 0) j.etaSeconds = Math.ceil(left)
+        }
+      }
+    }
+    return j
+  })
+}
+export function retry(job: string) {
+  const j = jobs.find((v) => v.id === job)
+  guard(j && ['failed', 'cancelled'].includes(j.state), '仅可重试失败或取消的任务')
+  guard(j.action === 'video' || j.action === 'enhance', '请从原入口重新确认')
+  const p = findProject(j.project),
+    s = p.shots.find((v) => v.id === j.shot)
+  guard(s, '镜头已移除')
+  const r = j.recipe
+  if (j.action === 'video') {
+    guard(
+      r.fingerprint === assess(p, s).fingerprint &&
+        r.seed === s.seed &&
+        r.steps === s.steps &&
+        r.mode === s.mode &&
+        r.ratio === p.ratio &&
+        r.seconds === s.seconds &&
+        r.quality &&
+        r.selected === videoInfo(p, s, r.quality).selected,
+      '拍摄参数或素材已变化，请在视频生成页重新核对',
+    )
+  } else guard(s.take === r.take, '当前选片已变化，请重新选择超分')
+  return enqueue(
+    'human',
+    j.action,
+    p,
+    s,
+    { expectedPrompt: r.prompt, quality: r.quality, strength: r.strength },
+    j.id,
+  )
+}
+function monitor(j: Job) {
+  let busy = false
+  async function sample() {
+    if (busy) return
+    busy = true
+    const row = await probe(
+      'nvidia-smi',
+      ['--query-gpu=memory.used,memory.total,utilization.gpu', '--format=csv,noheader,nounits'],
+      2500,
+    )
+    busy = false
+    const [used, total, load] = row.split('\n')[0].split(',').map(Number)
+    if (j.state === 'running' && total && [used, total, load].every(Number.isFinite)) {
+      j.gpu = { used, total, load }
+      notify()
+    }
+  }
+  void sample()
+  return setInterval(sample, 2000)
 }
 export function cancel(jobId: string) {
   const j = jobs.find((x) => x.id === jobId)
@@ -126,6 +222,7 @@ export function cancel(jobId: string) {
   if (j.state === 'running') active?.abort()
   else {
     j.state = 'cancelled'
+    j.updated = now()
     j.message = '已取消'
     persist()
   }
@@ -137,28 +234,56 @@ export async function pump() {
   active = new AbortController()
   const signal = active.signal
   const report = (v: number, message: string) => {
-    j.progress = Math.max(0, Math.min(0.99, v))
+    if (Number.isFinite(v)) j.progress = Math.max(j.progress, Math.min(0.99, v))
     j.message = message
     j.updated = now()
+    notify()
   }
-  const ctx = { signal, report }
+  let lastStep = 0
+  const ctx: Run = {
+    signal,
+    report,
+    video: (delta) => {
+      if (!j.video) return
+      if (delta.step) {
+        const at = Date.now()
+        if (lastStep && delta.step > 2) {
+          const span = (at - lastStep) / 1000
+          j.video.sampleSeconds = j.video.sampleSeconds ? 0.6 * j.video.sampleSeconds + 0.4 * span : span
+        }
+        lastStep = at
+      }
+      Object.assign(j.video, delta)
+      if (delta.batch || delta.route) persist()
+    },
+    transfer: (d) => {
+      j.download = d
+    },
+  }
   j.state = 'running'
+  j.started = now()
+  const meter = ['video', 'enhance'].includes(j.action) ? monitor(j) : undefined
   report(0.01, '准备中')
   persist()
   let work = ''
   try {
-    const p = j.project ? findProject(j.project) : undefined
-    if (j.actor === 'agent') {
-      guard(cfg.agent, 'AI 接入已暂停')
-      if (p)
-        guard(
-          (!cfg.activeOnly || p.id === prefs.active) &&
-            p.rights.includes('read') &&
-            p.rights.includes(j.action === 'export' ? 'export' : 'generate'),
-          '此项目已切换或权限已撤销',
-        )
-      if (j.action === 'install') guard(cfg.allowSetup, '安装授权已撤销')
+    const checkedProject = () => {
+      signal.throwIfAborted()
+      const p = j.project ? findProject(j.project) : undefined
+      if (j.actor === 'agent') {
+        guard(cfg.agent, 'AI 接入已暂停')
+        if (p)
+          guard(
+            (!cfg.activeOnly || p.id === prefs.active) &&
+              p.rights.includes('read') &&
+              p.rights.includes(j.action === 'export' ? 'export' : 'generate'),
+            '此项目已切换或权限已撤销',
+          )
+        if (j.action === 'install') guard(cfg.allowSetup, '安装授权已撤销')
+      }
+      return p
     }
+    let p = checkedProject()
     if (j.action === 'install') {
       await install(j.recipe.profile, ctx)
     } else {
@@ -167,6 +292,7 @@ export async function pump() {
       if (j.action === 'export') {
         guard(p.rev === j.recipe.revision, '项目有更新，请复核并重新导出')
         const output = await render(structuredClone(p), j.recipe.size, work, ctx)
+        p = checkedProject()!
         p.exports.unshift(output)
         j.result = output.id
       } else {
@@ -182,23 +308,16 @@ export async function pump() {
               : await generate(j.recipe, work, ctx)
         signal.throwIfAborted()
         report(0.97, '检查输出并回填')
-        const verifyRepair = () => {
-          signal.throwIfAborted()
-          if (j.action !== 'repair') return
-          guard(findProject(p.id) === p && p.rev === j.recipe.revision, '剪辑发生变化，请重新检查接点')
-          guard(
-            j.actor !== 'agent' ||
-              (cfg.agent &&
-                (!cfg.activeOnly || p.id === prefs.active) &&
-                p.rights.includes('read') &&
-                p.rights.includes('generate')),
-            '项目访问已撤销',
-          )
+        const verifyResult = () => {
+          const latest = checkedProject()!
+          if (j.action === 'repair')
+            guard(latest === p && latest.rev === j.recipe.revision, '剪辑发生变化，请重新检查接点')
+          return latest
         }
-        verifyRepair()
+        p = verifyResult()
         const a = await ingest(p, file, path.basename(file), ctx)
         try {
-          verifyRepair()
+          p = verifyResult()
         } catch (error) {
           for (const f of [a.file, a.thumbnail]) if (f) fs.rmSync(path.join(dirOf(p.id), f), { force: true })
           throw error
@@ -206,6 +325,7 @@ export async function pump() {
         a.name = j.title + ' · ' + (s.takes.length + s.images.length + 1)
         a.recipe = j.recipe.prompt
         a.seed = j.recipe.seed
+        if (j.video) a.generation = { ...j.video }
         a.parent = j.recipe.take
         if (j.action === 'repair') {
           const { previous, next, motion, sound } = j.recipe
@@ -246,6 +366,7 @@ export async function pump() {
     j.state = signal.aborted ? 'cancelled' : 'failed'
     j.message = signal.aborted ? '已取消' : (e as Error).message.slice(-950)
   } finally {
+    clearInterval(meter)
     active = undefined
     j.updated = now()
     persist()

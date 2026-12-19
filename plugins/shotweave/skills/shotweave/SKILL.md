@@ -15,6 +15,12 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 2. `inspect_transition` 和 `repair_transition` 的 shot 指后镜。前者可传候选 take 与试剪参数，返回原片时间、上下两排图和连播 WAV。后者使用当前已选剪点和最新 revision，motion、sound 可单独用。先听准范围，再修无对白处的声音。
 3. 经 `list_jobs`、`get_project` 查到修复候选后，按新片从零起算，重新检查两端，写 `record_take_review`。只有在授权剪辑后才用 `edit_cut` 选片，核对旧版仍可切回、已审镜头未变。工具不可用时按实际剪点分别用 `inspect_frame` 和 `inspect_voice`，如实说明未验证的部分。
 
+## 统一调度
+
+- 先查 `inspect_environment` 的 profile、referenceProfile、budget、engine 与 paused。多参考 INT4、NVFP4、INT8 的安装方案分别为 ref、ref_nv、ref_int8。缺文件用 setup_plan 核实，安装前须获明确许可。不得自行改变预算、降低精度或切换外部模型。
+- 所有 H3 试拍、补拍、批量生成与超分都通过镜织 `generate_shot` 入队。镜织负责选择 Tela MCP 或 CLI。不要另起外部脚本、直接提交 Tela 或用 attach_media 冒充队列结果。已存在的原片可以按用户要求导入。
+- 生成前用 `inspect_prompt` 核对 video 与原文，提交时传同一 quality 和 expectedPrompt。用户要求精确 16:9 或 9:16 时可用 wide。保存每个 job，用 `list_jobs` 报告阶段、实际路径、采样步数和结果。需要一起查看未完成的图片时加 includeImages=true。用户要看进度时用 `open_studio` 传 page=queue。中断时先查对应批次和项目候选，禁止重复投递。
+
 ## 每次创作先匹配角色
 
 1. 新会话先用 `list_projects` 或 `open_studio`。查看当前项目后读 `get_cast`、`pending_work` 的 `casting`。这些入口会实时提供全局库可用状态、授权范围内的角色索引、按剧本匹配的结果与缺项。不要把上一个项目的 ID、旧授权或本机目录当作本项目可用的素材。

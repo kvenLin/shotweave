@@ -442,3 +442,58 @@ audio[controls] {
     padding: 10px 14px;
   }
 }
+.live-queue,
+.queue-job.running {
+  background: color-mix(in srgb, var(--mint) 6%, var(--panel));
+  border: 1px solid #38685a;
+}
+.live-queue,
+.queue-job.running strong.mint {
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+}
+.queue-job {
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.job-line,
+.job-spec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.job-spec {
+  justify-content: flex-start;
+  font-size: 11px;
+  color: var(--dim);
+}
+.job-spec span {
+  padding: 3px 7px;
+  background: var(--bg);
+  border-radius: 5px;
+}
+.job-spec span:first-child {
+  color: var(--green);
+}
+.job-trace,
+.image-queue {
+  font-size: 12px;
+  line-height: 1.85;
+  color: var(--muted);
+}
+.job-trace summary,
+.image-queue summary {
+  cursor: pointer;
+}
+.job-trace summary:hover,
+.image-queue summary:hover {
+  color: var(--green);
+}
+.image-queue button {
+  width: 100%;
+  margin-top: 5px;
+}

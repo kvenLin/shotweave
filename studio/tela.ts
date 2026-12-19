@@ -7,12 +7,23 @@ import { asset, type Project, type Shot } from './types'
 import { assess } from './assessment'
 import { compose } from './prompts'
 
-const sizes: Record<string, string[]> = {
-  '9:16': ['288x512', '704x1248', '1088x1920'],
-  '16:9': ['512x288', '1248x704', '1920x1088'],
-  '4:3': ['512x384', '1024x768', '1440x1088'],
-  '3:4': ['384x512', '768x1024', '1088x1440'],
-  '1:1': ['416x416', '864x864', '1088x1088'],
+import { videoModel, videoSize, type VideoInfo } from './video'
+import { version } from './lifecycle'
+import { telaProgress } from './progress'
+export function videoInfo(p: Project, s: Shot, quality = 'standard'): VideoInfo {
+  const modelInfo = videoModel(s.mode, s.model, cfg)
+  return {
+    ...modelInfo,
+    budget: cfg.budget,
+    engine: cfg.engine,
+    quality,
+    size: videoSize(p.ratio, quality),
+    checkpoint: path.basename(model(modelInfo.selected)),
+    mode: s.mode,
+    seed: s.seed,
+    seconds: s.seconds,
+    steps: s.steps,
+  }
 }
 export const grids = (sec: number) => 5 + 17 * Math.round((sec * 24 - 5) / 17)
 
@@ -28,7 +39,9 @@ export async function connect(timeout = 4000) {
         Accept: 'application/json, text/event-stream',
         ...(sid ? { 'Mcp-Session-Id': sid } : {}),
       },
-      signal: AbortSignal.timeout(method === 'tools/call' ? Math.max(timeout, 60000) : timeout),
+      signal: AbortSignal.timeout(
+        method === 'tools/call' ? (/_(?:status|workflows)$/.test(params.name) ? 6500 : 60000) : timeout,
+      ),
       body: JSON.stringify({ jsonrpc: '2.0', method, params, ...(notification ? {} : { id: ++number }) }),
     })
     if (!res.ok) throw Error('Tela MCP HTTP ' + res.status)
@@ -48,7 +61,7 @@ export async function connect(timeout = 4000) {
   }
   await request('initialize', {
     protocolVersion: '2025-03-26',
-    clientInfo: { name: 'shotweave', version: '0.3' },
+    clientInfo: { name: 'shotweave', version },
     capabilities: {},
   })
   await request('notifications/initialized', {}, true)
@@ -69,14 +82,18 @@ export async function bridgeInfo() {
       online: !!status.online,
       running: !!task.running,
       models: status.config?.models_dir,
-      workflows: workflows.map((w: any) => ({ name: w.name, checkpoint: w.checkpoint })),
+      workflows: workflows.map((w: any) => ({
+        name: w.name,
+        checkpoint: w.checkpoint,
+        budget: w.engine?.vram_budget,
+        quant: w.engine?.quant_dit,
+      })),
     }
   } catch (e) {
     return { online: false, running: false, workflows: [], error: String(e) }
   }
 }
 export function recipe(p: Project, s: Shot, quality: string, opts: { expectedPrompt?: string } = {}) {
-  const selected = s.mode === 'reference' ? 'ref' : s.model === 'auto' ? cfg.profile : s.model
   const inputs = s.refs.map((a) => asset(p, a)!)
   if (s.mode === 'text') guard(!inputs.length, '已绑定素材，请切到多参考或首尾帧模式')
   if (s.mode === 'reference') guard(inputs.length, '多参考模式需要绑定素材')
@@ -98,21 +115,17 @@ export function recipe(p: Project, s: Shot, quality: string, opts: { expectedPro
     '缺少可执行的画面描述。请让接入的 AI 根据中文描述填写英文动作。',
   )
   const refs = inputs.map((a) => ({ file: mediaPath(p, a.id), kind: a.kind }))
-  const size = sizes[p.ratio][quality === 'draft' ? 0 : quality === 'large' ? 2 : 1]
-  return {
-    selected,
-    prompt,
-    refs,
-    mode: s.mode,
-    size,
-    seconds: s.seconds,
-    seed: s.seed,
-    steps: s.steps,
-    ratio: p.ratio,
-  }
+  return { ...videoInfo(p, s, quality), prompt, refs, ratio: p.ratio }
 }
 type Recipe = ReturnType<typeof recipe>
-async function viaBridge(call: Awaited<ReturnType<typeof connect>>, w: string, r: Recipe, ctx: Run) {
+async function viaBridge(
+  call: Awaited<ReturnType<typeof connect>>,
+  w: { name: string; engine: Record<string, unknown>; loras?: { path: string }[] },
+  r: Recipe,
+  ctx: Run,
+) {
+  ctx.video?.({ route: 'mcp', workflow: w.name, lora: w.loras?.map((l) => path.basename(l.path)).join(', ') })
+  ctx.report(0.03, '准备 Tela MCP 参考素材')
   const refs: string[] = []
   for (const ref of r.refs) {
     ctx.signal.throwIfAborted()
@@ -121,6 +134,8 @@ async function viaBridge(call: Awaited<ReturnType<typeof connect>>, w: string, r
     refs.push(placed.path)
   }
   const args: any = {
+    engine: { ...w.engine, quant_dit: r.quant, vram_budget: r.budget },
+    checkpoint: r.checkpoint,
     size: r.size,
     seconds: r.seconds,
     steps: r.steps,
@@ -139,7 +154,7 @@ async function viaBridge(call: Awaited<ReturnType<typeof connect>>, w: string, r
     jobs: [
       {
         label: 'ShotWeave · ' + Date.now(),
-        workflow: w,
+        workflow: w.name,
         kind: 'video',
         prompt: r.prompt,
         refs: r.mode === 'frames' ? [] : refs,
@@ -149,7 +164,8 @@ async function viaBridge(call: Awaited<ReturnType<typeof connect>>, w: string, r
     on_error: 'continue',
   })
   guard(b.batch_id, 'Tela 没有返回批次号')
-  let job = '',
+  ctx.video?.({ batch: b.batch_id })
+  let job = b.items?.[0]?.id ?? '',
     failures = 0
   try {
     for (;;) {
@@ -159,11 +175,11 @@ async function viaBridge(call: Awaited<ReturnType<typeof connect>>, w: string, r
         failures = 0
       } catch (e) {
         if (++failures >= 3) throw Error('连接中断，请检查原批次 ' + b.batch_id + ' 后再重试')
-        await wait(2400)
+        await wait(2400, undefined, { signal: ctx.signal })
         continue
       }
-      const item = state.items[0]
-      job = item?.id
+      const item = state.items?.[0]
+      job = item?.id || job
       ctx.signal.throwIfAborted()
       if (item?.status === 'done') {
         const files = await call('output_files', { kind: 'video', limit: 100 })
@@ -182,31 +198,51 @@ async function viaBridge(call: Awaited<ReturnType<typeof connect>>, w: string, r
         Math.max(0.04, Number(item.progress || 0) / 100),
         'Tela MCP · ' + b.batch_id + ' · ' + (item.progress_stage || '正在生成'),
       )
-      await wait(2000, undefined, { signal: ctx.signal })
+      await wait(900, undefined, { signal: ctx.signal })
     }
   } finally {
-    if (ctx.signal.aborted && job) await call('batch_cancel', { job_id: job }).catch(() => {})
+    if (ctx.signal.aborted) {
+      if (!job) job = (await call('batch_status', { batch_id: b.batch_id }).catch(() => null))?.items?.[0]?.id
+      if (job) await call('batch_cancel', { job_id: job }).catch(() => {})
+    }
   }
 }
 export async function generate(r: Recipe, work: string, ctx: Run) {
+  ctx.report(0.02, '核对权重和显存预算')
   const call = await connect(1600).catch(() => null)
+  let reason = 'Tela MCP 未连接'
   if (call) {
-    const task = await call('task_status')
-    guard(!task.running, 'Tela 正在运行其他任务，请完成后重试')
+    while ((await call('task_status')).running) {
+      ctx.report(0.02, '等待 Tela 释放当前任务')
+      await wait(2000, undefined, { signal: ctx.signal })
+    }
   }
-  if (cfg.engine !== 'cli' && call) {
+  if (r.engine !== 'cli' && call) {
     const flows = (await call('workflows')).workflows as any[]
-    const w = flows.find((w) => w.kind === 'video' && w.checkpoint === path.basename(model(r.selected)))
     const remote = (await call('status')).config?.models_dir
     const same = remote && path.resolve(remote).toLowerCase() === path.resolve(cfg.models).toLowerCase()
-    if (w && same) return viaBridge(call, w.name, r, ctx)
+    const matching = flows.filter((w) => w.kind === 'video' && w.checkpoint === r.checkpoint)
+    // Tela Studio can replace engine overrides with the saved workflow at execution.
+    const w = matching.find(
+      (w) => w.engine?.vram_budget?.toLowerCase() === r.budget && w.engine.quant_dit === r.quant,
+    )
+    if (same && w) return viaBridge(call, w, r, ctx)
+    reason = !same
+      ? '模型目录不一致'
+      : !matching.length
+        ? '没有匹配的权重预设'
+        : '预设量化或显存预算不匹配（需要 ' + r.quant + ' / ' + r.budget + '）'
   }
-  if (cfg.engine === 'mcp')
-    throw Error('未找到对应的 Tela 视频预设或模型目录不一致，请启动桥接服务或选择自动模式')
+  if (r.engine === 'mcp') throw Error('Tela MCP · ' + reason + '，请调整预设或选择自动模式')
+  ctx.video?.({ route: 'cli', routeReason: r.engine === 'auto' ? reason : undefined })
   const exe = binary()
   guard(exe, '请在环境中心安装 Tela')
-  const missing = plan(r.selected).items.filter((x) => !x.ready && x.id !== 'turbo')
+  const missing = plan(r.selected).items.filter((x) => !x.ready && !['turbo', 'pika'].includes(x.id))
   guard(!missing.length, '模型缺失 · ' + missing.map((x) => x.name).join('、'))
+  if (r.quant === 'nvfp4') {
+    const cap = await probe('nvidia-smi', ['--query-gpu=compute_cap', '--format=csv,noheader'])
+    if (cap && Number(cap.split('\n')[0]) < 10) throw Error('当前显卡不支持 NVFP4，请选择 INT4 或 INT8')
+  }
   const dest = path.join(work, 'video.mp4')
   const prompt = path.join(work, 'prompt.txt')
   fs.writeFileSync(prompt, r.prompt)
@@ -235,11 +271,13 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
     '--lora',
     'none',
     '--quant',
-    'dit=' + ({ nv: 'nvfp4', int8: 'int8' }[r.selected] || 'w4a8'),
+    'dit=' + r.quant,
     '--quant',
     'vae-video-dec=int8',
     '--vram-budget',
-    cfg.budget,
+    r.budget,
+    '--preview',
+    'on',
     '--qkv-chunk',
     'auto',
     '--preload-codecs',
@@ -257,26 +295,40 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
       args.push('--ref', r.refs[0].file + ':0.92mp')
       if (r.refs[1]) args.push('--last-ref', r.refs[1].file + ':0.92mp')
     }
-  } else for (const ref of r.refs) args.push('--ref', ref.file + (ref.kind === 'image' ? ':0.92mp' : ''))
-  if (['fl', 'nv'].includes(r.selected) && r.steps === 8 && valid('turbo'))
-    args.push('--lora', path.basename(entry('turbo').file) + ':1.0:branch')
+  } else {
+    const suffix =
+      r.refs.length >= 4 || r.refs.filter((ref) => ref.kind === 'image').length >= 3 ? ':0.5mp' : ':0.92mp'
+    for (const ref of r.refs) args.push('--ref', ref.file + (ref.kind === 'image' ? suffix : ''))
+  }
+  const lora =
+    r.mode === 'reference' && [6, 8].includes(r.steps)
+      ? 'pika'
+      : ['fl', 'nv'].includes(r.selected) && r.steps === 8
+        ? 'turbo'
+        : undefined
+  if (lora && valid(lora)) {
+    const file = path.basename(entry(lora).file)
+    ctx.video?.({ lora: file })
+    args.push('--lora', file + ':1.0:branch')
+  }
   fs.writeFileSync(path.join(work, 'command.json'), JSON.stringify(args, null, 2))
   ctx.report(0.06, '加载 H3 权重')
+  const progress = telaProgress(ctx, r.steps, (str) => fs.appendFileSync(path.join(work, 'tela.log'), str))
   await run(
     exe,
     args,
     ctx,
-    (str) => {
-      fs.appendFileSync(path.join(work, 'tela.log'), str)
-      const m = str.match(/(\d+)\s*\/\s*(\d+)\s*(?:steps?|it\b)|step\s*(\d+)\s*\/\s*(\d+)/i)
-      if (m) ctx.report(Math.min(0.95, 0.1 + 0.8 * (+(m[1] || m[3]) / +(m[2] || m[4]))), 'H3 采样中')
-    },
+    progress,
     {
       ...process.env,
+      TELA_MODELS: cfg.models,
+      TELA_PREVIEW_PROTO: 'ansi',
+      NO_COLOR: undefined,
       PATH: path.dirname(cfg.ffmpeg) + path.delimiter + path.dirname(exe) + path.delimiter + process.env.PATH,
     },
     work,
   )
+  progress('\n')
   guard(fs.existsSync(dest), '没有生成可用的媒体，检查 Tela 运行日志')
   return dest
 }

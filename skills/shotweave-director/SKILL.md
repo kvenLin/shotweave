@@ -17,6 +17,8 @@ description: 用镜织 MCP 为真人质感短片编剧、调度、拍摄 H3 原�
 
 ## 拍摄前
 
+- 镜织统一调度每次试拍、补拍、正式生成和超分。先用 inspect_environment 看预算和权重，inspect_prompt 与 generate_shot 使用相同 quality。多参考选 reference，model=auto 跟随工作台，model=nv 选 Ref2VA NVFP4。每镜通过 generate_shot 入队，用 list_jobs 跟踪，open_studio 的 page=queue 打开进度。禁止直接跑外部 Tela、另起脚本或擅自下调预算。原片导入沿用 attach_media。
+
 - 每次开工先读 casting。核对角色名与别名、说话人和无台词的出镜者。保持项目定稿，优先使用全局库里分别确认过的定妆照和音色。准备素材时用 import_global 的 matchScript 补齐空位，再检查 get_cast 和 inspect_prompt。重名冲突、候选、已退回资料先交给用户判断。
 - 只给 missingPortraits 补图。只给 missingVoices 准备新音色，优先选已授权的单人原声试拍，试听后用 attach_media 的 voiceFrom 截取干净的候选。试音、确认和正式拍摄分开，用户确认后才把候选作为长期参考。没有可用素材或相应授权时列出缺项。
 

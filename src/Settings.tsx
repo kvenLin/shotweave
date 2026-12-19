@@ -18,13 +18,17 @@ import {
 import { useStudio, Field, Modal, Empty } from './ui'
 import { CopyText } from './Generator'
 import { ImageLink } from './ImageDesk'
-import { blocks, type Config, type Scope } from '../studio/types'
+import { precisions, videoModel } from '../studio/video'
+import { activeImageTasks, availableImageTask } from '../studio/prep'
+import { blocks, type Config, type Scope, type Job } from '../studio/types'
 import type { diagnostics } from '../studio/environment'
 import type { bridgeInfo } from '../studio/tela'
 const setup = ['环境中心', '工作目录', 'AI 接入'] as const
 const titles = {
   ffmpeg: 'FFmpeg 8.0.1 · 媒体处理',
   ref: '多参考视频 · INT4',
+  ref_nv: '多参考视频 · NVFP4',
+  ref_int8: '多参考视频 · INT8',
   fl: '首尾帧 / 文生 · INT4',
   nv: '首尾帧 / 文生 · NVFP4',
   int8: '首尾帧 / 文生 · INT8',
@@ -49,7 +53,9 @@ export function Settings() {
   const [diag, info] = useState<Info>()
   const [rights, permit] = useState<Scope[]>(p?.rights || [])
   const [shareGlobal, share] = useState<boolean | null>(p?.shareGlobal ?? null)
-  const [profile, choose] = useState<keyof typeof titles>(c.profile as keyof typeof titles)
+  const [profile, choose] = useState<keyof typeof titles>(
+    () => videoModel(p?.shots.some((s) => s.mode === 'reference') ? 'reference' : 'text', 'auto', c).selected,
+  )
   const plan = diag?.plans.find((x) => x.profile === profile)
   const [loading, busy] = useState(false)
   const change = (key: keyof Config, value: any) => set((old) => ({ ...old, [key]: value }))
@@ -114,10 +120,10 @@ export function Settings() {
                         (gpu.free / 1024).toFixed(1) +
                         ' / ' +
                         (gpu.total / 1024).toFixed(1) +
-                        ' GB　驱动 ' +
+                        ' GiB　驱动 ' +
                         gpu.driver +
-                        '　建议预算 ' +
-                        diag.recommend
+                        '　已保存预算 ' +
+                        state.config.budget.toUpperCase()
                       : '先安装显卡驱动'}
                   </p>
                 </div>
@@ -150,30 +156,36 @@ export function Settings() {
           <div className="two">
             <Field name="生成路径">
               <select value={c.engine} onChange={(e) => change('engine', e.target.value)}>
-                <option value="auto">优先 Tela MCP，缺少预设时用 CLI</option>
+                <option value="auto">自动 · 匹配预设优先走 MCP</option>
                 <option value="mcp">视频仅用 Tela MCP</option>
-                <option value="cli">直接运行 Tela CLI</option>
+                <option value="cli">仅用 Tela CLI</option>
               </select>
             </Field>
-            <Field name="默认权重">
+            <Field name="默认精度 · 所有视频模式">
               <select
                 value={c.profile}
                 onChange={(e) => {
                   change('profile', e.target.value)
-                  choose(e.target.value as any)
+                  choose(
+                    videoModel(p?.shots.some((s) => s.mode === 'reference') ? 'reference' : 'text', 'auto', {
+                      profile: e.target.value,
+                    }).selected,
+                  )
                 }}
               >
                 {(['fl', 'nv', 'int8'] as const).map((k) => (
                   <option key={k} value={k}>
-                    {titles[k]}
+                    {precisions[k]} · 文生 / 首尾帧 / 多参考
                   </option>
                 ))}
               </select>
             </Field>
-            <Field name="CLI 显存预算">
+            <Field name="显存预算 · MCP 与 CLI">
               <select value={c.budget} onChange={(e) => change('budget', e.target.value)}>
                 {['6gb', '8gb', '12gb', '16gb', 'auto'].map((v) => (
-                  <option key={v}>{v}</option>
+                  <option key={v} value={v}>
+                    {v === 'auto' ? '自动' : v.toUpperCase()}
+                  </option>
                 ))}
               </select>
             </Field>
@@ -181,7 +193,26 @@ export function Settings() {
               <input type="number" value={c.port} onChange={(e) => change('port', +e.target.value)} />
             </Field>
           </div>
-          <small>MCP 沿用 Tela 预设的显存预算。图片由接入的 AI 生成。NVFP4 建议使用 Blackwell 显卡。</small>
+          <small>
+            镜织统一排队。自动模式下，预设权重或预算不一致会走本机 CLI。仅用 MCP 时会提示调整预设。预算传给
+            Tela，实际显存占用随阶段变化。
+          </small>
+          <div className="row wrap">
+            {(['text', 'reference'] as const).map((mode) => {
+              const { selected, model } = videoModel(mode, 'auto', c)
+              const matched = diag?.plans.find((v) => v.profile === selected)
+              return (
+                <button
+                  key={mode}
+                  className={profile === selected ? 'primary' : ''}
+                  onClick={() => choose(selected)}
+                >
+                  {model} · {!matched ? '检查中' : matched.bytes ? '需补齐' : '已就绪'}
+                </button>
+              )
+            })}
+          </div>
+          <small>NVFP4 需要支持该精度的显卡。选择默认精度不会自动下载模型。</small>
           <h3>03　下载或校验所需文件</h3>
           <select aria-label="安装版本" value={profile} onChange={(e) => choose(e.target.value as any)}>
             {Object.entries(titles).map(([k, title]) => (
@@ -360,16 +391,89 @@ export function Settings() {
     </Modal>
   )
 }
+function duration(seconds: number) {
+  const s = Math.max(0, Math.round(seconds))
+  return (s >= 60 ? Math.floor(s / 60) + ' 分 ' : '') + (s % 60) + ' 秒'
+}
+function bytes(n: number) {
+  return n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'
+}
+function TaskStatus({ j }: { j: Job }) {
+  const { video: v, gpu, download: d } = j
+  const live = j.state === 'running'
+  return (
+    <>
+      {v && (
+        <div className="job-spec">
+          <span>{v.model}</span>
+          <span>{v.size.replace('x', ' × ')}</span>
+          <span>{v.steps} 步</span>
+          <span>预算 {v.budget.toUpperCase()}</span>
+          <span>
+            {v.route
+              ? 'Tela ' + v.route.toUpperCase()
+              : v.engine === 'auto'
+                ? '自动调度'
+                : v.engine.toUpperCase()}
+          </span>
+        </div>
+      )}
+      {live && <progress aria-label="任务进度" max="1" value={j.progress} />}
+      <div className="job-line">
+        <p>{j.message}</p>
+        {live && <strong className="mint">{Math.round(100 * j.progress)}%</strong>}
+      </div>
+      {live && gpu && (
+        <small>
+          GPU {gpu.load}%　·　显存 {(gpu.used / 1024).toFixed(1)} / {(gpu.total / 1024).toFixed(1)} GiB
+        </small>
+      )}
+      {live && d && (
+        <small>
+          {bytes(d.bytes)} / {bytes(d.total)}　·　{bytes(d.rate)}/s
+        </small>
+      )}
+      <div className="job-line">
+        <small>{new Date(j.created).toLocaleString()}</small>
+        <small>
+          {j.elapsedSeconds != null && (live ? '已用 ' : '用时 ') + duration(j.elapsedSeconds)}
+          {live && j.etaSeconds != null
+            ? ' · ' + (d ? '当前文件' : v?.route === 'cli' ? '采样' : '') + '约剩 ' + duration(j.etaSeconds)
+            : ''}
+        </small>
+      </div>
+      {v?.routeReason && <small>CLI 调度原因 · {v.routeReason}</small>}
+      {v && (
+        <details className="job-trace">
+          <summary>执行参数</summary>
+          <div>{v.checkpoint}</div>
+          <div>
+            种子 {v.seed} · {v.seconds} 秒 · {v.quant}{' '}
+            {v.step != null ? '· 采样 ' + v.step + '/' + v.totalSteps : ''}
+          </div>
+          {v.lora && <div>LoRA · {v.lora}</div>}
+          {v.workflow && <div>预设 · {v.workflow}</div>}
+          {v.batch && <div>批次 · {v.batch}</div>}
+          <div>任务 · {j.id}</div>
+        </details>
+      )}
+    </>
+  )
+}
 export function Queue() {
   const { state, act, show, go, p, select } = useStudio()
   const [logs, tab] = useState(false)
   const paused = state.config.paused
+  const images = p ? activeImageTasks(p) : []
+  const queued = state.jobs.filter((j) => j.state === 'queued').length
   return (
     <Modal title="任务队列">
       {p && (
         <div className="row">
           <ImageLink />
-          <small>图片由 AI 领取，下面是本机视频与环境队列。</small>
+          <small>
+            本机队列{paused ? '已暂停取新任务' : '串行执行'} · {queued} 项等待
+          </small>
         </div>
       )}
       <div className="row">
@@ -384,6 +488,20 @@ export function Queue() {
           {paused ? '继续排队' : '暂停取新任务'}
         </button>
       </div>
+      {!logs && images.length > 0 && (
+        <details className="image-queue">
+          <summary>当前项目 · {images.length} 项图片任务</summary>
+          {images.map((t) => (
+            <button className="job-line" key={t.id} onClick={() => show('生图任务')}>
+              <span>
+                {t.role || p.shots.find((s) => s.id === t.shot)?.title || '素材'} ·{' '}
+                {{ first: '首帧', last: '尾帧', portrait: '定妆照', reference: '参考图' }[t.target]}
+              </span>
+              <small>{availableImageTask(t) ? '待 AI 领取' : 'AI 制作中'}</small>
+            </button>
+          ))}
+        </details>
+      )}
       {logs ? (
         state.audit.map((e, i) => (
           <article key={i}>
@@ -396,7 +514,7 @@ export function Queue() {
         ))
       ) : state.jobs.length ? (
         state.jobs.map((j) => (
-          <article key={j.id}>
+          <article key={j.id} className={'queue-job ' + j.state}>
             <div className="row">
               <strong className="grow">{j.title}</strong>
               <small className={j.state === 'failed' ? 'danger' : ''}>
@@ -406,7 +524,7 @@ export function Queue() {
                     failed: '失败',
                     cancelled: '已取消',
                     running: '执行中',
-                    queued: '排队中',
+                    queued: '排队第 ' + j.position + ' 位',
                   }[j.state]
                 }
               </small>
@@ -421,9 +539,13 @@ export function Queue() {
                 </button>
               )}
             </div>
-            {j.state === 'running' && <progress max="1" value={j.progress} />}
-            <p>{j.message}</p>
-            <small>{new Date(j.created).toLocaleString()}</small>
+            <TaskStatus j={j} />
+            {(j.state === 'failed' || j.state === 'cancelled') && (j.action === 'enhance' || j.video) && (
+              <button className="link" onClick={() => act('retry_job', { job: j.id }, '已重新加入队列')}>
+                <RefreshCw />
+                按当前预算重试
+              </button>
+            )}
             {j.action === 'export' && j.state === 'done' && (
               <div className="row">
                 <button
@@ -464,7 +586,7 @@ export function Queue() {
       ) : (
         <Empty>
           <Clock3 />
-          还没有任务
+          {images.length ? '没有本机渲染任务' : '还没有任务'}
         </Empty>
       )}
     </Modal>

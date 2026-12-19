@@ -465,7 +465,11 @@ export function ShotRail() {
                 </strong>
                 <small>
                   {job ? (
-                    <span className="mint">{job.state === 'running' ? '生成中' : '排队中'}</span>
+                    <span className="mint">
+                      {job.state === 'running'
+                        ? '生成 ' + Math.round(100 * job.progress) + '%'
+                        : '排队 ' + (job.position ?? '')}
+                    </span>
                   ) : r.requests.length ? (
                     <span className="amber">{r.requests.length} 条备注</span>
                   ) : (

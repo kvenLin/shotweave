@@ -11,7 +11,9 @@ export const entry = (key: string) => {
   return e
 }
 export const profiles: Record<string, string[]> = {
-  ref: ['text', 'video', 'audio', 'enc', 'ref'],
+  ...Object.fromEntries(
+    ['ref', 'ref_nv', 'ref_int8'].map((key) => [key, ['text', 'video', 'audio', 'enc', key, 'pika']]),
+  ),
   fl: ['text', 'video', 'audio', 'fl', 'turbo'],
   nv: ['text', 'video', 'audio', 'nv', 'turbo'],
   int8: ['text', 'video', 'audio', 'int8'],
@@ -51,7 +53,9 @@ export function model(k: string) {
 }
 export const valid = (k: string) => {
   const file = model(k)
-  return fs.existsSync(file) && (isArchive(k) || fs.statSync(file).size === entry(k).size)
+  if (!fs.existsSync(file)) return false
+  const size = fs.statSync(file).size
+  return isArchive(k) || size === entry(k).size || size === entry(k).previous?.size
 }
 export const ffprobe = () => path.join(path.dirname(cfg.ffmpeg), 'ffprobe.exe')
 export async function probe(program: string, args: string[], timeout = 6000) {
@@ -73,7 +77,13 @@ export function plan(profile: string) {
   if (profile === 'sr' && !python()) keys.push('uv')
   if (!isArchive(profile) && profile !== 'sr' && !binary()) keys.unshift(cfg.version)
   if (!isArchive(profile) && (!fs.existsSync(cfg.ffmpeg) || !fs.existsSync(ffprobe()))) keys.unshift('ffmpeg')
-  const items = keys.map((k) => ({ ...entry(k), ready: valid(k), location: model(k) }))
+  const items = keys.map((k) => {
+    const item = entry(k),
+      location = model(k),
+      ready = valid(k)
+    const previous = ready && item.previous?.size === fs.statSync(location).size ? item.previous : undefined
+    return { ...item, ...previous, ready, location }
+  })
   return { profile, items, bytes: items.filter((i) => !i.ready).reduce((s, i) => s + i.size, 0) }
 }
 export async function diagnostics() {
@@ -147,6 +157,7 @@ async function download(k: string, ctx: Run) {
         '断点校验失败，服务端范围异常',
       )
     else start = 0
+    const began = Date.now()
     let bytes = start,
       last = 0
     const meter = new Transform({
@@ -154,6 +165,11 @@ async function download(k: string, ctx: Run) {
         bytes += buf.length
         if (bytes > item.size) return cb(Error('资源大小超出清单'))
         if (Date.now() - last > 700) {
+          ctx.transfer?.({
+            bytes,
+            total: item.size,
+            rate: Math.round(((bytes - start) * 1000) / Math.max(1000, Date.now() - began)),
+          })
           ctx.report(
             (bytes / item.size) * 0.9,
             item.name + ' · ' + Math.round((100 * bytes) / item.size) + '%',
@@ -170,6 +186,7 @@ async function download(k: string, ctx: Run) {
       { signal: ctx.signal },
     )
   }
+  ctx.transfer?.()
   guard(fs.statSync(temp).size === item.size, '下载中断，重试将继续')
   ctx.report(0.91, '校验 SHA-256 · ' + name)
   if ((await hash(temp, ctx.signal)) !== item.sha256) {
@@ -183,7 +200,8 @@ async function installOne(k: string, ctx: Run) {
   const fp = model(k)
   if (valid(k) && !isArchive(k)) {
     ctx.report(0.05, '核对已有文件 · ' + entry(k).name)
-    if ((await hash(fp, ctx.signal)) === entry(k).sha256) return
+    const sum = await hash(fp, ctx.signal)
+    if (sum === entry(k).sha256 || sum === entry(k).previous?.sha256) return
   }
   if (isArchive(k) && valid(k)) return
   const file = destination(k)
@@ -255,6 +273,6 @@ export async function install(profile: string, ctx: Run) {
       guard((await probe(py(), check, 45000)) === '1', '请检查 CUDA 支持及驱动版本')
     }
   }
-  if (['fl', 'nv', 'int8'].includes(profile)) cfg.profile = profile
+  // Installation is independent from the selected precision and memory budget.
   save(configFile, cfg)
 }

@@ -82,7 +82,12 @@ function defaults(): Config {
 export const cfg: Config = { ...defaults(), ...read(configFile, {}) }
 export const exec = promisify(execFile)
 export type Progress = (n: number, msg: string) => void
-export type Run = { signal: AbortSignal; report: Progress }
+export type Run = {
+  signal: AbortSignal
+  report: Progress
+  video?: (update: Partial<NonNullable<Job['video']>>) => void
+  transfer?: (update?: Job['download']) => void
+}
 export function run(
   program: string,
   args: string[],
@@ -95,13 +100,12 @@ export function run(
   return new Promise<void>((resolve, reject) => {
     const child = spawn(program, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env })
     let log = ''
-    function output(b: Buffer) {
-      const s = b.toString()
+    function output(s: string) {
       log = (log + s).slice(-1800)
       line?.(s)
     }
-    child.stdout.on('data', output)
-    child.stderr.on('data', output)
+    child.stdout.setEncoding('utf8').on('data', output)
+    child.stderr.setEncoding('utf8').on('data', output)
     const stop = () => {
       if (!child.killed) child.kill()
     }
@@ -114,8 +118,8 @@ export function run(
       else
         reject(
           Error(
-            (/out of memory|allocation failed/i.test(log)
-              ? '显存不足，切换至 6 GB，缩短时长或先试小样。\n'
+            (/out of memory|allocation failed|heap: physical allocation|cuda.*allocat/i.test(log)
+              ? '显存分配失败，未自动修改预算。请释放显存、调整预算或先试小样。\n'
               : '') +
               path.basename(program) +
               ' ' +

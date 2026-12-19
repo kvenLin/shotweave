@@ -1,0 +1,48 @@
+import type { Run } from './base'
+
+// Tela draws the HUD in-place. A pipe can split a UTF-8 glyph or a CSI sequence anywhere.
+export function telaProgress(ctx: Run, steps: number, log: (line: string) => void) {
+  let tail = '',
+    last = '',
+    highest = 0,
+    reported = 0,
+    stageName = ''
+  function stage(value: number, message: string) {
+    if (value < highest || (value === highest && stageName === message)) return
+    stageName = message
+    highest = value
+    ctx.report(value, message)
+  }
+  function parse(raw: string) {
+    const line = raw
+      .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, ' ')
+      .replace(/[▀▄]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!line || !/[a-zA-Z0-9]/.test(line) || line === last) return
+    last = line
+    const hud = /^(?:vram |compute |→ |░|encode |decode |step |loading )/i.test(line)
+    if (!hud || /error|fail|oom/i.test(line)) log(line.slice(0, 2000) + '\n')
+    const loading = line.match(/(\d+)\s*\/\s*(\d+)\s*blocks/i)
+    if (loading && +loading[2] > 0)
+      return stage(0.06 + 0.04 * (+loading[1] / +loading[2]), '加载权重 · ' + loading[1] + ' / ' + loading[2])
+    const match =
+      line.match(/\b(?:done|steps?|iter(?:ation)?|denoise|sampl(?:e|ing))\s*[:=]?\s*(\d+)\s*\/\s*(\d+)\b/i) ??
+      line.match(/(\d+)\s*\/\s*(\d+)\s*(?:steps?|it\b|[█▓▒░])/i)
+    if (match && +match[2] === steps && +match[1] <= steps && +match[1] > reported) {
+      if (hud) log(line.slice(0, 2000) + '\n')
+      reported = +match[1]
+      ctx.video?.({ step: reported, totalSteps: steps })
+      stage(0.16 + (0.73 * (reported - 1)) / steps, 'H3 采样 · ' + reported + ' / ' + steps)
+    } else if (/\bdecode\b|ViT3DDecoder/i.test(line)) stage(0.91, '解码视频与声音')
+    else if (/^stages prompt_ms=|^clip i=|^saved /i.test(line)) stage(0.95, '写入视频')
+    else if (/^dit_stream resident=|^sampling\b/i.test(line)) stage(0.16, 'H3 采样')
+    else if (/^text_encoder|^text_weights|^cache prompt=|\bencode\b/i.test(line))
+      stage(0.1, '编码提示词与参考素材')
+  }
+  return (chunk: string) => {
+    const parts = (tail + chunk).split(/\r|\n|\x1b\[(?:0|2)?K/g)
+    tail = parts.pop()!.slice(-8192)
+    parts.forEach(parse)
+  }
+}

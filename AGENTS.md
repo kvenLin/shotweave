@@ -6,7 +6,7 @@
 
 开发用 Node.js 22.19+ 和 npm。修改后执行 `npm run check`、`npm run build`、`npm test`。测试服务使用独立 SHOTWEAVE_HOME 与 SHOTWEAVE_PORT。真实推理前确认 GPU 空闲且没有其他用户任务。避免把用户工作目录作为测试目录。
 
-新增工具时在 studio/contracts.ts 标注权限，在 studio/actions.ts 做服务端校验。UI 专用操作禁止加入 MCP 工具表。视频、安装、超分和导出进入本机串行队列，导出先做人工审核检查。
+新增工具时在 studio/contracts.ts 标注权限，在 studio/actions.ts 做服务端校验。UI 专用操作禁止加入 MCP 工具表。视频、安装、超分和导出进入本机串行队列，导出先做人工审核检查。所有 H3 试拍和补拍从 generate_shot 入队，禁止在镜织外自行启动推理再导入。视频权重与尺寸统一由 studio/video.ts 解析，保留用户预算并在 list_jobs 和浏览器队列中回报实际路径。
 
 新增或改变工具行为时同步检查 plugins/shotweave/tool-policy.json。只读标记必须与实际行为一致。安装和导出始终单独确认。只允许用户明确选择后由安装端写入镜织专属的 Codex 授权配置。工作台和 MCP 服务不得自行授权。
 

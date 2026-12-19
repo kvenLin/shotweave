@@ -1,3 +1,4 @@
+import { qualities } from './video'
 import { z } from 'zod'
 import { presets, ratios, scopes, type Scope } from './types'
 const set = (arr: readonly string[]) => z.enum(arr as [string, ...string[]])
@@ -36,7 +37,18 @@ const binding = z
 const target = z.enum(['first', 'last', 'reference'])
 const advice = z.enum(['keep', 'redo', 'optional'])
 const message = z.string().trim().min(1).max(2400)
-export const profile = set(['ref', 'fl', 'nv', 'int8', 'sr', 'ffmpeg', 'cuda128', 'cuda134'])
+export const profile = set([
+  'ref',
+  'ref_nv',
+  'ref_int8',
+  'fl',
+  'nv',
+  'int8',
+  'sr',
+  'ffmpeg',
+  'cuda128',
+  'cuda134',
+])
 export const inputs = z
   .object({
     title,
@@ -51,7 +63,9 @@ export const inputs = z
     seed: z.number().int().min(0).max(4294967295),
     steps: z.number().int().min(1).max(50),
     mode: set(['text', 'frames', 'reference']),
-    model: set(['auto', 'fl', 'nv', 'int8']),
+    model: set(['auto', 'fl', 'nv', 'int8']).describe(
+      '按镜头模式选择权重家族。auto 跟随工作台，fl 为 INT4，nv 为 NVFP4，int8 为 INT8。多参考使用 Ref2VA。',
+    ),
     refs: z.array(key).max(9),
     roles: z.array(role).max(20).describe('出镜角色名，含无台词的人物。用于查找已确认定妆照。'),
     binding: binding.describe('首帧、尾帧、其余图片或视频、逐角色音色。空位用空字符串。与 refs 互斥。'),
@@ -91,6 +105,7 @@ export const tools = {
           'cast',
           'global_cast',
           'images',
+          'queue',
         ])
         .optional(),
       shot: key.optional(),
@@ -268,8 +283,13 @@ export const tools = {
   ),
   inspect_prompt: tool(
     'read',
-    '查看拼装后的 H3 提示词、经验与警告。',
-    z.object({ ...sid, image: z.boolean().default(false), target: target.optional() }),
+    '核对 H3 原文、素材、选定权重、尺寸、预算与警告。quality 与 generate_shot 保持一致。',
+    z.object({
+      ...sid,
+      image: z.boolean().default(false),
+      target: target.optional(),
+      quality: set(qualities).optional(),
+    }),
   ),
   assess_shots: tool(
     'read',
@@ -394,12 +414,12 @@ export const tools = {
   ),
   generate_shot: tool(
     'generate',
-    '将 H3 原声视频或 Real-ESRGAN 加入本地串行队列。图片请走 request_image 与 claim_image_task。',
+    '所有 H3 视频含重拍、多参考 NVFP4 和超分均通过此工具入队。逐镜提交后用 list_jobs 跟踪，禁止另起外部脚本代跑。图片请走 request_image 与 claim_image_task。',
     z.object({
       ...sid,
       kind: set(['video', 'enhance']),
       expectedPrompt: text.optional().describe('视频提交前核对 inspect_prompt 的原文，变更时拒绝提交'),
-      quality: set(['draft', 'standard', 'large']).default('standard'),
+      quality: set(qualities).default('standard').describe('wide 为横版 1536×864 或竖版 864×1536。'),
       strength: z.number().min(0.05).max(1).default(0.45),
     }),
   ),
@@ -414,7 +434,11 @@ export const tools = {
       volume: level.optional(),
     }),
   ),
-  list_jobs: tool('read', '读取队列状态与结果 ID。', z.object({ job: key.optional() })),
+  list_jobs: tool(
+    'read',
+    '查询镜织统一队列，返回进度、阶段、视频权重、路径、预算、可用的采样步数、显卡负载与结果 ID。includeImages 同时列出等待领取和制作中的客户端图片任务。',
+    z.object({ job: key.optional(), includeImages: z.boolean().optional() }),
+  ),
   cancel_job: tool('generate', '取消本连接有权控制的生成任务。', z.object({ job: key })),
   export_film: tool(
     'export',
@@ -455,6 +479,7 @@ export const configSchema = z
 export const rightsSchema = z.array(set(scopes)).max(5)
 export type ToolName = keyof typeof tools
 export const uiOnly = {
+  retry_job: z.object({ job: key }),
   save_characters: z.object({ ...lib, cast: z.array(humanCast).max(80), apply: z.boolean().default(false) }),
   publish_global: z.object(transfer),
   manage_asset: z.object({

@@ -83,7 +83,28 @@ function App() {
   }, [])
   useEffect(() => {
     refresh()
+    // Keep the full snapshot for edits and reconnection. Live ticks only replace active jobs.
     const loop = setInterval(refresh, 2400)
+    const events = new EventSource('/queue-events')
+    let previous = ''
+    events.onmessage = (event) => {
+      const live: State['jobs'] = JSON.parse(event.data)
+      const keys = live.map((j) => j.id).join(',')
+      if (previous !== keys) {
+        previous = keys
+        void refresh()
+        return
+      }
+      if (live.length)
+        set((prev) =>
+          prev
+            ? {
+                ...prev,
+                jobs: [...live, ...prev.jobs.filter((j) => j.state !== 'running' && j.state !== 'queued')],
+              }
+            : prev,
+        )
+    }
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         show('')
@@ -92,6 +113,7 @@ function App() {
     }
     window.addEventListener('keydown', key)
     return () => {
+      events.close()
       clearInterval(loop)
       window.removeEventListener('keydown', key)
     }
@@ -100,7 +122,12 @@ function App() {
   const entry = useRef(new URLSearchParams(location.search))
   useEffect(() => {
     const key = entry.current.get('page') || ''
-    const library = { assets: '素材库', cast: '角色音色', global_cast: '全局角色' } as const
+    const library = {
+      assets: '素材库',
+      cast: '角色音色',
+      global_cast: '全局角色',
+      queue: '任务队列',
+    } as const
     const target = Object.hasOwn(library, key) ? library[key as keyof typeof library] : undefined
     if (!p) {
       if (state && target) show(target)
@@ -142,6 +169,7 @@ function App() {
     open(id)
     show('素材详情')
   }
+  const running = state.jobs.find((j) => j.state === 'running')
   const count =
     state.jobs.filter((j) => ['queued', 'running'].includes(j.state)).length +
     (p ? activeImageTasks(p).length : 0)
@@ -243,11 +271,11 @@ function App() {
             <button
               data-hint="任务队列"
               aria-label="任务队列"
-              className="icon"
+              className={running ? 'live-queue' : 'icon'}
               onClick={() => show('任务队列')}
             >
               <ListVideo />
-              {count > 0 && <b>{count}</b>}
+              {running ? <span>{Math.round(100 * running.progress)}%</span> : count > 0 && <b>{count}</b>}
             </button>
             <button data-hint="设置" aria-label="设置" className="icon" onClick={() => show('环境中心')}>
               <Settings2 />

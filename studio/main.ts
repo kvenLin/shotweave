@@ -35,7 +35,7 @@ import { imageInstructions } from './images'
 import { tools } from './contracts'
 import policy from '../plugins/shotweave/tool-policy.json'
 import { types } from './media'
-import { recover, pending } from './queue'
+import { recover, pending, queueView, listeners } from './queue'
 import { filmFile, importFilm, filmThumb } from './films'
 import directorGuide from '../skills/shotweave-director/SKILL.md'
 import { levels } from './levels'
@@ -88,6 +88,31 @@ function stream(req: IncomingMessage, res: ServerResponse, file: string) {
     f.pipe(res)
   }
 }
+const endStreams = new Set<() => void>()
+function queueStream(res: ServerResponse) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
+  let timer: NodeJS.Timeout | undefined
+  const flush = () => {
+    timer = undefined
+    if (!res.writableNeedDrain) res.write('data: ' + JSON.stringify(queueView(jobs, 0)) + '\n\n')
+  }
+  const send = () => {
+    if (!timer) timer = setTimeout(flush, 100)
+  }
+  const close = () => res.end()
+  const pulse = setInterval(() => {
+    if (jobs.some((j) => j.state === 'running')) send()
+  }, 1000)
+  listeners.add(send)
+  endStreams.add(close)
+  res.once('close', () => {
+    listeners.delete(send)
+    endStreams.delete(close)
+    clearInterval(pulse)
+    clearTimeout(timer)
+  })
+  flush()
+}
 async function handler(req: IncomingMessage, res: ServerResponse, token: string, server: http.Server) {
   const { host, origin: url } = studioAddress
   res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -114,11 +139,13 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
     retiring = true
     res.setHeader('Connection', 'close')
     json(res, { ready: true })
+    for (const close of endStreams) close()
     server.close()
     return
   }
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (route === '/ping') return json(res, { app: 'shotweave', pid: process.pid, version, busy: busy() })
+    if (route === '/queue-events' && req.method === 'GET') return queueStream(res)
     if (route === '/state') return json(res, { ...state(), release: version })
     const film = /^\/film\/([\w-]+)\/([\w-]+)$/.exec(route)
     if (film) return stream(req, res, (q.has('thumb') ? filmThumb : filmFile)(findProject(film[1]), film[2]))
@@ -226,7 +253,7 @@ async function mcp() {
       instructions:
         '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
-        ' 回复意见用 respond_to_note。不得自行审核。\n' +
+        ' 所有视频（包括多参考 NVFP4）与超分用 generate_shot 入队，禁止用外部 CLI 或 Tela 绕过队列。list_jobs 跟踪，open_studio(page=queue) 查看进度。回复意见用 respond_to_note。不得自行审核。\n' +
         directorGuide,
     },
   )

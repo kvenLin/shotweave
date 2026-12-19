@@ -1,0 +1,54 @@
+import type { Config, Shot } from './types'
+
+// Persist the precision separately from the family. "fl" is the original INT4 setting.
+export const precisions = { fl: 'INT4', nv: 'NVFP4', int8: 'INT8' } as const
+export type Precision = keyof typeof precisions
+export const videoProfiles = {
+  fl: { single: 'fl', reference: 'ref', quant: 'w4a8' },
+  nv: { single: 'nv', reference: 'ref_nv', quant: 'nvfp4' },
+  int8: { single: 'int8', reference: 'ref_int8', quant: 'int8' },
+} as const
+export function videoModel(mode: Shot['mode'], model: string, config: Pick<Config, 'profile'>) {
+  const key = model === 'auto' ? config.profile : model
+  if (!Object.hasOwn(videoProfiles, key)) throw Error('未知视频权重，请重新选择')
+  const ref = mode === 'reference'
+  const row = videoProfiles[key as Precision]
+  return {
+    selected: ref ? row.reference : row.single,
+    quant: row.quant,
+    model: (ref ? 'Ref2VA ' : 'FL2VA ') + precisions[key as Precision],
+  }
+}
+
+const sizes: Record<string, string[]> = {
+  '9:16': ['288x512', '704x1248', '1088x1920', '864x1536'],
+  '16:9': ['512x288', '1248x704', '1920x1088', '1536x864'],
+  '4:3': ['512x384', '1024x768', '1440x1088'],
+  '3:4': ['384x512', '768x1024', '1088x1440'],
+  '1:1': ['416x416', '864x864', '1088x1088'],
+}
+export const qualities = ['draft', 'standard', 'large', 'wide'] as const
+export function videoSize(ratio: string, quality: string) {
+  const size = sizes[ratio]?.[qualities.findIndex((k) => k === quality)]
+  if (!size) throw Error('当前画幅不支持该尺寸，864 级仅用于 16:9 或 9:16')
+  return size
+}
+export type VideoInfo = ReturnType<typeof videoModel> & {
+  size: string
+  budget: string
+  engine: Config['engine']
+  checkpoint: string
+  seed: number
+  steps: number
+  seconds: number
+  mode: Shot['mode']
+  quality: string
+  routeReason?: string
+  route?: 'cli' | 'mcp'
+  batch?: string
+  workflow?: string
+  lora?: string
+  step?: number
+  totalSteps?: number
+  sampleSeconds?: number
+}

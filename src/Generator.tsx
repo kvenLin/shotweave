@@ -45,7 +45,7 @@ export function Prompt() {
             text={
               '使用 shotweave MCP，读取项目 ' +
               p.id +
-              ' 的 get_project、pending_work 和 get_direction，按导演手册完善剧本和分镜。用 edit_shot 写入每镜忠实的英文动作 english、中文对白和建议时长，保留已有素材。先给我看剧本。获准拍摄后，试听并核对音色、检查 inspect_prompt，生成后逐条看画面、听原声并用 record_take_review 记录建议。未经明确要求不导出。'
+              ' 的 get_project、pending_work 和 get_direction，按导演手册完善剧本和分镜。用 edit_shot 写入每镜忠实的英文动作 english、中文对白和建议时长，保留已有素材。先给我看剧本。获准拍摄后，试听并核对音色、检查 inspect_prompt 中的权重、预算和提示词。视频和超分只用镜织 generate_shot 排队，用 list_jobs 跟踪，生成后逐条看画面、听原声并用 record_take_review 记录建议。未经明确要求不导出。'
             }
           />
         </>

@@ -60,11 +60,12 @@ import {
 import { setTimeout as wait } from 'node:timers/promises'
 import { assess, context, stillPlan } from './assessment'
 import { diagnostics, plan } from './environment'
-import { bridgeInfo } from './tela'
+import { videoModel } from './video'
+import { bridgeInfo, videoInfo } from './tela'
 import { ingest, still, listen } from './media'
 import { reference, selected, transition } from './transition'
 import { library, filmFile } from './films'
-import { enqueue, choose, taskView, pending, cancel, pump, addMedia } from './queue'
+import { enqueue, choose, queueView, retry, pending, cancel, pump, addMedia } from './queue'
 import { studioAddress } from './lifecycle'
 
 export function desktop(program: string, args: string[]) {
@@ -101,7 +102,7 @@ export function state() {
     project: projects.get(prefs.active) || null,
     config: cfg,
     guide,
-    jobs: jobs.slice(0, 120).map(taskView),
+    jobs: queueView(),
     audit: audit.slice(0, 80),
   }
 }
@@ -395,6 +396,9 @@ export async function invoke(
         bridge: await bridgeInfo(),
         engine: cfg.engine,
         profile: cfg.profile,
+        budget: cfg.budget,
+        paused: cfg.paused,
+        referenceProfile: videoModel('reference', 'auto', cfg).selected,
         allowSetup: cfg.allowSetup,
       }
     case 'setup_plan':
@@ -408,17 +412,38 @@ export async function invoke(
         activeOnly: cfg.activeOnly,
         casting: activeCasting(),
       }
-    case 'list_jobs':
-      return jobs
-        .filter(
+    case 'retry_job':
+      return { job: retry(a.job) }
+    case 'list_jobs': {
+      const allowed = agent ? new Set(summaries(true).map((p) => p.id)) : null
+      const local = queueView(
+        jobs.filter(
           (j) =>
-            (!a.job || j.id === a.job) &&
-            (!agent ||
-              summaries(true).some((p) => p.id === j.project) ||
-              (!j.project && j.actor === 'agent')),
+            (!a.job || j.id === a.job || pending(j)) &&
+            (!agent || allowed?.has(j.project) || (!j.project && j.actor === 'agent')),
+        ),
+        60,
+      ).filter((j) => !a.job || j.id === a.job)
+      if (!a.includeImages) return local
+      // Client-rendered images use claim leases, never a GPU queue slot or a made-up percentage.
+      const images = [...projects.values()]
+        .filter((p) => !allowed || allowed.has(p.id))
+        .flatMap((p) =>
+          activeImageTasks(p)
+            .filter((task) => !a.job || task.id === a.job)
+            .map((task) => ({
+              id: task.id,
+              project: p.id,
+              shot: task.shot,
+              action: 'image',
+              target: task.target,
+              state: availableImageTask(task) ? 'pending' : 'claimed',
+              provider: task.provider,
+              updated: task.updated,
+            })),
         )
-        .slice(0, 60)
-        .map(taskView)
+      return [...local, ...images]
+    }
     case 'cancel_job': {
       const j = jobs.find((x) => x.id === a.job)
       guard(j, '任务不存在')
@@ -899,6 +924,7 @@ export async function invoke(
         ? { ...stillPlan(p, s, a.target), imageInstructions }
         : {
             ...compose(p, s),
+            video: videoInfo(p, s, a.quality),
             guide,
             refs: s.refs,
             cast: castFor(p, s),

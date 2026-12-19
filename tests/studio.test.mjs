@@ -413,7 +413,12 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       await assert.rejects(ai('set_cast', { project, cast: [] }), /确认/)
       await assert.rejects(ai('set_cast', { project, cast: [{ ...role, audio: '' }] }), /确认/)
       const { task } = await post('request_changes', { ...ref, area: 'first', body: '改为侧面' })
+      const status = () => ai('list_jobs', { job: task, includeImages: true })
+      assert.equal((await status())[0].state, 'pending')
       const c = await ai('claim_image_task', { project, task })
+      const [claimed] = await status()
+      assert.equal(claimed.state, 'claimed')
+      assert.ok(!('leaseHash' in claimed) && !('progress' in claimed))
       assert.equal(c.refs[0].id, portrait)
       assert.equal(c.cast[0].voice.id, audio)
       assert(fs.existsSync(c.refs[0].path))
@@ -447,6 +452,36 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       assert.deepEqual(
         prompt.direction.voices.map((v) => [v.role, v.sent, v.slot]),
         [['甲', audio, 1]],
+      )
+      await t.test(
+        'Multi-reference NVFP4 preserves the prompt, picture order, voice and configured budget',
+        async () => {
+          await post('config', { profile: 'nv', budget: '16gb', paused: true })
+          const { video, refs } = await ai('inspect_prompt', { ...ref, quality: 'wide' })
+          assert.equal(video.selected, 'ref_nv')
+          assert.equal(video.size, '864x1536')
+          assert.equal(video.budget, '16gb')
+          assert.deepEqual(refs, [first, portrait, audio])
+          const { job } = await ai('generate_shot', {
+            ...ref,
+            kind: 'video',
+            quality: 'wide',
+            expectedPrompt: prompt.prompt,
+          })
+          const [queued] = await ai('list_jobs', { job })
+          assert.deepEqual(queued.video, video)
+          assert.equal(queued.state, 'queued')
+          const recipe = JSON.parse(fs.readFileSync(path.join(home, 'jobs.json'))).find(
+            (j) => j.id === job,
+          ).recipe
+          assert.equal(recipe.prompt, prompt.prompt)
+          assert.deepEqual(
+            recipe.refs.map((r) => r.kind),
+            ['image', 'image', 'audio'],
+          )
+          await ai('cancel_job', { job })
+          await post('config', { profile: cfg.profile, budget: cfg.budget, paused: cfg.paused })
+        },
       )
       await post('publish_global', { project, role: '甲' })
       await assert.rejects(ai('search_global_assets', { project }), /授权/)

@@ -87,6 +87,7 @@ export type Asset = {
     trimIn: number
     trimOut: number
   }
+  generation?: import('./video').VideoInfo
   recipe?: string
   target?: ImageTask['target']
   origin?: string
@@ -182,6 +183,14 @@ export type Job = {
   message: string
   progress: number
   actor: Actor
+  started?: string
+  video?: import('./video').VideoInfo
+  gpu?: { used: number; total: number; load: number }
+  download?: { bytes: number; total: number; rate: number }
+  elapsedSeconds?: number
+  etaSeconds?: number
+  position?: number
+  retryOf?: string
   recipe: any
   result?: string
 }

@@ -17,6 +17,7 @@ import { assess } from '../studio/assessment'
 import { presets, type Shot } from '../studio/types'
 import { useStudio, Field } from './ui'
 import { SentRefs, ShotRail, ShotHeader, NoteLink, Assessment } from './Board'
+import { videoModel, videoSize, precisions } from '../studio/video'
 import { ModeHint } from './Prepare'
 
 type Draft = {
@@ -37,8 +38,10 @@ function readDraft(s: Shot, rev: number): Draft {
 export function Production() {
   const { s, p, act, show, go, notify, ask, state } = useStudio()
   const [editing, set] = useState(() => drafts.get(s.id))
-  const [quality, select] = useState('standard'),
+  const [chosen, select] = useState('standard'),
     [posting, busy] = useState(false)
+  const wide = p.ratio === '16:9' || p.ratio === '9:16'
+  const quality = chosen === 'wide' && !wide ? 'standard' : chosen
   const params = editing || readDraft(s, p.rev)
   const { revision, ...values } = params
   const v = { ...s, ...values }
@@ -246,25 +249,25 @@ export function Production() {
           </div>
           <ModeHint mode={s.mode} />
           <Field name="模型">
-            <select
-              disabled={s.mode === 'reference'}
-              value={s.mode === 'reference' ? 'ref' : v.model}
-              onChange={(e) => update({ model: e.target.value })}
-            >
-              <option value="auto">跟随工作台</option>
-              <option disabled value="ref">
-                Ref2VA INT4
-              </option>
-              <option value="fl">FL2VA INT4</option>
-              <option value="nv">FL2VA NVFP4</option>
-              <option value="int8">FL2VA INT8</option>
+            <select value={v.model} onChange={(e) => update({ model: e.target.value })}>
+              <option value="auto">跟随工作台 · {videoModel(s.mode, 'auto', state.config).model}</option>
+              {Object.keys(precisions).map((key) => (
+                <option key={key} value={key}>
+                  {videoModel(s.mode, key, state.config).model}
+                </option>
+              ))}
             </select>
           </Field>
+          <small>
+            {videoSize(p.ratio, quality).replace('x', ' × ')}　·　预算 {state.config.budget.toUpperCase()}
+            　·　{state.config.engine === 'auto' ? '自动调度' : 'Tela ' + state.config.engine.toUpperCase()}
+          </small>
           <div className="two">
             <Field name="清晰度">
               <select value={quality} onChange={(e) => select(e.target.value)}>
                 <option value="draft">低成本试拍</option>
                 <option value="standard">标准 · 720 级</option>
+                {wide && <option value="wide">精确画幅 · 864 级</option>}
                 <option value="large">高清 · 1080 级</option>
               </select>
             </Field>
@@ -307,7 +310,13 @@ export function Production() {
             onClick={generate}
           >
             <Clapperboard />
-            {active ? '队列中' : changed ? '保存并生成视频' : '生成视频'}
+            {active
+              ? active.state === 'running'
+                ? '生成中 ' + Math.round(active.progress * 100) + '%'
+                : '排队中 · ' + active.position
+              : changed
+                ? '保存并生成视频'
+                : '生成视频'}
           </button>
         </footer>
       </aside>
