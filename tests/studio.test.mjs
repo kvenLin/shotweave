@@ -275,14 +275,67 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     )
     await assert.rejects(ai('generate_shot', submit), /排队/)
     for (const job of group.jobs) await ai('cancel_job', { job })
-    for (const profile of ['relay', 'seedvr', 'control', 'refvsr', 'decoder']) {
+    for (const profile of ['relay', 'seedvr', 'control', 'refvsr', 'decoder', 'selflift']) {
       const plan = await ai('setup_plan', { profile })
       assert.ok(plan.items.length)
       if (['control', 'refvsr'].includes(profile))
         assert.equal(plan.items.filter((i) => i.id === 'ref_int8').length, 1)
+      if (profile === 'selflift') {
+        const item = plan.items.find((i) => i.id === profile)
+        assert.equal(item.size, 690592992)
+        assert.match(item.sha256, /^[a-f0-9]{64}$/)
+        assert.equal(path.basename(path.dirname(item.location)), 'latent_upscale_models')
+      }
       await assert.rejects(ai('install_profile', { profile }), /confirm/)
     }
   })
+  await t.test(
+    'MCP split preview follows shot tuning, refuses incompatible modes or missing weights and restores single sampling',
+    async () => {
+      const ref = { project, shot }
+      const shotBefore = (await ai('get_project', { project })).shots.find((v) => v.id === shot)
+      const {
+        config: { models },
+      } = await (await fetch(base + '/state')).json()
+      await post('config', { models: path.join(home, 'empty-models') })
+      const set = (split) =>
+        ai('edit_shot', { ...ref, values: { mode: 'text', model: 'nv', tuning: { preset: 'turbo', split } } })
+      await set('single')
+      const { prompt, video } = await ai('inspect_prompt', { ...ref, quality: 'large' })
+      assert.equal(video.split, undefined)
+      for (const split of ['7+1', '6+2']) {
+        await set(split)
+        const result = await ai('inspect_prompt', { ...ref, quality: 'large' })
+        assert.equal(result.prompt, prompt)
+        assert.equal(result.video.split.mode, split)
+        assert.equal(result.video.split.firstSize, '544x960')
+        assert.equal(result.video.split.finalSize, '1088x1920')
+        assert.equal(result.video.size, video.size)
+        assert.equal(result.video.steps, 8)
+        assert.match(result.video.split.upscaler, /3d_conv_v1_bf16/)
+        await assert.rejects(
+          ai('generate_shot', {
+            ...ref,
+            kind: 'video',
+            quality: 'large',
+            expectedPrompt: prompt,
+            revision: result.revision,
+          }),
+          /selflift/,
+        )
+        await assert.rejects(ai('inspect_prompt', { ...ref, continuity: { mode: 'long' } }), /单采/)
+      }
+      await set('5+1')
+      await assert.rejects(ai('inspect_prompt', ref), /8 步/)
+      await assert.rejects(set('5+3'))
+      await post('config', { models })
+      await ai('edit_shot', {
+        ...ref,
+        values: { mode: shotBefore.mode, model: shotBefore.model, tuning: shotBefore.tuning ?? {} },
+      })
+      assert.equal((await ai('inspect_prompt', ref)).video.split, undefined)
+    },
+  )
   await t.test('Agent permissions, model manifest and paused queue', async () => {
     await post('rights', { project, rights: ['read'] })
     await assert.rejects(ai('edit_shot', { project, shot, values: { title: '新镜头' } }), /授权/)

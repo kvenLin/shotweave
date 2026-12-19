@@ -33,7 +33,8 @@ import {
   Check,
   AudioLines,
 } from 'lucide-react'
-import { asset, tc, frame, duration, type Shot } from '../studio/types'
+import { asset, tc, frame, duration, type Shot, type Asset } from '../studio/types'
+import { samplingLabel } from '../studio/video'
 import { useStudio, media, pad, num, ReviewBar, UploadButton, Add, Badge, Empty } from './ui'
 import { Generator } from './Generator'
 import { Compare } from './Compare'
@@ -119,6 +120,13 @@ function TransitionReview({ pause }: { pause: () => void }) {
   )
 }
 
+function versionNote(a: Asset) {
+  if (a.repair) return '· 修复'
+  if (a.generation?.continuity) return a.generation.continuity.mode === 'extend' ? '· 续拍' : '· 长镜'
+  if (a.generation?.pose) return '· 重绘'
+  if (a.parent) return '· 超分'
+  return a.generation ? '· ' + (a.generation.split?.mode ?? '单采') : ''
+}
 function Inspector({
   video,
   seek,
@@ -192,16 +200,7 @@ function Inspector({
                     >
                       <img src={media(p, id, true)} />
                       <span>
-                        V{pad(s.takes.length - i)}{' '}
-                        {a.repair
-                          ? '· 修复'
-                          : a.generation?.continuity?.mode === 'extend'
-                            ? '· 续拍'
-                            : a.generation?.continuity
-                              ? '· 长镜'
-                              : a.parent
-                                ? '· 超分'
-                                : ''}
+                        V{pad(s.takes.length - i)} {versionNote(a)}
                       </span>
                       {id === s.take && <Check />}
                     </button>
@@ -219,6 +218,7 @@ function Inspector({
                 .map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}　{a.width}×{a.height}
+                    {a.generation && ' · ' + samplingLabel(a.generation)}
                   </option>
                 ))}
             </select>

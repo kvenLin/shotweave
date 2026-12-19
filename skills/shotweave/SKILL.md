@@ -61,6 +61,9 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 - 所有 H3 试拍、补拍、批量生成与超分都通过镜织 `generate_shot` 入队。默认通过镜织独立引擎运行，外部桥接仅用于用户显式选择的兼容模式。不要另起外部脚本、直接提交 Tela 或用 attach_media 冒充队列结果。已存在的原片可以按用户要求导入。
 - 生成前用 `inspect_prompt` 核对 video 与原文，提交时传同一 quality 和 expectedPrompt。用户要求精确 16:9 或 9:16 时可用 wide。保存每个 job，用 `list_jobs` 报告阶段、实际路径、采样步数和结果。需要一起查看未完成的图片时加 includeImages=true。用户要看进度时用 `open_studio` 传 page=queue。中断时先查对应批次和项目候选，禁止重复投递。
 
+- 切换单采和双采时用 `edit_shot` 合并原 `values.tuning`，只改 `split`。省略或 `single` 表示单采。Turbo 8 步可用 `7+1`、`6+2`，Pika 6 步用 `5+1`、`4+2`。先查 `setup_plan({profile:"selflift"})`，缺少权重须经授权安装。不要把参考超分权重当成双采权重。长镜头、续拍、局部重绘和强制外部桥接使用单采，有冲突先说明。
+- `quality` 指最终尺寸。比较时固定提示词、参考顺序、主模型、采样器、解码器、帧数和种子。每次重新 `inspect_prompt` 核对 `video.steps` 和 `video.split`，上条任务回填后再调下一档。不要用多种子批次代替采样对照。按 `list_jobs` 记录耗时、峰值和两段尺寸，分别核对原片与原声。对比结论注明镜头、硬件和重复次数。
+
 ## 每次创作先匹配角色
 
 1. 新会话先用 `list_projects` 或 `open_studio`。查看当前项目后读 `get_cast`、`pending_work` 的 `casting`。这些入口会实时提供全局库可用状态、授权范围内的角色索引、按剧本匹配的结果与缺项。不要把上一个项目的 ID、旧授权或本机目录当作本项目可用的素材。

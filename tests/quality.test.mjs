@@ -4,7 +4,7 @@ import { build } from 'esbuild'
 const { outputFiles } = await build({
   stdin: {
     contents:
-      "export * from './studio/quality'; export {newShot} from './studio/types'; export {compose} from './studio/prompts';export {telaProgress} from './studio/progress'",
+      "export * from './studio/quality'; export * from './studio/video'; export {newShot} from './studio/types'; export {compose} from './studio/prompts';export {telaProgress} from './studio/progress'",
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -13,9 +13,60 @@ const { outputFiles } = await build({
   loader: { '.md': 'text' },
   write: false,
 })
-const { framesFor, sampling, controlPlan, compose, newShot, telaProgress } = await import(
-  'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
-)
+const {
+  framesFor,
+  sampling,
+  controlPlan,
+  compose,
+  newShot,
+  telaProgress,
+  splitPlan,
+  splitBlock,
+  videoSize,
+  qualities,
+} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+test('Single pass remains the default. Split schedules preserve the chosen output dimensions and step budget', () => {
+  assert.equal(splitPlan(undefined, 8, '1920x1088'), undefined)
+  assert.equal(splitPlan('single', 6, '512x288'), undefined)
+  assert.deepEqual(splitPlan('7+1', 8, '1920x1088'), {
+    mode: '7+1',
+    firstSize: '960x544',
+    finalSize: '1920x1088',
+    firstSteps: 7,
+    secondSteps: 1,
+  })
+  for (const ratio of ['16:9', '9:16', '4:3', '3:4', '1:1', '2.39:1'])
+    for (const quality of qualities) {
+      if (quality === 'wide' && !['16:9', '9:16'].includes(ratio)) continue
+      const size = videoSize(ratio, quality)
+      for (const [mode, n] of [
+        ['6+2', 8],
+        ['4+2', 6],
+        ['5+1', 6],
+        ['24+1', 25],
+      ]) {
+        const p = splitPlan(mode, n, size)
+        assert.equal(p.finalSize, size)
+        assert.equal(p.firstSteps + p.secondSteps, n)
+        p.firstSize
+          .split('x')
+          .map(Number)
+          .forEach((d, i) => {
+            const target = Number(size.split('x')[i])
+            assert.ok(d % 32 === 0 && d < target && d * 2 >= target)
+          })
+      }
+    }
+})
+test('Incompatible split settings fail explicitly before sampling', () => {
+  for (const mode of ['5+3', '4+2', '7+1:size=2048x2048', '0+8', '8', ''])
+    assert.throws(() => splitPlan(mode, 8, '512x288'), /双采/)
+  assert.throws(() => splitPlan('7+1', 6, '512x288'), /6 步/)
+  assert.match(splitBlock('mcp', false), /引擎/)
+  assert.match(splitBlock('cli', true), /续拍/)
+  assert.match(splitBlock('auto', false, true), /重绘/)
+  assert.equal(splitBlock('managed', false), '')
+})
 const assets = ['a', 'b', 'c']
   .map((id) => ({ id, kind: 'image' }))
   .concat([
@@ -96,6 +147,43 @@ test('Invalid pose, conflicting controls, duplicate/out-of-range times and stale
     }),
   )
   assert.throws(() => check({ cues: [{ frame: 3, english: ' ' }] }))
+})
+test('Tela split HUD advances into target resolution without restarting cumulative steps', () => {
+  for (const mode of ['7+1', '6+2']) {
+    const split = { ...splitPlan(mode, 8, '1920x1088'), upscaler: 'test' }
+    const steps = [],
+      messages = []
+    const parse = telaProgress(
+      { report: (pct, msg) => messages.push({ pct, msg }), video: (v) => steps.push(v.step) },
+      8,
+      () => {},
+      false,
+      split,
+    )
+    parse('step 1/8\rstep ' + split.firstSteps + '/8\rstep ' + (split.firstSteps + 1) + '/')
+    parse('8\rstep 8/8\rstep 7/8\rdecode video\n')
+    assert.match(messages[1].msg, /960x544/)
+    assert.match(messages[2].msg, /1920x1088 · 1/)
+    assert.equal(steps.at(-1), 8)
+    assert.equal(steps.length, split.secondSteps + 2)
+    assert.ok(messages.every((v, i) => !i || v.pct > messages[i - 1].pct))
+  }
+})
+test('Second-stage restart in Tela 0.5.25 is shown as cumulative progress', () => {
+  for (const mode of ['7+1', '6+2']) {
+    const split = splitPlan(mode, 8, '1920x1088')
+    const steps = []
+    const progress = telaProgress(
+      { report() {}, video: (v) => steps.push(v.step) },
+      8,
+      () => {},
+      false,
+      split,
+    )
+    progress('step ' + split.firstSteps + '/8\nstep 1/' + split.secondSteps + '\n')
+    progress('done ' + split.secondSteps + '/' + split.secondSteps + '\n')
+    assert.deepEqual(steps, mode === '7+1' ? [7, 8] : [6, 7, 8])
+  }
 })
 test('Engine peak is reported even across pipe boundaries', () => {
   const changes = []

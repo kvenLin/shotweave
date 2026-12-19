@@ -9,6 +9,7 @@ export type State = {
   projects: Pick<Project, 'id' | 'title' | 'ratio'>[]
   project: Project | null
   config: Config
+  selfliftReady: boolean
   guide: string[][]
   audit: Entry[]
   jobs: Job[]
@@ -25,6 +26,7 @@ export type Panel =
   | '生图任务'
   | '新建项目'
   | '环境中心'
+  | '双采权重'
   | '工作目录'
   | 'AI 接入'
   | '任务队列'

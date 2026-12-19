@@ -191,7 +191,8 @@ export function queueView(source: Job[] = jobs, history = 120) {
       else if (j.video && j.progress < 0.91 && j.elapsedSeconds) {
         if (j.video.route === 'mcp' && j.progress > 0.16)
           j.etaSeconds = Math.ceil((j.elapsedSeconds * (1 - j.progress)) / j.progress)
-        else if (j.video.sampleSeconds && j.video.step && j.video.step >= 3) {
+        // The first pass cannot predict the cost of a full-size step.
+        else if (!j.video.split && j.video.sampleSeconds && j.video.step && j.video.step >= 3) {
           const since = (Date.now() - Date.parse(j.updated)) / 1000
           const left =
             ((j.video.totalSteps ?? j.video.steps) - j.video.step + 1) * j.video.sampleSeconds - since
@@ -353,7 +354,7 @@ export async function pump() {
             guard(shot && shot.take === j.enhancement.take, '超分来源已切换，请重新提交')
             enhancementPlan(project, shot, j.enhancement)
           }
-          if (j.batch || j.recipe.framePlan?.control || j.recipe.framePlan?.csv) {
+          if (j.batch || j.recipe.split || j.recipe.framePlan?.control || j.recipe.framePlan?.csv) {
             const shot = project.shots.find((v) => v.id === j.shot)
             guard(
               shot && assess(project, shot).fingerprint === j.recipe.fingerprint,

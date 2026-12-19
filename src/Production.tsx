@@ -19,7 +19,7 @@ import { presets, type Shot } from '../studio/types'
 import { useStudio, Field } from './ui'
 import { SentRefs, ShotRail, ShotHeader, NoteLink, Assessment } from './Board'
 import { MotionStatus } from './Motion'
-import { videoModel, videoSize, precisions } from '../studio/video'
+import { videoModel, videoSize, precisions, splitPlan, splitBlock } from '../studio/video'
 import { ModeHint } from './Prepare'
 import { Quality } from './Quality'
 import { sampling } from '../studio/quality'
@@ -58,8 +58,13 @@ export function Production() {
   let resolved = v.steps,
     samplingError = ''
   const selected = videoModel(v.mode, v.model, state.config).selected
+  const size = videoSize(p.ratio, quality)
+  const blocked = splitBlock(state.config.engine, !!continuity)
+  let split: ReturnType<typeof splitPlan>
   try {
     resolved = sampling(v, selected).steps
+    split = splitPlan(v.tuning?.split, resolved, size)
+    if (split) samplingError = blocked || (state.selfliftReady ? '' : '生成前请在环境中心安装双采权重')
     if (v.tuning?.control && selected !== 'ref_int8') samplingError = '结构控制需切换本镜至 Ref2VA INT8'
   } catch (e) {
     samplingError = (e as Error).message
@@ -340,7 +345,7 @@ export function Production() {
             </select>
           </Field>
           <small>
-            {videoSize(p.ratio, quality).replace('x', ' × ')}　·　预算 {state.config.budget.toUpperCase()}
+            {size.replace('x', ' × ')}　·　预算 {state.config.budget.toUpperCase()}
             　·　
             {state.config.engine === 'managed'
               ? '本机 Tela ' + (state.config.engineVersion || '待安装')
@@ -390,6 +395,9 @@ export function Production() {
           </div>
           <Quality
             shot={v}
+            size={size}
+            blocked={blocked}
+            split={split}
             update={update}
             count={extending ? 1 : count}
             setCount={setCount}
@@ -409,7 +417,7 @@ export function Production() {
           </Field>
           <div className="line" />
           {(!extending || s.mode !== 'frames') && <SentRefs refs={report.sentRefs} />}
-          {!extending && <MotionStatus key={s.id} disablePose={changed || !!continuity} />}
+          {!extending && <MotionStatus key={s.id} disablePose={changed || !!continuity || !!split} />}
           <div className="line" />
           <Assessment />
         </div>

@@ -5,7 +5,7 @@ import type { Shot, Asset } from '../studio/types'
 import { asset } from '../studio/types'
 import type { Tuning } from '../studio/contracts'
 import { framesFor, presetNames, sampling, secondsOf, upscalers, type Upscaler } from '../studio/quality'
-import { videoModel } from '../studio/video'
+import { videoModel, type splitPlan } from '../studio/video'
 import './quality.css'
 
 const usable = (a: Asset) => !a.archived && a.review !== 'changes'
@@ -17,6 +17,9 @@ const choice = (a: Asset) => (
 
 export function Quality({
   shot,
+  size,
+  split,
+  blocked,
   update,
   count,
   setCount,
@@ -24,13 +27,16 @@ export function Quality({
   renderFrames,
 }: {
   shot: Shot
+  size: string
+  split: ReturnType<typeof splitPlan>
+  blocked: string
   update: (patch: Partial<Pick<Shot, 'tuning' | 'model'>>) => void
   count: number
   setCount: (n: number) => void
   locked: boolean
   renderFrames?: number
 }) {
-  const { p, state } = useStudio()
+  const { p, state, show } = useStudio()
   const t = shot.tuning ?? {}
   const { pins = [], cues = [], control } = t
   const ref = shot.mode === 'reference'
@@ -72,6 +78,9 @@ export function Quality({
       return null
     }
   })()
+  const method = t.split ?? 'single'
+  const steps = profile?.steps ?? 0
+  const modes = ['single', ...[1, 2].filter((n) => steps > n).map((n) => steps - n + '+' + n)]
   return (
     <div className="quality-box">
       <div className="two">
@@ -122,6 +131,45 @@ export function Quality({
           </select>
         </Field>
       </div>
+      <div className="sampling-options" role="group" aria-label="采样方式">
+        {modes.map((mode) => (
+          <button
+            type="button"
+            key={mode}
+            aria-pressed={method === mode}
+            disabled={mode !== 'single' && !!blocked}
+            onClick={() => set({ split: mode })}
+          >
+            {mode === 'single' ? '单采' : '双采 ' + mode}
+          </button>
+        ))}
+      </div>
+      {!modes.includes(method) ? (
+        <small className="split-warning">{method} 与当前步数不匹配，请重新选择。</small>
+      ) : blocked ? (
+        <small>{blocked}</small>
+      ) : split ? (
+        <>
+          <div className="split-stages">
+            <span>
+              {split.firstSize.replace('x', ' × ')} · {split.firstSteps} 步
+            </span>
+            <span aria-label="潜空间放大">→</span>
+            <span>
+              {split.finalSize.replace('x', ' × ')} · {split.secondSteps} 步
+            </span>
+          </div>
+          {state.selfliftReady ? (
+            <small>先确定动作，再放大潜空间，最后 {split.secondSteps} 步在目标尺寸细化。</small>
+          ) : (
+            <button type="button" onClick={() => show('双采权重')}>
+              前往环境中心安装双采权重 · 691 MB
+            </button>
+          )}
+        </>
+      ) : (
+        <small>全程按 {size.replace('x', ' × ')} 采样。双采把最后一两步留给目标尺寸。</small>
+      )}
       <div className="quality-readout">
         <strong>
           {frames} 帧 · {secondsOf(frames)} 秒

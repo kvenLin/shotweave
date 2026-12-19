@@ -24,6 +24,7 @@ export const profiles: Record<string, string[]> = {
   control: ['text', 'video', 'audio', 'enc', 'ref_int8', 'control'],
   refvsr: ['text', 'video', 'audio', 'enc', 'ref_int8', 'ref_adapter', 'ref_up'],
   decoder: ['enc'],
+  selflift: ['selflift'],
   pose: ['rtmpose'],
   ffmpeg: ['ffmpeg'],
   cuda128: ['cuda128'],
@@ -39,6 +40,7 @@ function destination(k: string) {
   const row = entry(k)
   if (isArchive(k)) return path.join(cfg.cache, 'archives', row.file)
   if (k === 'rtmpose') return path.join(cfg.models, 'pose', row.file)
+  if (k === 'selflift') return path.join(cfg.models, 'latent_upscale_models', path.basename(row.file))
   if (k === 'ref_adapter' || k === 'ref_up')
     return path.join(
       cfg.models,
@@ -176,7 +178,9 @@ async function installOne(k: string, ctx: Run) {
     const url = item.repo
       ? (cfg.mirror ? 'https://hf-mirror.com/' : 'https://huggingface.co/') +
         item.repo +
-        '/resolve/main/' +
+        '/resolve/' +
+        (item.revision ?? 'main') +
+        '/' +
         item.file
       : urls[k] + path.basename(file)
     await download(item, file, url, isArchive(k), ctx)

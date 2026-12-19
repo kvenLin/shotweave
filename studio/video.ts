@@ -35,12 +35,30 @@ export function videoSize(ratio: string, quality: string) {
   if (!size) throw Error('当前画幅不支持该尺寸，864 级仅用于 16:9 或 9:16')
   return size
 }
+export function splitBlock(engine: Config['engine'], continuous: boolean, pose = false) {
+  if (engine === 'mcp') return '双采需要镜织独立引擎或本机 CLI，请调整生成引擎'
+  if (continuous || pose) return '长镜头、续拍和局部重绘仅支持单采'
+  return ''
+}
+// Tela lifts latents once. Round each half up to the next 32-pixel grid, never the requested output.
+export function splitPlan(mode: string | undefined, steps: number, size: string) {
+  if (mode === undefined || mode === 'single') return
+  const [firstSteps, secondSteps] = mode.split('+').map(Number)
+  if (!/^[1-9]\d?\+[12]$/.test(mode) || firstSteps + secondSteps !== steps)
+    throw Error('双采步数需合计 ' + steps + ' 步，后段为 1 或 2 步。请重新选择采样方式')
+  const firstSize = size
+    .split('x')
+    .map((n) => Math.ceil(Number(n) / 64) * 32)
+    .join('x')
+  return { mode, firstSteps, secondSteps, firstSize, finalSize: size }
+}
 export type VideoInfo = ReturnType<typeof videoModel> & {
   revision?: number
   references?: { asset: string; sha256: string; role: 'reference' | 'control' | 'history' }[]
   peakGiB?: number
   elapsedSeconds?: number
   sampling?: ReturnType<typeof import('./quality').sampling>
+  split?: NonNullable<ReturnType<typeof splitPlan>> & { upscaler: string }
   framePlan?: ReturnType<typeof import('./quality').controlPlan>
   frames?: number
   renderSeconds?: number
@@ -73,6 +91,7 @@ export type VideoInfo = ReturnType<typeof videoModel> & {
   totalSteps?: number
   sampleSeconds?: number
 }
+export const samplingLabel = (v: VideoInfo) => (v.split ? '双采 ' + v.split.mode : '单采')
 export type EnhancementInfo = {
   upscaler: import('./quality').Upscaler
   strength: number

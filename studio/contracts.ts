@@ -171,6 +171,7 @@ export const profile = set([
   'control',
   'refvsr',
   'decoder',
+  'selflift',
   'ffmpeg',
   'cuda128',
   'cuda134',
@@ -184,6 +185,13 @@ const tuning = z
         'auto 按模式，legacy 旧 Euler 自定义步数，base 基础25步，pika 多参考专用6步，turbo 首尾帧8步',
       ),
     decoder: z.enum(['int8', 'fp16']).optional(),
+    split: z
+      .string()
+      .regex(/^(single|[1-9]\d?\+[12])$/)
+      .optional()
+      .describe(
+        '单采 single（默认），或双采 低分步数+高分步数，合计必须等于预设步数。Turbo 7+1 / 6+2，Pika 5+1 / 4+2。quality 始终指最终尺寸。',
+      ),
     timing: z
       .enum(['nearest', 'cover'])
       .optional()

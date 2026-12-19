@@ -1,7 +1,14 @@
 import type { Run } from './base'
+import type { VideoInfo } from './video'
 
 // Tela draws the HUD in-place. A pipe can split a UTF-8 glyph or a CSI sequence anywhere.
-export function telaProgress(ctx: Run, steps: number, log: (line: string) => void, masked = false) {
+export function telaProgress(
+  ctx: Run,
+  steps: number,
+  log: (line: string) => void,
+  masked = false,
+  split?: VideoInfo['split'],
+) {
   let tail = '',
     last = '',
     highest = 0,
@@ -32,15 +39,46 @@ export function telaProgress(ctx: Run, steps: number, log: (line: string) => voi
       line.match(/\b(?:done|steps?|iter(?:ation)?|denoise|sampl(?:e|ing))\s*[:=]?\s*(\d+)\s*\/\s*(\d+)\b/i) ??
       line.match(/(\d+)\s*\/\s*(\d+)\s*(?:steps?|it\b|[█▓▒░])/i)
     // A windowed HUD counts all DiT evaluations, including the joint blending phase.
-    const total = Number(match?.[2])
+    const rawTotal = Number(match?.[2])
+    // Tela 0.5.25 starts at 1/8, then restarts at 1/1 or 1/2 after the lift.
+    const restarted = split && rawTotal === split.secondSteps && /^(?:done|step|denoise|sampl)/i.test(line)
+    const total = restarted ? steps : rawTotal
+    const step = Number(match?.[1]) + (restarted ? split.firstSteps : 0)
     const sampling = masked
       ? total > 0 && total <= steps && /^(?:done|step|denoise|sampl)/i.test(line)
       : total >= steps && total % steps === 0
-    if (match && sampling && +match[1] <= total && +match[1] > reported) {
+    if (match && sampling && step <= total && step > reported) {
       if (hud) log(line.slice(0, 2000) + '\n')
-      reported = +match[1]
+      reported = step
       const count = masked ? 1 : total / steps
       ctx.video?.({ step: reported, totalSteps: total, ...(count > 1 ? { windowCount: count } : {}) })
+      if (split && total === steps) {
+        const lifted = reported > split.firstSteps
+        const current = lifted ? reported - split.firstSteps : reported
+        const size = lifted ? split.finalSize : split.firstSize
+        // The second stage processes more pixels at each step.
+        const pixels = (dims: string) =>
+          dims
+            .split('x')
+            .map(Number)
+            .reduce((w, h) => w * h)
+        const first = pixels(split.firstSize)
+        const final = pixels(split.finalSize)
+        const done =
+          Math.min(reported - 1, split.firstSteps) * first +
+          Math.max(0, reported - 1 - split.firstSteps) * final
+        const work = split.firstSteps * first + split.secondSteps * final
+        return stage(
+          0.16 + (0.73 * done) / work,
+          (lifted ? '双采第二段' : '双采第一段') +
+            ' · ' +
+            size +
+            ' · ' +
+            current +
+            ' / ' +
+            (lifted ? split.secondSteps : split.firstSteps),
+        )
+      }
       stage(
         0.16 + (0.73 * (reported - 1)) / total,
         (count > 1 ? count + ' 窗联合采样' : 'H3 采样') + ' · ' + reported + ' / ' + total,

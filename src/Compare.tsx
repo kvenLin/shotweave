@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Columns2, Play, Pause, StepBack, StepForward } from 'lucide-react'
 import { asset, type Asset } from '../studio/types'
 import { upscalers } from '../studio/quality'
+import { samplingLabel } from '../studio/video'
 import { media, pad, useStudio } from './ui'
 import { Overlay } from './Overlay'
 
@@ -13,7 +14,7 @@ function parameters(a: Asset) {
     g.model,
     g.size,
     g.sampling?.sampler.toUpperCase(),
-    g.steps + ' 步',
+    samplingLabel(g) + (g.split ? ' · 起始 ' + g.split.firstSize : ' ' + g.steps + ' 步'),
     g.sampling && g.sampling.decoder + ' 解码',
     '种子 ' + g.seed,
     g.framePlan?.csv && '固定 ' + g.framePlan.csv,
@@ -135,7 +136,10 @@ export function Compare({ pause }: { pause: () => void }) {
                         >
                           {items.map((t) => (
                             <option key={t.id} value={t.id} disabled={pair[1 - i] === t.id}>
-                              V{pad(s.takes.length - s.takes.indexOf(t.id))} · {t.name}
+                              V{pad(s.takes.length - s.takes.indexOf(t.id))}
+                              {t.generation && ' · ' + samplingLabel(t.generation)}
+                              {' · '}
+                              {t.name}
                             </option>
                           ))}
                         </select>

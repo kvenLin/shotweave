@@ -311,7 +311,7 @@ function App() {
             <Add />
           </Empty>
         )}
-        {['环境中心', '工作目录', 'AI 接入'].includes(panel) && <Settings />}
+        {['环境中心', '双采权重', '工作目录', 'AI 接入'].includes(panel) && <Settings />}
         {panel === '动作拆镜' && p && <MotionDesk key={p.id} />}
         {panel === '编辑分镜' && s && <EditShot key={s.id} />}
         {panel === '镜头备注' && s && <Notes key={s.id} />}

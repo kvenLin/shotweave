@@ -39,6 +39,7 @@ const titles = {
   control: '骨骼与深度控制 · Union 2 + Ref2VA INT8',
   refvsr: '参考图超分 · TaoMate + Ref2VA INT8',
   decoder: '精细解码 · 视频 VAE FP16',
+  selflift: '双采 · H3 三维潜空间放大 BF16',
   pose: '动作修复 · RTMPose-M（CPU）',
 }
 const labels = {
@@ -52,13 +53,16 @@ const labels = {
 const size = (v: number) => (v > 1e9 ? (v / 1e9).toFixed(2) + ' GB' : (v / 1e6).toFixed(1) + ' MB')
 type Info = Awaited<ReturnType<typeof diagnostics>> & { bridge: Awaited<ReturnType<typeof bridgeInfo>> }
 export function Settings() {
-  const { state, p, act, read, panel, show } = useStudio()
+  const { state, p, act, read, panel: target, show } = useStudio()
+  const panel = target === '双采权重' ? '环境中心' : target
   const [c, set] = useState<Config>(state.config)
   const [diag, info] = useState<Info>()
   const [rights, permit] = useState<Scope[]>(p?.rights || [])
   const [shareGlobal, share] = useState<boolean | null>(p?.shareGlobal ?? null)
-  const [profile, choose] = useState<keyof typeof titles>(
-    () => videoModel(p?.shots.some((s) => s.mode === 'reference') ? 'reference' : 'text', 'auto', c).selected,
+  const [profile, choose] = useState<keyof typeof titles>(() =>
+    target === '双采权重'
+      ? 'selflift'
+      : videoModel(p?.shots.some((s) => s.mode === 'reference') ? 'reference' : 'text', 'auto', c).selected,
   )
   const plan = diag?.plans.find((x) => x.profile === profile)
   const [loading, busy] = useState(false)
@@ -277,6 +281,9 @@ export function Settings() {
               ))}
             </div>
           )}
+          {profile === 'selflift' && (
+            <small>双采专用。与已有 H3 主模型共用，单采无需安装。不会更改当前精度。</small>
+          )}
           {profile === 'pose' && (
             <small>
               姿态环境{diag?.pose ? '已就绪' : '待安装或校验'}。另装独立的 ONNX Runtime、OpenCV 和
@@ -460,7 +467,7 @@ function TaskStatus({ j }: { j: Omit<Job, 'recipe' | 'actor' | 'updated' | 'proj
         <div className="job-spec">
           <span>{v.model}</span>
           <span>{v.size.replace('x', ' × ')}</span>
-          <span>{v.steps} 步</span>
+          <span>{v.split ? '双采 ' + v.split.mode : '单采 ' + v.steps + ' 步'}</span>
           {v.sampling && (
             <span>
               {v.sampling.sampler.toUpperCase()} · {v.sampling.decoder.toUpperCase()} 解码
@@ -526,6 +533,12 @@ function TaskStatus({ j }: { j: Omit<Job, 'recipe' | 'actor' | 'updated' | 'proj
           <summary>执行参数</summary>
           <div>{v.checkpoint}</div>
           {v.peakGiB && <div>引擎峰值 {v.peakGiB} GiB</div>}
+          {v.split && (
+            <div>
+              {v.split.firstSize} · {v.split.firstSteps} 步 → {v.size} · {v.split.secondSteps} 步<br />
+              {v.split.upscaler}
+            </div>
+          )}
           {!!v.references?.length && (
             <div>参考校验 · {v.references.map((x) => x.sha256.slice(0, 10)).join(' / ')}</div>
           )}

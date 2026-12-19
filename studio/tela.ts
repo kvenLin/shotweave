@@ -16,7 +16,8 @@ import {
 } from './continuity'
 import { captureHistory, finishTake } from './continuation'
 
-import { videoModel, videoSize, type VideoInfo } from './video'
+import { videoModel, videoSize, splitPlan, splitBlock, type VideoInfo } from './video'
+import { inspect } from './media'
 import { version } from './lifecycle'
 import { telaProgress } from './progress'
 import { posePlan, type Pose } from './pose'
@@ -37,6 +38,10 @@ export function videoInfo(
       ? { ...s, tuning: { ...s.tuning, preset: 'legacy' as const } }
       : s
   const sampler = sampling(tuned, modelInfo.selected)
+  const size = videoSize(p.ratio, quality)
+  const split = splitPlan(s.tuning?.split, sampler.steps, size)
+  const blocked = splitBlock(cfg.engine, !!c, !!pose)
+  if (split) guard(!blocked, blocked)
   const continuity = c && planContinuity(p, { ...s, steps: sampler.steps }, c)
   const frames = continuity?.renderFrames ?? framesFor(s)
   const framePlan = controlPlan(p, s, frames, !!c || !!pose)
@@ -54,6 +59,7 @@ export function videoInfo(
     ...modelInfo,
     revision: p.rev,
     sampling: sampler,
+    split: split && { ...split, upscaler: path.basename(entry('selflift').file) },
     framePlan,
     frames,
     renderSeconds: frames / 24,
@@ -64,7 +70,7 @@ export function videoInfo(
       ? { engineVersion: cfg.engineVersion, build: cfg.version }
       : {}),
     quality,
-    size: videoSize(p.ratio, quality),
+    size,
     checkpoint: path.basename(model(modelInfo.selected)),
     mode: s.mode,
     seed: s.seed,
@@ -157,6 +163,7 @@ export function recipe(
       '重绘前请先预览并提交最新 revision 和原文',
     )
   const info = videoInfo(p, original, quality, c, opts.pose)
+  if (info.split) guard(valid('selflift'), '缺少双采权重，请先在环境中心安装 H3 三维潜空间放大（selflift）')
   const plan = info.continuity
   const inputs = [...s.refs, ...(info.framePlan?.extras ?? [])].map((a) => asset(p, a)!)
   guard(
@@ -311,6 +318,7 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     references.push({ role: 'history', asset: r.take, sha256: await hash(r.historyFile, ctx.signal) })
   ctx.video?.({ references })
   const local =
+    r.split ||
     r.framePlan?.control ||
     r.framePlan?.csv ||
     r.sampling?.decoder === 'fp16' ||
@@ -371,7 +379,7 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     '--prompt',
     '@' + prompt,
     '--size',
-    r.size,
+    r.split?.firstSize ?? r.size,
     '--frames',
     String(r.frames ?? r.continuity?.renderFrames ?? grids(r.seconds)),
     '--seed',
@@ -401,13 +409,29 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     dest,
   ]
   args.push('--audio', 'generate')
+  if (r.split) {
+    guard(valid('selflift'), '请先在环境中心安装双采权重（selflift）')
+    const help = await probe(exe, ['--help'])
+    guard(
+      help.includes('--latent-upscaler') && help.includes('<S1>+<S2>'),
+      '当前引擎不支持双采，请在环境中心更新 Tela',
+    )
+    args.push('--latent-upscaler', r.split.upscaler + ':' + r.split.mode + ':size=' + r.size)
+  }
   if (r.sampling?.decoder === 'fp16') guard(valid('enc'), '请先在环境中心安装 FP16 视频解码权重')
   if (r.framePlan?.csv) args.push('--pins', r.framePlan.csv)
   const control = r.framePlan?.control
   if (control) {
     guard(r.controlFile && valid('control'), '请先在环境中心安装 H3 结构控制权重并检查引导素材')
     const input = control.extract
-      ? await extractControl(r.controlFile, control.extract, r.size, r.frames!, work, ctx)
+      ? await extractControl(
+          r.controlFile,
+          control.extract,
+          r.split?.firstSize ?? r.size,
+          r.frames!,
+          work,
+          ctx,
+        )
       : r.controlFile
     args.push(
       '--controlnet',
@@ -466,10 +490,18 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     r.steps,
     (str) => fs.appendFileSync(path.join(work, 'tela.log'), str),
     !!r.pose,
+    r.split,
   )
   await run(exe, args, ctx, progress, telaEnv(exe), work)
   progress('\n')
   guard(fs.existsSync(dest), '没有生成可用的媒体，检查 Tela 运行日志')
+  if (r.split) {
+    const out = await inspect(dest)
+    guard(
+      out.width + 'x' + out.height === r.size && out.frames === r.frames && out.sound,
+      '双采输出尺寸、帧数或音轨异常，请检查当前引擎与运行日志',
+    )
+  }
   if (r.pose && r.poseInput) return finishPose(r.pose, r.poseInput, r.size, work, dest, ctx)
   return r.continuity ? finishTake(r.continuity, r.historyFile, dest, r.size, work, ctx) : dest
 }

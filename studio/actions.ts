@@ -64,7 +64,7 @@ import {
 import { setTimeout as wait } from 'node:timers/promises'
 import { assess, context, stillPlan } from './assessment'
 import { resolveEngine } from './engine'
-import { diagnostics, plan } from './environment'
+import { diagnostics, plan, valid } from './environment'
 import { videoModel } from './video'
 import { bridgeInfo, videoInfo } from './tela'
 import { ingest, still, listen } from './media'
@@ -109,6 +109,7 @@ export function state() {
     films: library([...projects.values()]),
     project: projects.get(prefs.active) || null,
     config: cfg,
+    selfliftReady: valid('selflift'),
     guide,
     jobs: queueView(),
     linkedQueue: linkedQueue(home, prefs.active),
