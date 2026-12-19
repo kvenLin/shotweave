@@ -1,4 +1,5 @@
 import type { Config, Shot } from './types'
+import type { ContinuityPlan, Seam } from './continuity'
 
 // Persist the precision separately from the family. "fl" is the original INT4 setting.
 export const precisions = { fl: 'INT4', nv: 'NVFP4', int8: 'INT8' } as const
@@ -26,6 +27,7 @@ const sizes: Record<string, string[]> = {
   '4:3': ['512x384', '1024x768', '1440x1088'],
   '3:4': ['384x512', '768x1024', '1088x1440'],
   '1:1': ['416x416', '864x864', '1088x1088'],
+  '2.39:1': ['608x256', '1280x544', '1920x800'],
 }
 export const qualities = ['draft', 'standard', 'large', 'wide'] as const
 export function videoSize(ratio: string, quality: string) {
@@ -34,6 +36,11 @@ export function videoSize(ratio: string, quality: string) {
   return size
 }
 export type VideoInfo = ReturnType<typeof videoModel> & {
+  continuity?: ContinuityPlan
+  seams?: Seam[]
+  seamCheckFailed?: boolean
+  windowCount?: number
+  historyAudio?: boolean
   size: string
   budget: string
   engine: Config['engine']

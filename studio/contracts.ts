@@ -37,6 +37,40 @@ const binding = z
 const target = z.enum(['first', 'last', 'reference'])
 const advice = z.enum(['keep', 'redo', 'optional'])
 const message = z.string().trim().min(1).max(2400)
+const continuity = z
+  .discriminatedUnion('mode', [
+    z
+      .object({
+        mode: z.literal('long'),
+        windowFrames: z
+          .union([
+            z.literal(56),
+            z.literal(73),
+            z.literal(90),
+            z.literal(107),
+            z.literal(124),
+            z.literal(141),
+          ])
+          .optional(),
+        overlap: z.union([z.literal(22), z.literal(39)]).optional(),
+        blend: z.enum(['warmup', 'pin', 'average']).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        mode: z.literal('extend'),
+        source: z
+          .enum(['current', 'previous'])
+          .describe('current 保留本镜已选区间并续拍成新候选，previous 只返回接在前镜之后的新内容'),
+        seconds: z.number().min(1).max(15).describe('新增时长，历史不计入'),
+        historyFrames: z.union([z.literal(22), z.literal(39), z.literal(90)]).optional(),
+        audio: z.boolean().optional().describe('默认继承原声，22 帧仅画面'),
+        prompt: text.optional().describe('本次续拍专用 H3 六段原文，覆盖原有动作和对白，不改剧本或选片'),
+      })
+      .strict(),
+  ])
+  .optional()
+  .describe('用相同的 continuity 预览再提交。long 为重叠窗口长镜头，extend 需带预览时的 revision。')
 const engineVersion = z
   .string()
   .regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/)
@@ -62,7 +96,7 @@ export const inputs = z
       'English blocking and events. Translate the user intent, keep all names and details.',
     ),
     dialogue: text.describe('每行 角色：台词，按首个说话人顺序排列音色参考。'),
-    seconds: z.number().min(2).max(15),
+    seconds: z.number().min(2).max(30),
     notes: text,
     style: set(presets),
     seed: z.number().int().min(0).max(4294967295),
@@ -289,12 +323,13 @@ export const tools = {
   ),
   inspect_prompt: tool(
     'read',
-    '核对 H3 原文、素材、选定权重、尺寸、预算与警告。quality 与 generate_shot 保持一致。',
+    '核对原文、实际素材、预算及 video.continuity 的窗口或接戏计划。quality 和 continuity 与 generate_shot 保持一致。',
     z.object({
       ...sid,
       image: z.boolean().default(false),
       target: target.optional(),
       quality: set(qualities).optional(),
+      continuity,
     }),
   ),
   assess_shots: tool(
@@ -420,10 +455,11 @@ export const tools = {
   ),
   generate_shot: tool(
     'generate',
-    '所有 H3 视频含重拍、多参考 NVFP4 和超分均通过此工具入队。逐镜提交后用 list_jobs 跟踪，禁止另起外部脚本代跑。图片请走 request_image 与 claim_image_task。',
+    '所有 H3 视频、多参考 NVFP4 和超分通过此工具入队。长镜头用 continuity.mode=long，多帧续拍用 extend，先 inspect_prompt 再带 revision 提交。用 list_jobs 跟踪，禁止另起脚本代跑。',
     z.object({
       ...sid,
       kind: set(['video', 'enhance']),
+      continuity,
       expectedPrompt: text.optional().describe('视频提交前核对 inspect_prompt 的原文，变更时拒绝提交'),
       quality: set(qualities).default('standard').describe('wide 为横版 1536×864 或竖版 864×1536。'),
       strength: z.number().min(0.05).max(1).default(0.45),

@@ -59,6 +59,14 @@ export function direction(p: Project, s: Shot) {
   })
   const plan = delivery(s)
   const advice: string[] = []
+  if (s.seconds >= 7)
+    advice.push(
+      '长镜头先 inspect_prompt 传 continuity.mode=long，按预估窗口安排动作阶段。保持同机位、人物与运动方向，后段承接已完成的动作。',
+    )
+  if (s.take || p.shots[i - 1]?.take)
+    advice.push(
+      '多帧续拍可用 continuity.mode=extend。current 保留本镜选段，previous 仅产出新增画面。先核对实际出点及前 39 帧音画。',
+    )
   if (p.shots[i - 1]?.take)
     advice.push(
       '先看前镜实际出点前的动作。插镜后找同机位，核对视线、光向、道具归属和运动方向。两镜有片后用 inspect_transition 连看连听。',
@@ -78,6 +86,8 @@ export function direction(p: Project, s: Shot) {
     name: asset(p, id)?.name,
     duration: asset(p, id)?.duration,
     selected: s.take === id,
+    continuity: asset(p, id)?.generation?.continuity,
+    seams: asset(p, id)?.generation?.seams,
     observation: s.takeReviews?.[id] || null,
   }))
   return {

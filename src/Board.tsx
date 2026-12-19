@@ -108,7 +108,7 @@ export function Board() {
             <h1>
               分镜表{' '}
               <em>
-                {p.shots.length} 镜 · {p.shots.reduce((a, x) => a + x.seconds, 0)} 秒
+                {p.shots.length} 镜 · {Number(p.shots.reduce((a, x) => a + x.seconds, 0).toFixed(2))} 秒
               </em>
             </h1>
           </div>
@@ -188,7 +188,8 @@ export function Board() {
                   <span className="grow">
                     <strong>{s.title}</strong>
                     <small>
-                      {s.seconds} s　{{ frames: '首尾帧', reference: '多参考', text: '文生' }[s.mode]}
+                      {Number(s.seconds.toFixed(2))} s　
+                      {{ frames: '首尾帧', reference: '多参考', text: '文生' }[s.mode]}
                     </small>
                   </span>
                 </button>
@@ -287,7 +288,7 @@ export function EditShot() {
           className="narrow"
           type="number"
           min={2}
-          max={15}
+          max={30}
           value={v.seconds}
           onChange={(e) => set({ ...v, seconds: +e.target.value })}
         />
@@ -482,7 +483,7 @@ export function ShotRail() {
                       {r.errors.length ? '需修正' : r.attention ? '待核对' : '可试拍'}
                     </>
                   )}{' '}
-                  · {item.seconds}s
+                  · {Number(item.seconds.toFixed(2))}s
                 </small>
               </div>
             </button>
@@ -500,7 +501,7 @@ export function ShotHeader() {
       <div className="row">
         <span className="mono">{pad(p.shots.indexOf(s) + 1)}</span>
         <h2 className="ell">{s.title}</h2>
-        <small>{s.seconds}s</small>
+        <small>{Number(s.seconds.toFixed(2))}s</small>
       </div>
       <div className="row">
         <button className="link" onClick={() => show('编辑分镜')}>

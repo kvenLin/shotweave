@@ -3,6 +3,10 @@ import { bindingOf, linesOf, castFor } from './prep'
 import { delivery } from './director'
 export const guide = [
   [
+    '长动作分阶段',
+    '长镜头逐窗写动作，保持人物、服装、机位与运动惯性。用 || 分隔完整窗口提示。续拍只写接下来要发生的事，接点前后连看、连听。',
+  ],
+  [
     '从实际剪点接戏',
     '写清前镜已完成的动作、当前受力与下一步。插镜后找同机位参考，保留左右、视线、窗光、道具形状和持握手。区分无声微笑与出声笑。',
   ],
@@ -106,7 +110,18 @@ export function draft(text: string) {
     }
   })
 }
-export function compose(p: Project, s: Shot) {
+export function compose(p: Project, s: Shot): { prompt: string; warn: string[] } {
+  // Each window needs its own complete H3 message. Dialogue beats require manual timing.
+  if (!s.prompt.trim() && !s.dialogue.trim() && s.english.includes('||')) {
+    const parts = s.english.split('||')
+    const phases = parts.map((english) =>
+      compose(p, { ...s, english: english.trim(), seconds: s.seconds / parts.length }),
+    )
+    return {
+      prompt: phases.map((v) => v.prompt).join('\n||\n'),
+      warn: [...new Set(phases.flatMap((v) => v.warn))],
+    }
+  }
   const warn: string[] = []
   const input = s.refs.map((id) => asset(p, id)).filter((a) => !!a)
   const pics = input.filter((a) => a?.kind === 'image'),
@@ -285,7 +300,10 @@ export function compose(p: Project, s: Shot) {
   const prompt = s.prompt.trim()
     ? s.prompt.replace(/\r\n?/g, '\n')
     : headings.map((h, i) => h + ':\n' + body[i]).join('\n\n')
-  if (!headings.every((h) => prompt.includes(h + ':')) || cjk.test(prompt.replace(/<d>.*?<\/d>/gs, '')))
+  if (
+    !prompt.split('||').every((part) => headings.every((h) => part.includes(h + ':'))) ||
+    cjk.test(prompt.replace(/<d>.*?<\/d>/gs, ''))
+  )
     warn.push('手写提示词需有六段英文，中文对白放入 <d>[Chinese] …</d>。')
   return { prompt, warn }
 }

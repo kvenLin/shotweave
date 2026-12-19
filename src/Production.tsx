@@ -11,7 +11,8 @@ import {
   Video,
   BookOpenText,
 } from 'lucide-react'
-import { compose } from '../studio/prompts'
+import { effectiveShot, strategy, takePrompt, type Continuity } from '../studio/continuity'
+import { ContinuityControls, previewPlan } from './Continuity'
 import { direction } from '../studio/director'
 import { assess } from '../studio/assessment'
 import { presets, type Shot } from '../studio/types'
@@ -45,9 +46,15 @@ export function Production() {
   const params = editing || readDraft(s, p.rev)
   const { revision, ...values } = params
   const v = { ...s, ...values }
-  const report = assess(p, v)
-  const director = direction(p, v)
-  const prompt = values.prompt === ' ' ? '' : compose(p, v).prompt
+  const [method, setMethod] = useState<Continuity>()
+  const continuity = strategy(v, method)
+  const extending = continuity?.mode === 'extend'
+  const view = effectiveShot(v, continuity)
+  const { plan, error } = previewPlan(p, v, continuity)
+  const report = assess(p, view)
+  const director = direction(p, view)
+  const spec = takePrompt(p, v, continuity, plan)
+  const prompt = view.prompt === ' ' ? '' : spec.prompt
   const changed = !!editing,
     conflict = changed && revision !== p.rev
   const active = state.jobs.find(
@@ -80,7 +87,7 @@ export function Production() {
         rev &&
         (await act(
           'generate_shot',
-          { ...ids, revision: rev, kind: 'video', expectedPrompt: prompt, quality },
+          { ...ids, revision: rev, kind: 'video', expectedPrompt: prompt, quality, continuity },
           '已按当前原文加入队列',
         ))
       )
@@ -101,15 +108,16 @@ export function Production() {
             <div className="row">
               <h3>MiniMax H3 原文</h3>
               <small className="mint">
-                {values.prompt ? '手写' : '自动组装'}
+                {extending ? '仅本次续拍' : values.prompt ? '手写' : '自动组装'}
                 {changed ? ' · 未保存' : ''}
               </small>
             </div>
             <div className="row">
               <button
                 className="link"
-                disabled={!values.prompt}
+                disabled={!view.prompt}
                 onClick={async () => {
+                  if (extending) return setMethod({ ...continuity, prompt: '' })
                   if (
                     await ask(
                       '恢复自动组装？',
@@ -146,10 +154,21 @@ export function Production() {
             spellCheck={false}
             className="raw native-prompt"
             value={prompt}
-            onChange={(e) => update({ prompt: e.target.value || ' ' })}
+            onChange={(e) =>
+              extending
+                ? setMethod({ ...continuity, prompt: e.target.value || ' ' })
+                : update({ prompt: e.target.value || ' ' })
+            }
           />
           <div className="row">
-            <small>{prompt.length} 字符 · 生成时原样提交。修改后转为手写，切镜暂存草稿。</small>
+            <small>
+              {prompt.length} 字符 ·{' '}
+              {extending
+                ? '只写接下来要做的动作，删除重复对白。续拍原文仅本次使用，不会改写原分镜。'
+                : continuity
+                  ? '用 || 分隔各窗口的完整六段原文。只写一组时，各窗口共享提示词。'
+                  : '生成时原样提交。修改后转为手写，切镜暂存草稿。'}
+            </small>
             {changed && (
               <button className="link" onClick={reset}>
                 撤销修改
@@ -164,7 +183,12 @@ export function Production() {
               {t}
             </div>
           ))}
-          {report.issues.map((t) => (
+          {[
+            ...new Set([
+              ...report.issues,
+              ...spec.warn.filter((x) => x.includes('续拍') || x.includes('窗口')),
+            ]),
+          ].map((t) => (
             <div className="notice" key={t}>
               {t}
             </div>
@@ -202,17 +226,28 @@ export function Production() {
           <Field
             name="英文动作"
             hint={
-              values.prompt ? '已使用手写原文。恢复自动后英文动作才会生效。' : '改动会实时写入上方提示词。'
+              extending
+                ? '在上方编辑本次续拍专用原文。'
+                : values.prompt
+                  ? '已使用手写原文。恢复自动后英文动作才会生效。'
+                  : continuity
+                    ? '无对白时，用 || 分隔动作阶段，自动分别生成六段提示。'
+                    : '改动会实时写入上方提示词。'
             }
           >
-            <textarea rows={3} value={v.english} onChange={(e) => update({ english: e.target.value })} />
+            <textarea
+              disabled={extending}
+              rows={3}
+              value={v.english}
+              onChange={(e) => update({ english: e.target.value })}
+            />
           </Field>
           <div className="row">
             <button onClick={() => show('创作请求')}>
               <WandSparkles />
               交给 AI 扩写
             </button>
-            {state.config.apiBase && (
+            {state.config.apiBase && !extending && (
               <button
                 onClick={async () => {
                   const rev = await save()
@@ -247,9 +282,28 @@ export function Production() {
               <ArrowRight />
             </button>
           </div>
-          <ModeHint mode={s.mode} />
+          <ContinuityControls
+            p={p}
+            s={v}
+            value={continuity}
+            onChange={setMethod}
+            plan={plan}
+            error={error}
+            dirty={changed}
+          />
+          {extending ? (
+            <small>
+              {s.mode === 'frames'
+                ? '续拍用剪辑出点前的视频替代原首尾帧。'
+                : s.mode === 'reference'
+                  ? '沿用视频历史、已绑定的角色与音色。'
+                  : '用剪辑出点前的视频和当前提示词续拍。'}
+            </small>
+          ) : (
+            <ModeHint mode={s.mode} />
+          )}
           <Field name="模型">
-            <select value={v.model} onChange={(e) => update({ model: e.target.value })}>
+            <select disabled={extending} value={v.model} onChange={(e) => update({ model: e.target.value })}>
               <option value="auto">跟随工作台 · {videoModel(s.mode, 'auto', state.config).model}</option>
               {Object.keys(precisions).map((key) => (
                 <option key={key} value={key}>
@@ -276,31 +330,46 @@ export function Production() {
                 <option value="large">高清 · 1080 级</option>
               </select>
             </Field>
-            <Field name="时长 · 秒">
+            <Field name={extending ? '原分镜 · 秒' : '时长 · 秒'}>
               <input
+                disabled={extending}
                 type="number"
                 min={2}
-                max={15}
+                max={30}
                 value={v.seconds}
                 onChange={(e) => update({ seconds: +e.target.value })}
               />
             </Field>
             <Field name="采样步数">
-              <input type="number" value={v.steps} onChange={(e) => update({ steps: +e.target.value })} />
+              <input
+                disabled={extending}
+                type="number"
+                value={v.steps}
+                onChange={(e) => update({ steps: +e.target.value })}
+              />
             </Field>
             <Field name="随机种子">
-              <input type="number" value={v.seed} onChange={(e) => update({ seed: +e.target.value })} />
+              <input
+                disabled={extending}
+                type="number"
+                value={v.seed}
+                onChange={(e) => update({ seed: +e.target.value })}
+              />
             </Field>
           </div>
           <Field name="自动组装风格">
-            <select disabled={!!v.prompt} value={v.style} onChange={(e) => update({ style: e.target.value })}>
+            <select
+              disabled={extending || !!v.prompt}
+              value={v.style}
+              onChange={(e) => update({ style: e.target.value })}
+            >
               {presets.map((t) => (
                 <option key={t}>{t}</option>
               ))}
             </select>
           </Field>
           <div className="line" />
-          <SentRefs />
+          {(!extending || s.mode !== 'frames') && <SentRefs />}
           <div className="line" />
           <Assessment />
         </div>
@@ -311,7 +380,7 @@ export function Production() {
           </button>
           <button
             className="primary"
-            disabled={posting || !!active || !!report.errors.length || conflict || !prompt.trim()}
+            disabled={posting || !!active || !!report.errors.length || !!error || conflict || !prompt.trim()}
             onClick={generate}
           >
             <Clapperboard />
@@ -319,9 +388,11 @@ export function Production() {
               ? active.state === 'running'
                 ? '生成中 ' + Math.round(active.progress * 100) + '%'
                 : '排队中 · ' + active.position
-              : changed
-                ? '保存并生成视频'
-                : '生成视频'}
+              : extending
+                ? '生成续拍候选'
+                : changed
+                  ? '保存并生成视频'
+                  : '生成视频'}
           </button>
         </footer>
       </aside>

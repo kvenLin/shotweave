@@ -189,7 +189,16 @@ function Inspector({
                     >
                       <img src={media(p, id, true)} />
                       <span>
-                        V{pad(s.takes.length - i)} {a.repair ? '· 修复' : a.parent ? '· 超分' : ''}
+                        V{pad(s.takes.length - i)}{' '}
+                        {a.repair
+                          ? '· 修复'
+                          : a.generation?.continuity?.mode === 'extend'
+                            ? '· 续拍'
+                            : a.generation?.continuity
+                              ? '· 长镜'
+                              : a.parent
+                                ? '· 超分'
+                                : ''}
                       </span>
                       {id === s.take && <Check />}
                     </button>

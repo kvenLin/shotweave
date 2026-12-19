@@ -9,6 +9,12 @@ description: 用镜织 MCP 为真人质感短片编剧、调度、拍摄 H3 原�
 
 ## 续拍和接戏
 
+遇到一镜到底、长运镜、动作演到一半或要求接着拍，先读[连续性处理](references/continuity.md)。一个连续动作优先保留为一镜。给 `inspect_prompt` 和 `generate_shot` 传相同的 `continuity`、quality，以及预览返回的 revision、expectedPrompt。两次之间有改动就重新预览。
+
+- 从头拍用 `{"mode":"long"}`。先看 video.continuity.window.estimated。无对白时在 english 用 `||` 分隔各阶段动作，每段都维持机位、身份、光向、运动方向。对白镜头按窗口分别写完整六段原文，只在应发声的窗口写对应台词。最后一个阶段要能自然延续，避免反复摔倒、起身或反复说台词。
+- 保留本镜当前选段并新增 4 秒用 `{"mode":"extend","source":"current","seconds":4,"historyFrames":39}`。从前镜结尾新拍一镜改为 previous。先回看和试听真实出点。用 continuity.prompt 单独写六段原文，只推进新动作，不修改原分镜和已通过版本。严禁在续拍原文中引用已撤下的首尾图。续拍候选不会自动替换选片。
+- 用 list_jobs 看实际步数与回填版本。结合 video.seams 的 frame/24 定位待查位置，连看、连听整个窗口交界。没有提示也要检查速度、光影、皮肤、手指、衣摆和说话轮次。出现明显变化才制定针对性修复，重试遵守用户授权。不要以数值代替审片。
+
 涉及续拍、连戏、改剪或原声异常时读[连续性处理](references/continuity.md)，MCP 可用 get_direction 传 continuity=true。先记下已通过的镜头和实际选段，保护其版本、剪点和音量。
 
 - 拍前用 previous.cut 查看真实出点。看最后几帧，写明人物、道具、受力方向和已完成动作。插镜后找更早的同机位，必要时用 capture_reference 提取接戏图。另写下一镜唯一的新动作，避免抬手、挥动或靠近从头再演。

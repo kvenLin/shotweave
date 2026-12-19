@@ -219,7 +219,7 @@ export type Config = {
   keyEnv: string
 }
 export type Entry = { actor: Actor; at: string; action: string; detail: string; project: string }
-export const ratios = ['16:9', '9:16', '4:3', '3:4', '1:1']
+export const ratios = ['16:9', '9:16', '4:3', '3:4', '1:1', '2.39:1']
 export const presets = ['电影写实', '温柔日常', '悬疑夜景', '纪实观察', '自然风光', '产品特写']
 export const newShot: Omit<Shot, 'id'> = {
   title: '未命名镜头',

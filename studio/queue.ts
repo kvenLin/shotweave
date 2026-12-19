@@ -99,7 +99,9 @@ export function enqueue(
       guard(s.take, '先选定一个视频')
       spec = { take: s.take, strength: opts.strength }
     } else {
-      const rejected = s.refs.some((a) => asset(p, a)?.review === 'changes')
+      const rejected =
+        !(s.mode === 'frames' && opts.continuity?.mode === 'extend') &&
+        s.refs.some((a) => asset(p, a)?.review === 'changes')
       guard(!rejected, '存在退回的参考素材，请先换掉它')
       spec = {
         ...recipe(p, s, opts.quality, opts),
@@ -108,13 +110,17 @@ export function enqueue(
     }
   }
   const title =
-    {
-      video: '生成视频',
-      enhance: '超分',
-      repair: '接戏修复',
-      install: '环境安装',
-      export: '导出成片',
-    }[action] +
+    (spec.continuity?.mode === 'extend'
+      ? '多帧续拍'
+      : spec.continuity
+        ? '连续长镜头'
+        : {
+            video: '生成视频',
+            enhance: '超分',
+            repair: '接戏修复',
+            install: '环境安装',
+            export: '导出成片',
+          }[action]) +
     ' · ' +
     (s?.title ||
       p?.title ||
@@ -133,7 +139,7 @@ export function enqueue(
     progress: 0,
     recipe: spec,
     retryOf,
-    video: action === 'video' && p && s ? videoInfo(p, s, opts.quality) : undefined,
+    video: action === 'video' && p && s ? videoInfo(p, s, opts.quality, opts.continuity) : undefined,
   }
   jobs.unshift(j)
   persist()
@@ -160,7 +166,8 @@ export function queueView(source: Job[] = jobs, history = 120) {
           j.etaSeconds = Math.ceil((j.elapsedSeconds * (1 - j.progress)) / j.progress)
         else if (j.video.sampleSeconds && j.video.step && j.video.step >= 3) {
           const since = (Date.now() - Date.parse(j.updated)) / 1000
-          const left = (j.video.steps - j.video.step + 1) * j.video.sampleSeconds - since
+          const left =
+            ((j.video.totalSteps ?? j.video.steps) - j.video.step + 1) * j.video.sampleSeconds - since
           if (left > 0) j.etaSeconds = Math.ceil(left)
         }
       }
@@ -183,7 +190,7 @@ export function retry(job: string) {
         r.steps === s.steps &&
         r.mode === s.mode &&
         r.ratio === p.ratio &&
-        r.seconds === s.seconds &&
+        (r.shotSeconds ?? r.seconds) === s.seconds &&
         r.quality &&
         r.selected === videoInfo(p, s, r.quality).selected,
       '拍摄参数或素材已变化，请在视频生成页重新核对',
@@ -194,7 +201,13 @@ export function retry(job: string) {
     j.action,
     p,
     s,
-    { expectedPrompt: r.prompt, quality: r.quality, strength: r.strength },
+    {
+      expectedPrompt: r.prompt,
+      quality: r.quality,
+      strength: r.strength,
+      continuity: r.requested,
+      revision: p.rev,
+    },
     j.id,
   )
 }
@@ -302,6 +315,17 @@ export async function pump() {
         const s = p.shots.find((s) => s.id === j.shot)
         guard(s, '镜头已移除')
         const initial = JSON.stringify(s)
+        const checkSource = (project: Project) => {
+          if (j.recipe.continuity?.mode !== 'extend') return
+          const shot = project.shots.find((v) => v.id === j.shot)
+          guard(
+            shot &&
+              JSON.stringify(videoInfo(project, shot, j.recipe.quality, j.recipe.requested).continuity) ===
+                JSON.stringify(j.recipe.continuity),
+            '续拍来源、剪点或参数已变化，请重新预览',
+          )
+        }
+        checkSource(p)
         const file =
           j.action === 'repair'
             ? await repair(p, j.recipe, work, ctx)
@@ -312,6 +336,7 @@ export async function pump() {
         report(0.97, '检查输出并回填')
         const verifyResult = () => {
           const latest = checkedProject()!
+          checkSource(latest)
           if (j.action === 'repair')
             guard(latest === p && latest.rev === j.recipe.revision, '剪辑发生变化，请重新检查接点')
           return latest
@@ -348,6 +373,7 @@ export async function pump() {
           a,
           latest,
           j.action !== 'repair' &&
+            j.recipe.continuity?.mode !== 'extend' &&
             !!unchanged &&
             !!latest &&
             JSON.stringify(latest) === initial &&

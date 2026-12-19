@@ -238,6 +238,7 @@ audio[controls] {
 }
 .ratios {
   display: flex;
+  flex-wrap: wrap;
   gap: 9px;
 }
 .ratios button {

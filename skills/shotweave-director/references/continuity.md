@@ -4,6 +4,15 @@
 
 ## 拍摄前把状态写清
 
+### 连续长镜头与多帧续拍
+
+保持镜头动机。穿过走廊再转身、接过杯子再喝一口，可作为一个分镜。先看 `inspect_environment` 的本地引擎和显存预算。使用独立 Tela 或本机 CLI，所有采样必须走镜织 `generate_shot`。每次试拍先以完全相同的参数调用 `inspect_prompt`，用其中的 revision、prompt、refs、video.continuity 核对实际执行内容。
+
+1. 新长镜头把总时长写进 shot.seconds。建议从 `{"mode":"long","windowFrames":90,"overlap":22,"blend":"warmup"}` 开始。预算紧张先缩窗口，保留用户预算和权重。口型出现重影可试 pin，视频引导可试 average。每窗保留相同角色标记、画面坐标与轴线，写清动作中间的受力和未完成方向。无对白自动组装可写 `She starts to lift the cup. || The same cup continues upward to her lips. || She swallows once, still holding it.`。按实际窗口数修改。手写原文按窗口分别提供 H3 六段，用双竖线分隔。全局重复的句子、笑声或动作容易被每个窗口再演一次。
+2. 保留已有表演就用 extend。用 `get_direction` 取本镜 cut 或 previous.cut。出点不含，检查最后约 1.6 秒的速度和音画。current 返回「本镜选段 + 新内容」一个候选，previous 只返回新增片段，勿再手动剪去历史。seconds 表示新增时长。39 帧或 90 帧可续原声，22 帧仅画面。需要跳过音乐、噪声或不希望沿用的人声时传 audio=false。该开关只影响引擎参考，不消除保留选段的声音。缺少原声时检查 video.historyAudio。首尾帧模式的续拍以视频历史代替两张图片，多参考模式继续绑定人物和音色，先核对编号。
+3. 提交前核对来源、剪点、素材、动作和台词。已确认镜头优先用 continuity.prompt 提交本次专用六段原文，避免改写原台本。写“衣角还向左摆，先迈右脚”，不要从最初的动作重讲。旧版服务不支持这些字段时升级镜织，禁止静默改用单帧。用 list_jobs 查询，不在队列外重跑。
+4. current 从 `video.continuity.prefix / 24` 秒处前后逐帧看，previous 用 inspect_transition 比较前镜与新候选。查看 video.seams 提示的亮度变化并试听接点，识别人为切换、短暂遮挡与不自然跳动。恒定画面和缓慢漂移也可能失败。用 record_take_review 记录真实观察，不凭阈值自动选片或代审。
+
 每个接点在导演备注中简短记录下面两行，英文画面和手写六段原文也要一致。
 
 > 上镜落点　谁在画面哪一侧，看向哪里，身体在向哪边移动。哪只手正握着什么，道具在哪，光从哪边来。哪些动作已经完成，谁的尾音还在。

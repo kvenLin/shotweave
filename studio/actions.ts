@@ -29,6 +29,7 @@ import {
 import { inputs, tools, uiOnly, type ToolName } from './contracts'
 import { asset, blocks, newShot, type Project, type Shot, type Actor, type Scope } from './types'
 import { compose, guide, draft, authorBrief } from './prompts'
+import { effectiveShot, takePrompt } from './continuity'
 import { direction } from './director'
 import directorGuide from '../skills/shotweave-director/SKILL.md'
 import continuityGuide from '../skills/shotweave-director/references/continuity.md'
@@ -926,19 +927,22 @@ export async function invoke(
       s.takeReviews[a.take] = { recommendation, performance, sound, range, at: now() }
       break
     }
-    case 'inspect_prompt':
-      return a.image || a.target
-        ? { ...stillPlan(p, s, a.target), imageInstructions }
-        : {
-            ...compose(p, s),
-            video: videoInfo(p, s, a.quality),
-            guide,
-            refs: s.refs,
-            cast: castFor(p, s),
-            checks: assess(p, s),
-            direction: direction(p, s),
-          }
+    case 'inspect_prompt': {
+      if (a.image || a.target) return { ...stillPlan(p, s, a.target), imageInstructions }
+      const video = videoInfo(p, s, a.quality, a.continuity)
+      const effective = effectiveShot(s, a.continuity)
+      return {
+        ...takePrompt(p, s, a.continuity, video.continuity),
+        revision: p.rev,
+        video,
+        guide,
+        cast: castFor(p, effective),
+        checks: assess(p, effective),
+        direction: direction(p, effective),
+      }
+    }
     case 'generate_shot':
+      guard(!a.continuity || a.kind === 'video', '超分不能附带续拍参数')
       return { job: enqueue(actor, a.kind, p, s, a) }
     case 'repair_transition':
       return { job: enqueue(actor, 'repair', p, s, a) }

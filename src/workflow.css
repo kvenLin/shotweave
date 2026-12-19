@@ -752,6 +752,66 @@ h1 em {
 .generation .work-body {
   gap: 13px;
 }
+.continuity {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.continuity > [role='group'] {
+  display: flex;
+  border: 1px solid #30343d;
+  border-radius: 11px;
+  padding: 3px;
+  background: #111317;
+}
+.continuity > [role='group'] button {
+  flex: 1;
+  border: 0;
+  padding: 8px 2px;
+  gap: 4px;
+  font-size: 12px;
+  background: transparent;
+}
+.continuity > [role='group'] button[aria-pressed='true'] {
+  background: #243b39;
+  color: #83ead3;
+}
+.continuity > [role='group'] svg {
+  width: 14px;
+}
+.continuity small {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.take-summary {
+  background: #151b20;
+  border-radius: 10px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 1fr auto;
+  font-size: 12px;
+}
+.take-summary strong {
+  color: #78e5ce;
+}
+.window-track,
+.take-summary small {
+  grid-column: 1/-1;
+}
+.window-track {
+  position: relative;
+  height: 16px;
+}
+.window-track i {
+  position: absolute;
+  height: 6px;
+  border-radius: 3px;
+  background: #6bd9c3;
+}
+.window-track i:nth-child(even) {
+  background: #7699c6;
+}
 .sent .row img {
   width: 36px;
   height: 32px;
@@ -807,10 +867,9 @@ button.tag:hover {
 }
 .sheet-row {
   display: grid;
-  grid-template-columns: 40px minmax(195px, 1.1fr) minmax(210px, 2fr) minmax(118px, 0.68fr) minmax(
-      156px,
-      1fr
-    ) 60px;
+  grid-template-columns:
+    40px minmax(195px, 1.1fr) minmax(210px, 2fr) minmax(118px, 0.68fr) minmax(156px, 1fr)
+    60px;
   gap: 16px;
   align-items: center;
   padding: 12px 18px;

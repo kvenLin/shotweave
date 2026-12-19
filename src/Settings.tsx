@@ -449,6 +449,8 @@ function TaskStatus({ j }: { j: Job }) {
           <span>{v.model}</span>
           <span>{v.size.replace('x', ' × ')}</span>
           <span>{v.steps} 步</span>
+          {v.continuity && <span>{v.continuity.outputFrames} 帧</span>}
+          {v.windowCount && <span>{v.windowCount} 个窗口</span>}
           <span>预算 {v.budget.toUpperCase()}</span>
           <span>
             {v.engine === 'managed'
@@ -486,12 +488,35 @@ function TaskStatus({ j }: { j: Job }) {
         </small>
       </div>
       {v?.routeReason && <small>CLI 调度原因 · {v.routeReason}</small>}
+      {v?.seamCheckFailed && <small className="warn">画面变化检查未完成，请回看接点。</small>}
+      {v?.seams?.some((x) => x.check) && (
+        <small className="warn">
+          建议回看画面变化较大的位置 ·{' '}
+          {v.seams
+            .filter((x) => x.check)
+            .map((x) => (x.frame / 24).toFixed(2) + 's')
+            .join('、')}
+        </small>
+      )}
       {v && (
         <details className="job-trace">
           <summary>执行参数</summary>
           <div>{v.checkpoint}</div>
+          {v.continuity?.window && (
+            <div>
+              窗口 {v.continuity.window.frames} 帧 · 重叠 {v.continuity.window.overlap} 帧 ·{' '}
+              {v.continuity.window.blend}
+            </div>
+          )}
+          {v.continuity?.mode === 'extend' && (
+            <div>
+              {v.continuity.source === 'current' ? '本镜' : '前镜'}出点 {v.continuity.trimOut.toFixed(2)}s ·
+              参考 {v.continuity.history} 帧 · {v.historyAudio ? '含原声' : '仅画面'} · 新增{' '}
+              {v.continuity.added} 帧
+            </div>
+          )}
           <div>
-            种子 {v.seed} · {v.seconds} 秒 · {v.quant}{' '}
+            种子 {v.seed} · {Number(v.seconds.toFixed(2))} 秒 · {v.quant}{' '}
             {v.step != null ? '· 采样 ' + v.step + '/' + v.totalSteps : ''}
           </div>
           {v.engineVersion && (

@@ -5,13 +5,24 @@ import { cfg, guard, mediaPath, run, type Run } from './base'
 import { binary, ffprobe, entry, plan, model, probe, valid } from './environment'
 import { asset, type Project, type Shot } from './types'
 import { assess } from './assessment'
-import { compose } from './prompts'
+import {
+  grids,
+  type Continuity,
+  continuityArgs,
+  effectiveShot,
+  planContinuity,
+  strategy,
+  takePrompt,
+} from './continuity'
+import { captureHistory, finishTake } from './continuation'
 
 import { videoModel, videoSize, type VideoInfo } from './video'
 import { version } from './lifecycle'
 import { telaProgress } from './progress'
-export function videoInfo(p: Project, s: Shot, quality = 'standard'): VideoInfo {
+export function videoInfo(p: Project, s: Shot, quality = 'standard', requested?: Continuity): VideoInfo {
   const modelInfo = videoModel(s.mode, s.model, cfg)
+  const c = strategy(s, requested)
+  const continuity = c && planContinuity(p, s, c)
   return {
     ...modelInfo,
     budget: cfg.budget,
@@ -24,11 +35,12 @@ export function videoInfo(p: Project, s: Shot, quality = 'standard'): VideoInfo 
     checkpoint: path.basename(model(modelInfo.selected)),
     mode: s.mode,
     seed: s.seed,
-    seconds: s.seconds,
+    seconds: continuity ? continuity.outputFrames / 24 : s.seconds,
+    continuity,
     steps: s.steps,
   }
 }
-export const grids = (sec: number) => 5 + 17 * Math.round((sec * 24 - 5) / 17)
+export { grids }
 
 export async function connect(timeout = 4000) {
   let sid = '',
@@ -96,7 +108,18 @@ export async function bridgeInfo() {
     return { online: false, running: false, workflows: [], error: String(e) }
   }
 }
-export function recipe(p: Project, s: Shot, quality: string, opts: { expectedPrompt?: string } = {}) {
+export function recipe(
+  p: Project,
+  original: Shot,
+  quality: string,
+  opts: { expectedPrompt?: string; continuity?: Continuity; revision?: number } = {},
+) {
+  const c = strategy(original, opts.continuity)
+  const s = effectiveShot(original, c)
+  if (c) guard(cfg.engine !== 'mcp', '连续镜头请使用独立 Tela 引擎或本机 CLI')
+  if (c?.mode === 'extend') guard(opts.revision === p.rev, '请先预览续拍并提交最新 revision')
+  const info = videoInfo(p, original, quality, c)
+  const plan = info.continuity
   const inputs = s.refs.map((a) => asset(p, a)!)
   if (s.mode === 'text') guard(!inputs.length, '已绑定素材，请切到多参考或首尾帧模式')
   if (s.mode === 'reference') guard(inputs.length, '多参考模式需要绑定素材')
@@ -105,7 +128,7 @@ export function recipe(p: Project, s: Shot, quality: string, opts: { expectedPro
       inputs.length > 0 && inputs.length <= 2 && inputs.every((a) => a.kind === 'image'),
       '按先后顺序指定首帧和可选尾帧',
     )
-  const { prompt, warn } = compose(p, s)
+  const { prompt, warn } = takePrompt(p, original, c, plan)
   const { errors } = assess(p, s)
   guard(!errors.length, errors.join(' · '))
   guard(
@@ -118,7 +141,17 @@ export function recipe(p: Project, s: Shot, quality: string, opts: { expectedPro
     '缺少可执行的画面描述。请让接入的 AI 根据中文描述填写英文动作。',
   )
   const refs = inputs.map((a) => ({ file: mediaPath(p, a.id), kind: a.kind }))
-  return { ...videoInfo(p, s, quality), prompt, refs, ratio: p.ratio }
+  guard(!c || prompt.split('||').every((part) => part.trim()), '请补齐每个窗口的动作')
+  return {
+    ...info,
+    prompt,
+    refs,
+    ratio: p.ratio,
+    requested: c,
+    shotSeconds: original.seconds,
+    take: plan?.mode === 'extend' ? plan.take : undefined,
+    historyFile: plan?.mode === 'extend' ? mediaPath(p, plan.take) : '',
+  }
 }
 type Recipe = ReturnType<typeof recipe>
 async function viaBridge(
@@ -212,8 +245,11 @@ async function viaBridge(
 }
 export async function generate(r: Recipe, work: string, ctx: Run) {
   ctx.report(0.02, '核对权重和显存预算')
-  const call = r.engine === 'auto' || r.engine === 'mcp' ? await connect(1600).catch(() => null) : null
-  let reason = 'Tela MCP 未连接'
+  const call =
+    !r.continuity && (r.engine === 'auto' || r.engine === 'mcp')
+      ? await connect(1600).catch(() => null)
+      : null
+  let reason = r.continuity ? '连续镜头使用本机引擎' : 'Tela MCP 未连接'
   if (call) {
     while ((await call('task_status')).running) {
       ctx.report(0.02, '等待 Tela 释放当前任务')
@@ -264,7 +300,7 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
     '--size',
     r.size,
     '--frames',
-    String(grids(r.seconds)),
+    String(r.continuity?.renderFrames ?? grids(r.seconds)),
     '--seed',
     String(r.seed),
     '--steps',
@@ -293,7 +329,20 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
     dest,
   ]
   args.push('--audio', 'generate')
-  if (r.mode === 'frames') {
+  if (r.continuity) {
+    const help = await probe(exe, ['--help'])
+    const extend = r.continuity.mode === 'extend'
+    guard(!extend || help.includes('--extend'), '本机引擎不支持多帧续拍，请在环境中心检查更新')
+    guard(
+      !r.continuity.window || help.includes('--window-blend'),
+      '本机引擎不支持窗口融合，请在环境中心检查更新',
+    )
+    const sound =
+      r.continuity.mode === 'extend' && (await captureHistory(r.continuity, r.historyFile, r.size, work, ctx))
+    if (extend) ctx.video?.({ historyAudio: sound })
+    args.push(...continuityArgs(r.continuity, r.steps, sound))
+  }
+  if (r.mode === 'frames' && r.continuity?.mode !== 'extend') {
     const help = await probe(exe, ['--help'])
     if (help.includes('--first-frame')) {
       args.push('--first-frame', r.refs[0].file)
@@ -345,5 +394,5 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
   )
   progress('\n')
   guard(fs.existsSync(dest), '没有生成可用的媒体，检查 Tela 运行日志')
-  return dest
+  return r.continuity ? finishTake(r.continuity, r.historyFile, dest, r.size, work, ctx) : dest
 }

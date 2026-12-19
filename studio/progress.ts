@@ -29,11 +29,17 @@ export function telaProgress(ctx: Run, steps: number, log: (line: string) => voi
     const match =
       line.match(/\b(?:done|steps?|iter(?:ation)?|denoise|sampl(?:e|ing))\s*[:=]?\s*(\d+)\s*\/\s*(\d+)\b/i) ??
       line.match(/(\d+)\s*\/\s*(\d+)\s*(?:steps?|it\b|[█▓▒░])/i)
-    if (match && +match[2] === steps && +match[1] <= steps && +match[1] > reported) {
+    // A windowed HUD counts all DiT evaluations, including the joint blending phase.
+    const total = Number(match?.[2])
+    if (match && total >= steps && total % steps === 0 && +match[1] <= total && +match[1] > reported) {
       if (hud) log(line.slice(0, 2000) + '\n')
       reported = +match[1]
-      ctx.video?.({ step: reported, totalSteps: steps })
-      stage(0.16 + (0.73 * (reported - 1)) / steps, 'H3 采样 · ' + reported + ' / ' + steps)
+      const count = total / steps
+      ctx.video?.({ step: reported, totalSteps: total, ...(count > 1 ? { windowCount: count } : {}) })
+      stage(
+        0.16 + (0.73 * (reported - 1)) / total,
+        (count > 1 ? count + ' 窗联合采样' : 'H3 采样') + ' · ' + reported + ' / ' + total,
+      )
     } else if (/\bdecode\b|ViT3DDecoder/i.test(line)) stage(0.91, '解码视频与声音')
     else if (/^stages prompt_ms=|^clip i=|^saved /i.test(line)) stage(0.95, '写入视频')
     else if (/^dit_stream resident=|^sampling\b/i.test(line)) stage(0.16, 'H3 采样')

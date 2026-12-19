@@ -9,6 +9,8 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 
 ## 接手续拍与调整切点
 
+长镜头和多帧续拍复用 `inspect_prompt`、`generate_shot`。拍摄连续动作传 `continuity={"mode":"long"}`，保留本镜已选片段续拍 4 秒传 `continuity={"mode":"extend","source":"current","seconds":4}`。从前镜接拍新镜头用 previous。把相同的 continuity、quality、预览返回的 revision 与原文 expectedPrompt 一并提交。用 list_jobs 看 video.continuity、video.seams 与候选版本。遵守用户的模型和显存预算。
+
 先读[连续性处理](../shotweave-director/references/continuity.md)或用 `get_direction` 传 `continuity=true`。按每次改动前后的实际选片核对。只改后期时无需启动 H3。
 
 1. `capture_reference` 的 shot 指来源镜头。默认按出点向前取最后可见帧。用 `inspect_frame` 看图后，保留现有角色、音色和其他绑定，按用途放进 extras 或首帧。来源变化后复核 cutReferences 中的 stale 项。

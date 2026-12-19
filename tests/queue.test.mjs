@@ -35,6 +35,21 @@ test('Video families share a precision setting and respect per-shot overrides', 
   assert.equal(videoSize('9:16', 'wide'), '864x1536')
   assert.throws(() => videoSize('4:3', 'wide'), /画幅/)
 })
+test('Window sampling reports actual total work for 8-step, four-window renders', async () => {
+  const { telaProgress } = await moduleFrom('studio/progress.ts')
+  const updates = [],
+    progress = []
+  const push = telaProgress({ video: (x) => updates.push(x), report: (v) => progress.push(v) }, 8, () => {})
+  push('loading 4/50 blocks\rstep 1/32 ▒\rstep 2/3')
+  push('2 ▒\rstep 2/32\rdone 32/32 ████ 240.0 s\n')
+  assert.deepEqual(
+    updates.map((x) => x.step),
+    [1, 2, 32],
+  )
+  assert.equal(updates.at(-1).windowCount, 4)
+  assert.equal(updates.at(-1).totalSteps, 32)
+  assert.ok(progress.at(-1) > 0.8)
+})
 test('CLI parses real HUD stages across split chunks without counting resident blocks as steps', async () => {
   const { telaProgress } = await moduleFrom('studio/progress.ts')
   const records = [],
@@ -170,6 +185,105 @@ async function harness(t, overrides = {}) {
   }
   return { url, post, bridge, until, home }
 }
+test('Long take contracts, planned cuts, protected retries and invalid combinations', async (t) => {
+  const { post } = await harness(t, { engine: 'managed' })
+  const { project, shots } = await post('create_project', {
+    title: '长镜头测试',
+    ratio: '2.39:1',
+    shots: [
+      {
+        title: 'Wind',
+        seconds: 10,
+        english: 'The door opens. || A gust turns a page. || It settles. || Shadows drift.',
+      },
+      { title: 'Lake', seconds: 30, english: 'A boat drifts slowly.' },
+    ],
+  })
+  const args = { project, shot: shots[0], continuity: { mode: 'long' } }
+  const preview = await post('inspect_prompt', args)
+  assert.deepEqual(preview.video.continuity, {
+    mode: 'long',
+    renderFrames: 243,
+    outputFrames: 240,
+    window: { frames: 90, overlap: 22, estimated: 4, blend: 'warmup:4:5' },
+  })
+  assert.equal(preview.video.size, '1280x544')
+  assert.equal(preview.prompt.split('||').length, 4)
+  assert.ok(preview.prompt.split('||').every((x) => x.includes('non_diegetic_music:')))
+  assert.equal((await post('inspect_prompt', { project, shot: shots[1] })).video.continuity.outputFrames, 720)
+  const j = await post('generate_shot', {
+    ...args,
+    kind: 'video',
+    expectedPrompt: preview.prompt,
+    revision: preview.revision,
+  })
+  const [q] = await post('list_jobs', j)
+  assert.deepEqual(q.video, preview.video)
+  assert.equal(q.video.budget, '16gb')
+  await post('cancel_job', j)
+  const retry = await post('retry_job', j)
+  assert.deepEqual((await post('list_jobs', retry))[0].video, q.video)
+  await post('cancel_job', retry)
+  await assert.rejects(post('generate_shot', { ...args, kind: 'enhance' }), /超分/)
+  await assert.rejects(
+    post('inspect_prompt', { ...args, continuity: { mode: 'long', windowFrames: 56, overlap: 39 } }),
+    /重叠/,
+  )
+  await assert.rejects(
+    post('inspect_prompt', { ...args, continuity: { mode: 'extend', source: 'previous', seconds: 4 } }),
+    /上一镜/,
+  )
+  await assert.rejects(
+    post('inspect_prompt', {
+      ...args,
+      continuity: { mode: 'extend', source: 'current', seconds: 2, path: 'outside.mp4' },
+    }),
+  )
+  await assert.rejects(
+    post('generate_shot', {
+      ...args,
+      kind: 'video',
+      continuity: { mode: 'extend', source: 'current', seconds: 2 },
+    }),
+    /revision/,
+  )
+})
+test('Multi-frame history respects actual out-points, frame ownership and reference binding', async () => {
+  const { planContinuity, continuityArgs, effectiveShot } = await moduleFrom('studio/continuity.ts')
+  const s = {
+    id: 's',
+    mode: 'frames',
+    refs: ['image'],
+    take: 'cut',
+    takes: ['cut'],
+    trimIn: 0.5,
+    trimOut: 3.5,
+    steps: 8,
+    seconds: 6,
+    prompt: 'do not replay',
+  }
+  const next = { ...s, id: 'next', take: '', takes: [] }
+  const p = { shots: [s, next], assets: [{ id: 'cut', kind: 'video', duration: 9 }] }
+  const ext = { mode: 'extend', source: 'current', seconds: 7, prompt: 'walk' }
+  const plan = planContinuity(p, s, ext)
+  assert.deepEqual(
+    [plan.trimIn, plan.trimOut, plan.history, plan.prefix, plan.added, plan.outputFrames, plan.renderFrames],
+    [0.5, 3.5, 39, 72, 168, 240, 209],
+  )
+  assert.deepEqual(continuityArgs(plan, 8, true).slice(0, 2), ['--extend', 'history.mp4:39'])
+  assert.equal(continuityArgs(plan, 8, false)[1], 'history.mp4:39:no-audio')
+  const fromPrevious = planContinuity(p, next, { ...ext, source: 'previous' })
+  assert.equal(fromPrevious.outputFrames, 168)
+  assert.equal(fromPrevious.take, 'cut')
+  assert.deepEqual(effectiveShot(s, ext).refs, [])
+  assert.deepEqual(effectiveShot({ ...s, mode: 'reference' }, ext).refs, ['image'])
+  assert.equal(effectiveShot(s, ext).prompt, 'walk')
+  assert.equal(s.prompt, 'do not replay')
+  assert.throws(() => planContinuity(p, s, { ...ext, historyFrames: 90 }), /不足/)
+  assert.throws(() => planContinuity(p, s, { ...ext, historyFrames: 22, audio: true }), /原声/)
+  p.assets[0].archived = true
+  assert.throws(() => planContinuity(p, s, ext), /可用/)
+})
 test(
   'Serial queue, resume, strict budget, live updates, cancellation and protected retries',
   { timeout: 28000 },
