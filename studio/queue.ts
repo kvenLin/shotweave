@@ -116,7 +116,9 @@ export function enqueue(
       export: '导出成片',
     }[action] +
     ' · ' +
-    (s?.title || p?.title || opts.profile)
+    (s?.title ||
+      p?.title ||
+      (opts.engineVersion ? 'Tela ' + opts.engineVersion + ' · ' + opts.profile : opts.profile))
   const j: Job = {
     id: id(),
     project: pid,
@@ -285,7 +287,7 @@ export async function pump() {
     }
     let p = checkedProject()
     if (j.action === 'install') {
-      await install(j.recipe.profile, ctx)
+      await install(j.recipe.profile, ctx, j.recipe.engineVersion)
     } else {
       guard(p, '项目已移走')
       work = ensure(path.join(cfg.cache, 'jobs', j.id))

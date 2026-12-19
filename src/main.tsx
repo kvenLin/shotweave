@@ -127,6 +127,7 @@ function App() {
       cast: '角色音色',
       global_cast: '全局角色',
       queue: '任务队列',
+      environment: '环境中心',
     } as const
     const target = Object.hasOwn(library, key) ? library[key as keyof typeof library] : undefined
     if (!p) {

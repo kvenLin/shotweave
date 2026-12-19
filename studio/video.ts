@@ -43,6 +43,8 @@ export type VideoInfo = ReturnType<typeof videoModel> & {
   seconds: number
   mode: Shot['mode']
   quality: string
+  engineVersion?: string
+  build?: string
   routeReason?: string
   route?: 'cli' | 'mcp'
   batch?: string

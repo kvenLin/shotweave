@@ -15,10 +15,18 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 2. `inspect_transition` 和 `repair_transition` 的 shot 指后镜。前者可传候选 take 与试剪参数，返回原片时间、上下两排图和连播 WAV。后者使用当前已选剪点和最新 revision，motion、sound 可单独用。先听准范围，再修无对白处的声音。
 3. 经 `list_jobs`、`get_project` 查到修复候选后，按新片从零起算，重新检查两端，写 `record_take_review`。只有在授权剪辑后才用 `edit_cut` 选片，核对旧版仍可切回、已审镜头未变。工具不可用时按实际剪点分别用 `inspect_frame` 和 `inspect_voice`，如实说明未验证的部分。
 
+## 独立引擎
+
+用户希望查看引擎时用 `open_studio` 传 page=environment。先读 `inspect_environment` 返回的 runtime、budget 和 profile。managed 模式无需启动 Tela Studio，bridge.disabled 为真代表未启用外部接入。核对 runtime.executable、active 和 CUDA 分支，已有模型继续按原目录使用。单独升级引擎不可改动模型、预算和项目。
+
+1. 用户要求查更新时，传 `checkUpdates=true` 获取官方正式版。联网失败时可用 runtime.available 中的已登记版本。
+2. 用 `setup_plan` 传 profile 为 cuda128 或 cuda134，并传 engineVersion，例如 0.5.25。核对体积和安装位置。仅安装引擎时不要提交 fl、nv 或 ref_nv。
+3. 在用户明确同意且已授权安装后，用相同参数与 `confirm=true` 调用 `install_profile`，用 `list_jobs` 跟进，再复查 `inspect_environment`。切回已安装版本走同一入口。模型缺失时另行确认安装。
+
 ## 统一调度
 
 - 先查 `inspect_environment` 的 profile、referenceProfile、budget、engine 与 paused。多参考 INT4、NVFP4、INT8 的安装方案分别为 ref、ref_nv、ref_int8。缺文件用 setup_plan 核实，安装前须获明确许可。不得自行改变预算、降低精度或切换外部模型。
-- 所有 H3 试拍、补拍、批量生成与超分都通过镜织 `generate_shot` 入队。镜织负责选择 Tela MCP 或 CLI。不要另起外部脚本、直接提交 Tela 或用 attach_media 冒充队列结果。已存在的原片可以按用户要求导入。
+- 所有 H3 试拍、补拍、批量生成与超分都通过镜织 `generate_shot` 入队。默认通过镜织独立引擎运行，外部桥接仅用于用户显式选择的兼容模式。不要另起外部脚本、直接提交 Tela 或用 attach_media 冒充队列结果。已存在的原片可以按用户要求导入。
 - 生成前用 `inspect_prompt` 核对 video 与原文，提交时传同一 quality 和 expectedPrompt。用户要求精确 16:9 或 9:16 时可用 wide。保存每个 job，用 `list_jobs` 报告阶段、实际路径、采样步数和结果。需要一起查看未完成的图片时加 includeImages=true。用户要看进度时用 `open_studio` 传 page=queue。中断时先查对应批次和项目候选，禁止重复投递。
 
 ## 每次创作先匹配角色
@@ -60,7 +68,7 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 ## 常用流程
 
 1. 用 `open_studio` 打开可见界面，需要后台调用时传 `show: false`。先看 `list_projects`。读取用户指定的项目，遵守当前范围和权限。遇到被拒绝的动作，说明需在哪个面板授权。只用工作台对外的 MCP 工具。
-2. 若用户要求准备环境，先用 `inspect_environment` 核对 NVIDIA 显存、驱动、FFmpeg、Tela 与预设。用 `setup_plan` 告知增量空间。用户要求安装、工作台已开启安装权限时，用 `install_profile` 和 `confirm: true` 装指定版本。优先复用已有文件。仅做图片准备时只需 ffmpeg，视频按实际需求选 fl、ref 或 sr。检查 `list_jobs` 完成状态，再复检环境。新机没有 Tela Studio 时可直接用 CLI。不要自动更新驱动。
+2. 若用户要求准备环境，先用 `inspect_environment` 核对 NVIDIA 显存、驱动、FFmpeg 和独立引擎版本。用 `setup_plan` 告知增量空间。用户要求安装、工作台已开启安装权限时，用 `install_profile` 和 `confirm: true` 装指定版本。优先复用已有文件。仅做图片准备时只需 ffmpeg，视频按实际需求选 fl、ref 或 sr。检查 `list_jobs` 完成状态，再复检环境。不要自动更新驱动。
 3. 创作时先看 `get_project` 和 `pending_work`。只给一句想法时，由你担任编剧、导演，明确人物目标、阻力和结尾的可见变化。每镜 3 至 8 秒，只推进一个动作。交代机位、人物左右、视线、光源和上镜结束姿态。用 `create_project` 的 shots 写入完整方案，已有项目用 `edit_project`、`add_shot`、`edit_shot`。传 revision 防止覆盖人工修改。保留原素材。
 4. `description` 写中文，`english` 忠实翻译场景和动作顺序，不要翻译中文台词。每行一句“角色名：台词”。全片相同的发型、五官、妆造、肤色与光线用英文写在 look。台词结束后，听者才抬手或移开视线，先停顿、对视再接近。同一镜头避免多次动作和抢话。手写 prompt 会覆盖自动视频提示词。修改画面时同步修订或清空它。
 5. 把获准的参考图、音色片段、既有视频或配乐放进项目 inbox，用 `attach_media` 登记文件名。人物图和干净的音色各自按首次说话顺序传入 refs。角色互换台词时同步调整音色顺序。多参考选 reference，首尾帧选 frames，纯文字选 text。用 `inspect_prompt` 检查六段提示词及警告。原声随 H3 生成，配乐留到剪辑。

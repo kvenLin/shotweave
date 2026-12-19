@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
-import { Readable, Transform } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
+import { probe, hash, download } from './artifacts'
+import { enginePlan, installEngine, isEngine, managedBinary, preferredVersion, runtimeStatus } from './engine'
+export { probe, hash } from './artifacts'
 import catalog from './catalog.json'
-import { cfg, root, configFile, save, first, exec, guard, ensure, run, type Run } from './base'
+import { cfg, root, configFile, save, first, guard, ensure, run, type Run } from './base'
 export const entry = (key: string) => {
   const e = catalog.find((v) => v.id === key)
   guard(e, '不支持的模型版本')
@@ -33,12 +33,11 @@ function destination(k: string) {
   if (isArchive(k)) return path.join(cfg.cache, 'archives', row.file)
   return path.join(cfg.models, row.file.replace(/^dit\//, 'diffusion_models/'))
 }
-const isArchive = (k: string) => k.startsWith('cuda') || k === 'uv' || k === 'ffmpeg'
-const binPath = (k: string) =>
-  path.join(cfg.cache, 'tools', k, k === 'uv' ? 'uv.exe' : k === 'ffmpeg' ? 'bin/ffmpeg.exe' : 'bin/tela.exe')
+const isArchive = (k: string) => k === 'uv' || k === 'ffmpeg'
+const binPath = (k: string) => path.join(cfg.cache, 'tools', k, k === 'uv' ? 'uv.exe' : 'bin/ffmpeg.exe')
 const py = () => path.join(cfg.cache, 'superres', 'Scripts', 'python.exe')
 export const python = () => first(py(), cfg.python)
-export const binary = () => first(cfg.tela, binPath(cfg.version))
+export const binary = () => (cfg.engine === 'managed' ? managedBinary() : first(cfg.tela) || managedBinary())
 export function model(k: string) {
   if (isArchive(k)) return binPath(k)
   if (k === 'sr' && !fs.existsSync(destination(k))) {
@@ -58,36 +57,26 @@ export const valid = (k: string) => {
   return isArchive(k) || size === entry(k).size || size === entry(k).previous?.size
 }
 export const ffprobe = () => path.join(path.dirname(cfg.ffmpeg), 'ffprobe.exe')
-export async function probe(program: string, args: string[], timeout = 6000) {
-  if (!program) return ''
-  try {
-    return (await exec(program, args, { windowsHide: true, timeout })).stdout.trim()
-  } catch {
-    return ''
-  }
-}
-export async function hash(file: string, signal?: AbortSignal) {
-  const h = createHash('sha256')
-  for await (const x of fs.createReadStream(file, { signal, highWaterMark: 4 * 1024 * 1024 })) h.update(x)
-  return h.digest('hex')
-}
-export function plan(profile: string) {
+export function plan(profile: string, engineVersion?: string) {
   guard(Object.hasOwn(profiles, profile), '请选择已登记的版本')
   const keys = [...profiles[profile]]
   if (profile === 'sr' && !python()) keys.push('uv')
-  if (!isArchive(profile) && profile !== 'sr' && !binary()) keys.unshift(cfg.version)
-  if (!isArchive(profile) && (!fs.existsSync(cfg.ffmpeg) || !fs.existsSync(ffprobe()))) keys.unshift('ffmpeg')
+  if (!isEngine(profile) && !isArchive(profile) && profile !== 'sr' && cfg.engine !== 'mcp' && !binary())
+    keys.unshift(cfg.version)
+  if (!isEngine(profile) && !isArchive(profile) && (!fs.existsSync(cfg.ffmpeg) || !fs.existsSync(ffprobe())))
+    keys.unshift('ffmpeg')
   const items = keys.map((k) => {
+    if (isEngine(k)) return enginePlan(k, isEngine(profile) ? engineVersion : preferredVersion())
     const item = entry(k),
       location = model(k),
       ready = valid(k)
     const previous = ready && item.previous?.size === fs.statSync(location).size ? item.previous : undefined
-    return { ...item, ...previous, ready, location }
+    return { ...item, ...previous, ready, location, cached: false }
   })
-  return { profile, items, bytes: items.filter((i) => !i.ready).reduce((s, i) => s + i.size, 0) }
+  return { profile, items, bytes: items.filter((i) => !i.ready && !i.cached).reduce((s, i) => s + i.size, 0) }
 }
-export async function diagnostics() {
-  const [gpu, ff, fp, cli, sr] = await Promise.all([
+export async function diagnostics(checkUpdates = false) {
+  const [gpu, ff, fp, cli, sr, runtime] = await Promise.all([
     probe('nvidia-smi', [
       '--query-gpu=name,memory.total,memory.free,driver_version,utilization.gpu,compute_cap',
       '--format=csv,noheader,nounits',
@@ -100,15 +89,17 @@ export async function diagnostics() {
       '-c',
       'import importlib.util as i;print(int(all(i.find_spec(k) for k in ["torch","spandrel","numpy"])))',
     ]),
+    runtimeStatus(checkUpdates),
   ])
   const [name, total, free, driver, load, cap] = gpu
     .split('\n')[0]
     .split(',')
     .map((s) => s.trim())
   const gpuInfo = name ? { name, total: +total, free: +free, driver, load: +load, cap: +cap } : null
-  const plans = Object.keys(profiles).map(plan)
+  const plans = Object.keys(profiles).map((k) => plan(k))
   return {
     gpu: gpuInfo,
+    runtime: { ...runtime, executable: binary() },
     ffmpeg: !!(ff && fp),
     cli,
     sr: sr === '1' && valid('sr'),
@@ -119,82 +110,12 @@ export async function diagnostics() {
       ? '先安装 NVIDIA 驱动并重启电脑'
       : !ff || !fp
         ? '从完整便携包启动，或指定 FFmpeg 所在位置'
-        : !cli
-          ? '安装 Tela CUDA 运行包'
+        : !cli && cfg.engine !== 'mcp'
+          ? '请安装镜织独立引擎，已有模型会自动复用'
           : plan(cfg.profile).bytes
             ? '下载当前 H3 方案缺失的权重'
             : '可以先渲染一个短镜头',
   }
-}
-async function download(k: string, ctx: Run) {
-  const item = entry(k),
-    file = destination(k)
-  const name = path.basename(file)
-  const url = item.repo
-    ? (cfg.mirror ? 'https://hf-mirror.com/' : 'https://huggingface.co/') +
-      item.repo +
-      '/resolve/main/' +
-      item.file
-    : (urls[k] || gh + 'sfumato-ai/tela/releases/download/v0.5.17/') + name
-  ensure(path.dirname(file))
-  const temp = file + '.shotweave-part'
-  let start = fs.existsSync(temp) ? fs.statSync(temp).size : 0
-  if (start > item.size) start = 0
-  if (start < item.size) {
-    const stat = fs.statfsSync(path.dirname(file))
-    guard(
-      stat.bavail * stat.bsize > item.size - start + (isArchive(k) ? 2e9 : 1e8),
-      '剩余磁盘空间不足，请切换目录',
-    )
-    const response = await fetch(url, {
-      headers: start ? { Range: 'bytes=' + start + '-' } : {},
-      signal: ctx.signal,
-    })
-    guard(response.ok && response.body, '下载失败 HTTP ' + response.status + '，请检查连接或切换镜像')
-    if (response.status === 206)
-      guard(
-        response.headers.get('content-range') === 'bytes ' + start + '-' + (item.size - 1) + '/' + item.size,
-        '断点校验失败，服务端范围异常',
-      )
-    else start = 0
-    const began = Date.now()
-    let bytes = start,
-      last = 0
-    const meter = new Transform({
-      transform(buf, _enc, cb) {
-        bytes += buf.length
-        if (bytes > item.size) return cb(Error('资源大小超出清单'))
-        if (Date.now() - last > 700) {
-          ctx.transfer?.({
-            bytes,
-            total: item.size,
-            rate: Math.round(((bytes - start) * 1000) / Math.max(1000, Date.now() - began)),
-          })
-          ctx.report(
-            (bytes / item.size) * 0.9,
-            item.name + ' · ' + Math.round((100 * bytes) / item.size) + '%',
-          )
-          last = Date.now()
-        }
-        cb(null, buf)
-      },
-    })
-    await pipeline(
-      Readable.fromWeb(response.body as any),
-      meter,
-      fs.createWriteStream(temp, { flags: start ? 'a' : 'w' }),
-      { signal: ctx.signal },
-    )
-  }
-  ctx.transfer?.()
-  guard(fs.statSync(temp).size === item.size, '下载中断，重试将继续')
-  ctx.report(0.91, '校验 SHA-256 · ' + name)
-  if ((await hash(temp, ctx.signal)) !== item.sha256) {
-    fs.renameSync(temp, temp + '.bad-' + Date.now())
-    throw Error('SHA-256 与清单不符，已隔离未使用。')
-  }
-  if (fs.existsSync(file)) fs.renameSync(file, file + '.previous-' + Date.now())
-  fs.renameSync(temp, file)
 }
 async function installOne(k: string, ctx: Run) {
   const fp = model(k)
@@ -205,7 +126,16 @@ async function installOne(k: string, ctx: Run) {
   }
   if (isArchive(k) && valid(k)) return
   const file = destination(k)
-  if (!fs.existsSync(file) || (await hash(file, ctx.signal)) !== entry(k).sha256) await download(k, ctx)
+  const item = entry(k)
+  if (!isArchive(k) || !fs.existsSync(file) || (await hash(file, ctx.signal)) !== item.sha256) {
+    const url = item.repo
+      ? (cfg.mirror ? 'https://hf-mirror.com/' : 'https://huggingface.co/') +
+        item.repo +
+        '/resolve/main/' +
+        item.file
+      : urls[k] + path.basename(file)
+    await download(item, file, url, isArchive(k), ctx)
+  }
   if (!isArchive(k)) return
   const out = ensure(path.join(cfg.cache, 'tools', k))
   await run('tar.exe', ['-xf', file, '-C', out, ...(k === 'ffmpeg' ? ['--strip-components', '1'] : [])], ctx)
@@ -217,20 +147,22 @@ async function installOne(k: string, ctx: Run) {
   }
   guard(fs.existsSync(binPath(k)), '运行包目录不符合预期，请在设置中指定程序位置')
 }
-export async function install(profile: string, ctx: Run) {
-  const list = plan(profile).items
+export async function install(profile: string, ctx: Run, engineVersion?: string) {
+  const list = plan(profile, engineVersion).items
   for (const [idx, it] of list.entries()) {
     ctx.signal.throwIfAborted()
-    await installOne(it.id, { ...ctx, report: (p, msg) => ctx.report((idx + p) / (list.length + 1), msg) })
+    const progress: Run = {
+      ...ctx,
+      report: (p, msg) => ctx.report((idx + p) / (list.length + (profile === 'sr' ? 1 : 0)), msg),
+    }
+    if ('version' in it && isEngine(it.id)) {
+      await installEngine(it.id, it.version, progress)
+      continue
+    }
+    await installOne(it.id, progress)
     if (it.id === 'ffmpeg') {
       guard(await probe(binPath('ffmpeg'), ['-version']), '无法启动 FFmpeg')
       cfg.ffmpeg = binPath('ffmpeg')
-      save(configFile, cfg)
-    }
-    if (it.id.startsWith('cuda')) {
-      guard(await probe(binPath(it.id), ['--version']), 'Tela 无法启动，请检查显卡驱动')
-      cfg.tela = binPath(it.id)
-      cfg.version = it.id
       save(configFile, cfg)
     }
   }

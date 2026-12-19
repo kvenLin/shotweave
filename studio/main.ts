@@ -18,6 +18,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import {
   cfg,
   configFile,
+  migrateEngine,
   guard,
   findProject,
   mediaPath,
@@ -199,7 +200,7 @@ async function serve() {
   guard(await lease(home, 'service'), '这个镜织工作区已有服务')
   // Several Codex clients can load this module together. Only the workspace
   // owner may publish the first config, before any queued work can start.
-  if (!fs.existsSync(configFile)) save(configFile, cfg)
+  if (migrateEngine || !fs.existsSync(configFile)) save(configFile, cfg)
   const reservation = await reserveData(cfg.data)
   reservation?.commit()
   for (const [route, name] of Object.entries(files))
@@ -253,7 +254,7 @@ async function mcp() {
       instructions:
         '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
-        ' 所有视频（包括多参考 NVFP4）与超分用 generate_shot 入队，禁止用外部 CLI 或 Tela 绕过队列。list_jobs 跟踪，open_studio(page=queue) 查看进度。回复意见用 respond_to_note。不得自行审核。\n' +
+        ' 默认独立引擎由镜织安装和升级，无需外部桌面程序或服务。核对 inspect_environment 的 runtime 和预算，安装前须单独确认，保留模型目录。所有视频（包括多参考 NVFP4）与超分用 generate_shot 入队，禁止用外部 CLI 或 Tela 绕过队列。list_jobs 跟踪，open_studio(page=queue) 查看进度。回复意见用 respond_to_note。不得自行审核。\n' +
         directorGuide,
     },
   )
@@ -264,7 +265,7 @@ async function mcp() {
       readOnlyHint: effect === 'read',
       idempotentHint: effect === 'read',
       destructiveHint: !['read', 'open', 'add'].includes(effect),
-      openWorldHint: effect === 'install',
+      openWorldHint: effect === 'install' || name === 'inspect_environment' || name === 'setup_plan',
     }
     const schema = { description: t.desc, inputSchema: t.shape.shape, annotations }
     server.registerTool(name, schema, async (args: any) => {

@@ -33,38 +33,18 @@ export const under = (p: string, dir: string) => {
 }
 const near = [path.resolve(root, '..'), path.resolve(root, '../../..')]
 const local = (s: string) => first(...near.map((v) => path.join(v, s)))
-const appDir = process.env.ProgramFiles || 'C:\\Program Files'
-function findTela() {
-  for (const d of [
-    path.resolve(root, '..'),
-    appDir,
-    path.join(process.env.LOCALAPPDATA || home, 'Programs'),
-    path.join(path.parse(root).root, 'software'),
-  ]) {
-    if (!fs.existsSync(d)) continue
-    const file = first(
-      ...fs
-        .readdirSync(d)
-        .filter((v) => /^tela[- ]studio/i.test(v))
-        .sort()
-        .reverse()
-        .map((v) => path.join(d, v, 'resources/bin/tela.exe')),
-    )
-    if (file) return file
-  }
-  return local('runtime/bin/tela.exe')
-}
 function defaults(): Config {
   return {
     data: path.join(home, 'projects'),
     models: local('models') || path.join(home, 'models'),
     cache: path.join(home, 'cache'),
     exports: path.join(home, 'exports'),
-    tela: findTela(),
+    tela: '',
     ffmpeg: first(path.join(root, 'bin', 'ffmpeg.exe'), local('tools/ffmpeg/ffmpeg.exe')) || 'ffmpeg.exe',
     python: first(path.join(path.parse(root).root, 'env/ComfyUI/.venv/Scripts/python.exe')),
     port: 17861,
-    engine: 'auto',
+    engine: 'managed',
+    engineVersion: '',
     budget: '12gb',
     version: 'cuda128',
     profile: 'fl',
@@ -79,7 +59,15 @@ function defaults(): Config {
     keyEnv: 'SHOTWEAVE_LLM_KEY',
   }
 }
-export const cfg: Config = { ...defaults(), ...read(configFile, {}) }
+const stored = read<Partial<Config>>(configFile, {})
+export const cfg: Config = { ...defaults(), ...stored }
+// v0.8 and earlier auto-detected a binary inside the desktop app. Never launch that path during migration.
+export const migrateEngine = stored.engineVersion === undefined
+if (migrateEngine) {
+  const bundled = /[\\/]resources[\\/]bin[\\/]tela\.exe$/i.test(cfg.tela)
+  if (bundled) cfg.tela = ''
+  if (cfg.engine !== 'mcp') cfg.engine = cfg.tela ? 'cli' : 'managed'
+}
 export const exec = promisify(execFile)
 export type Progress = (n: number, msg: string) => void
 export type Run = {

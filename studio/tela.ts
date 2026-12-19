@@ -2,7 +2,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { cfg, guard, mediaPath, run, type Run } from './base'
-import { binary, entry, plan, model, probe, valid } from './environment'
+import { binary, ffprobe, entry, plan, model, probe, valid } from './environment'
 import { asset, type Project, type Shot } from './types'
 import { assess } from './assessment'
 import { compose } from './prompts'
@@ -16,6 +16,9 @@ export function videoInfo(p: Project, s: Shot, quality = 'standard'): VideoInfo 
     ...modelInfo,
     budget: cfg.budget,
     engine: cfg.engine,
+    ...(cfg.engine === 'managed' && cfg.engineVersion
+      ? { engineVersion: cfg.engineVersion, build: cfg.version }
+      : {}),
     quality,
     size: videoSize(p.ratio, quality),
     checkpoint: path.basename(model(modelInfo.selected)),
@@ -209,7 +212,7 @@ async function viaBridge(
 }
 export async function generate(r: Recipe, work: string, ctx: Run) {
   ctx.report(0.02, '核对权重和显存预算')
-  const call = await connect(1600).catch(() => null)
+  const call = r.engine === 'auto' || r.engine === 'mcp' ? await connect(1600).catch(() => null) : null
   let reason = 'Tela MCP 未连接'
   if (call) {
     while ((await call('task_status')).running) {
@@ -217,7 +220,7 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
       await wait(2000, undefined, { signal: ctx.signal })
     }
   }
-  if (r.engine !== 'cli' && call) {
+  if (call) {
     const flows = (await call('workflows')).workflows as any[]
     const remote = (await call('status')).config?.models_dir
     const same = remote && path.resolve(remote).toLowerCase() === path.resolve(cfg.models).toLowerCase()
@@ -234,9 +237,13 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
         : '预设量化或显存预算不匹配（需要 ' + r.quant + ' / ' + r.budget + '）'
   }
   if (r.engine === 'mcp') throw Error('Tela MCP · ' + reason + '，请调整预设或选择自动模式')
-  ctx.video?.({ route: 'cli', routeReason: r.engine === 'auto' ? reason : undefined })
+  ctx.video?.({
+    route: 'cli',
+    routeReason: r.engine === 'auto' ? reason : undefined,
+    ...(r.engine === 'managed' ? { engineVersion: cfg.engineVersion, build: cfg.version } : {}),
+  })
   const exe = binary()
-  guard(exe, '请在环境中心安装 Tela')
+  guard(exe, '请在环境中心安装或修复镜织独立引擎。模型和项目会保留。')
   const missing = plan(r.selected).items.filter((x) => !x.ready && !['turbo', 'pika'].includes(x.id))
   guard(!missing.length, '模型缺失 · ' + missing.map((x) => x.name).join('、'))
   if (r.quant === 'nvfp4') {
@@ -321,6 +328,14 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
     progress,
     {
       ...process.env,
+      ...(r.engine === 'managed'
+        ? {
+            TELA_OFFLINE: '1',
+            TELA_FFMPEG: cfg.ffmpeg,
+            TELA_FFPROBE: ffprobe(),
+            TELA_CACHE: path.join(cfg.cache, 'tela'),
+          }
+        : {}),
       TELA_MODELS: cfg.models,
       TELA_PREVIEW_PROTO: 'ansi',
       NO_COLOR: undefined,

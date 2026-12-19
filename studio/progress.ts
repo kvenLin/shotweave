@@ -24,7 +24,7 @@ export function telaProgress(ctx: Run, steps: number, log: (line: string) => voi
     const hud = /^(?:vram |compute |→ |░|encode |decode |step |loading )/i.test(line)
     if (!hud || /error|fail|oom/i.test(line)) log(line.slice(0, 2000) + '\n')
     const loading = line.match(/(\d+)\s*\/\s*(\d+)\s*blocks/i)
-    if (loading && +loading[2] > 0)
+    if (loading && +loading[2] > 0 && highest < 0.1)
       return stage(0.06 + 0.04 * (+loading[1] / +loading[2]), '加载权重 · ' + loading[1] + ' / ' + loading[2])
     const match =
       line.match(/\b(?:done|steps?|iter(?:ation)?|denoise|sampl(?:e|ing))\s*[:=]?\s*(\d+)\s*\/\s*(\d+)\b/i) ??

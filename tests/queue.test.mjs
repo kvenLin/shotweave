@@ -54,11 +54,12 @@ test('CLI parses real HUD stages across split chunks without counting resident b
   assert.ok(records.every(([v], i) => !i || v >= records[i - 1][0]))
   assert.doesNotMatch(log.join(''), /\x1b|▀/)
 })
-async function harness(t) {
+async function harness(t, overrides = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'shotweave-queue-'))
   const models = path.join(home, 'models')
-  const bridge = { budget: '12gb', submissions: [], cancelled: [], progress: 42, fail: false }
+  const bridge = { calls: 0, budget: '12gb', submissions: [], cancelled: [], progress: 42, fail: false }
   const server = createServer(async (req, res) => {
+    bridge.calls++
     let body = ''
     for await (const chunk of req) body += chunk
     const { id, params, method } = JSON.parse(body)
@@ -124,6 +125,7 @@ async function harness(t) {
     paused: true,
     engine: 'mcp',
     tela: path.join(home, 'absent.exe'),
+    ...overrides,
   }
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config))
   const port = 22000 + Math.floor(Math.random() * 32000)
@@ -166,7 +168,7 @@ async function harness(t) {
     }
     assert.fail(JSON.stringify(await post('list_jobs', { job })))
   }
-  return { url, post, bridge, until }
+  return { url, post, bridge, until, home }
 }
 test(
   'Serial queue, resume, strict budget, live updates, cancellation and protected retries',
@@ -252,3 +254,29 @@ test(
     await assert.rejects(post('retry_job', first), /重新核对/)
   },
 )
+test('Legacy Studio paths migrate without probing the bridge or changing a model directory', async (t) => {
+  const pathInStudio = path.resolve('legacy', 'resources', 'bin', 'tela.exe')
+  const { post, bridge, home, until } = await harness(t, { engine: 'auto', tela: pathInStudio })
+  const info = await post('inspect_environment')
+  assert.equal(info.engine, 'managed')
+  assert.equal(info.runtime.executable, '')
+  assert.equal(info.bridge.disabled, true)
+  const config = JSON.parse(fs.readFileSync(path.join(home, 'config.json')))
+  assert.equal(config.models, path.join(home, 'models'))
+  assert.equal(config.tela, '')
+  assert.equal(config.budget, '16gb')
+  assert.equal(config.profile, 'nv')
+  const {
+    project,
+    shots: [shot],
+  } = await post('create_project', {
+    title: 'Migration',
+    shots: [{ english: 'A small boat moves slowly across an empty lake at dawn.' }],
+  })
+  const { job } = await post('generate_shot', { project, shot, kind: 'video' })
+  await post('config', { paused: false })
+  const record = await until(job, 'failed')
+  assert.match(record.message, /独立引擎/)
+  assert.equal(record.video.engine, 'managed')
+  assert.equal(bridge.calls, 0)
+})

@@ -260,7 +260,12 @@ export function Production() {
           </Field>
           <small>
             {videoSize(p.ratio, quality).replace('x', ' × ')}　·　预算 {state.config.budget.toUpperCase()}
-            　·　{state.config.engine === 'auto' ? '自动调度' : 'Tela ' + state.config.engine.toUpperCase()}
+            　·　
+            {state.config.engine === 'managed'
+              ? '本机 Tela ' + (state.config.engineVersion || '待安装')
+              : state.config.engine === 'auto'
+                ? '自动调度'
+                : 'Tela ' + state.config.engine.toUpperCase()}
           </small>
           <div className="two">
             <Field name="清晰度">

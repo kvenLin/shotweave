@@ -82,7 +82,11 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     for (const { name, annotations } of tools) {
       assert.equal(annotations.readOnlyHint, reads.has(name), name)
       assert.equal(annotations.idempotentHint, reads.has(name), name)
-      assert.equal(annotations.openWorldHint, name === 'install_profile', name)
+      assert.equal(
+        annotations.openWorldHint,
+        ['install_profile', 'inspect_environment', 'setup_plan'].includes(name),
+        name,
+      )
       if (
         !reads.has(name) &&
         ![
@@ -119,6 +123,18 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       assert(!result.tools.find((t) => t.name === name))
     assert.equal((await ai('open_studio', { show: false })).url, base)
     assert.equal((await ai('list_projects')).projects.length, 0)
+    const engine = { profile: 'cuda128', engineVersion: '0.5.25' }
+    await assert.rejects(ai('install_profile', engine), /confirm/)
+    await assert.rejects(ai('install_profile', { ...engine, confirm: true }), /安装权限/)
+    await assert.rejects(ai('setup_plan', { ...engine, engineVersion: '../bad' }))
+    assert.equal(
+      (await ai('open_studio', { show: false, page: 'environment' })).url,
+      base + '/?page=environment',
+    )
+    const preview = await ai('setup_plan', engine)
+    assert.equal(preview.items.length, 1)
+    assert.equal(preview.items[0].version, engine.engineVersion)
+    assert.equal(preview.items[0].build, engine.profile)
     await assert.rejects(ai('install_profile', { profile: 'ref' }), /confirm/)
     await assert.rejects(ai('install_profile', { profile: 'ref', confirm: true }), /安装权限/)
     await assert.rejects(post('list_projects', {}, { Origin: 'https://evil.invalid' }), /本机/)

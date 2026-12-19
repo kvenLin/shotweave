@@ -59,6 +59,7 @@ import {
 } from './images'
 import { setTimeout as wait } from 'node:timers/promises'
 import { assess, context, stillPlan } from './assessment'
+import { resolveEngine } from './engine'
 import { diagnostics, plan } from './environment'
 import { videoModel } from './video'
 import { bridgeInfo, videoInfo } from './tela'
@@ -392,8 +393,11 @@ export async function invoke(
     }
     case 'inspect_environment':
       return {
-        ...(await diagnostics()),
-        bridge: await bridgeInfo(),
+        ...(await diagnostics(a.checkUpdates)),
+        bridge:
+          cfg.engine === 'mcp' || cfg.engine === 'auto'
+            ? await bridgeInfo()
+            : { online: false, running: false, workflows: [], disabled: true },
         engine: cfg.engine,
         profile: cfg.profile,
         budget: cfg.budget,
@@ -402,9 +406,12 @@ export async function invoke(
         allowSetup: cfg.allowSetup,
       }
     case 'setup_plan':
-      return plan(a.profile)
-    case 'install_profile':
-      return { job: enqueue(actor, 'install', undefined, undefined, a) }
+      return plan(a.profile, await resolveEngine(a.profile, a.engineVersion))
+    case 'install_profile': {
+      const engineVersion = await resolveEngine(a.profile, a.engineVersion)
+      if (agent) auth('install')
+      return { job: enqueue(actor, 'install', undefined, undefined, { ...a, engineVersion }) }
+    }
     case 'list_projects':
       return {
         active: prefs.active,

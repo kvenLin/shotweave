@@ -497,3 +497,52 @@ audio[controls] {
   width: 100%;
   margin-top: 5px;
 }
+.engine-manager {
+  background: linear-gradient(125deg, #1c2c2b, var(--panel) 74%);
+  border: 1px solid #365049;
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+.engine-controls {
+  display: grid;
+  align-items: end;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 12px;
+}
+.engine-controls select {
+  min-width: 0;
+}
+.engine-manager h3 {
+  font-size: 14px;
+  line-height: 1.8;
+}
+.engine-manager details,
+.engine-advanced {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--dim);
+}
+.engine-manager summary,
+.engine-advanced summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.engine-manager summary:hover,
+.engine-advanced summary:hover {
+  color: var(--green);
+}
+.engine-manager details[open] > *,
+.engine-advanced[open] > * {
+  margin-top: 9px;
+}
+@media (max-width: 680px) {
+  .engine-controls {
+    grid-template-columns: 1fr 1fr;
+  }
+  .engine-controls > button {
+    grid-column: 1/-1;
+  }
+}

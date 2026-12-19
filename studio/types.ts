@@ -203,7 +203,8 @@ export type Config = {
   ffmpeg: string
   python: string
   port: number
-  engine: 'auto' | 'mcp' | 'cli'
+  engine: 'managed' | 'auto' | 'mcp' | 'cli'
+  engineVersion: string
   budget: string
   version: string
   profile: string

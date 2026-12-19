@@ -37,6 +37,11 @@ const binding = z
 const target = z.enum(['first', 'last', 'reference'])
 const advice = z.enum(['keep', 'redo', 'optional'])
 const message = z.string().trim().min(1).max(2400)
+const engineVersion = z
+  .string()
+  .regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/)
+  .optional()
+  .describe('独立 Tela 正式版本，例如 0.5.25。仅用于 cuda128 或 cuda134。')
 export const profile = set([
   'ref',
   'ref_nv',
@@ -90,7 +95,7 @@ const tool = <T extends z.ZodRawShape>(scope: Scope, desc: string, shape: z.ZodO
 export const tools = {
   open_studio: tool(
     'read',
-    '启动镜织，打开本机可见工作台并返回地址。用户希望查看时调用。',
+    '启动镜织并返回地址。用户查看独立引擎、安装或升级时用 page=environment，查看进度用 page=queue。',
     z.object({
       show: z.boolean().default(true),
       page: z
@@ -106,6 +111,7 @@ export const tools = {
           'global_cast',
           'images',
           'queue',
+          'environment',
         ])
         .optional(),
       shot: key.optional(),
@@ -113,18 +119,18 @@ export const tools = {
   ),
   inspect_environment: tool(
     'read',
-    '检测 NVIDIA、Tela CLI/MCP、FFmpeg、模型文件与安装建议，不修改设置。',
-    z.object({}),
+    '检测镜织独立引擎、显卡和模型。默认离线。仅 checkUpdates=true 时查询官方引擎更新。',
+    z.object({ checkUpdates: z.boolean().optional() }),
   ),
   setup_plan: tool(
     'read',
-    '检查指定版本的文件、位置和待下载字节。sr 是 Real-ESRGAN。',
-    z.object({ profile }),
+    '检查待下载字节。cuda128 和 cuda134 只安装对应 CUDA 分支的独立引擎，保留模型。',
+    z.object({ profile, engineVersion }),
   ),
   install_profile: tool(
     'install',
     '安装清单中选定版本和缺失依赖。需要用户在环境中心开启允许 AI 安装。',
-    z.object({ profile, confirm: z.literal(true) }),
+    z.object({ profile, engineVersion, confirm: z.literal(true) }),
   ),
   list_projects: tool('read', '列出已授权的项目和当前项目 casting，先看全局角色索引与缺项。', z.object({})),
   list_films: tool(
@@ -460,9 +466,9 @@ export const configSchema = z
     ffmpeg: z.string().min(1),
     python: z.string(),
     port: z.number().int().min(1024).max(65535),
-    engine: set(['auto', 'cli', 'mcp']),
+    engine: set(['managed', 'auto', 'cli', 'mcp']),
     budget: set(['6gb', '8gb', '12gb', '16gb', 'auto']),
-    version: set(['cuda128', 'cuda134']),
+
     profile: set(['fl', 'nv', 'int8']),
     mirror: z.boolean(),
     agent: z.boolean(),

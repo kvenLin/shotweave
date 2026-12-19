@@ -1,6 +1,6 @@
 {
   "name": "shotweave",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "在本地视频工作台编写剧本、生成分镜、导演 MiniMax H3 对白、逐条评片，并由创作者终审后导出。",
   "author": { "name": "kvenLin", "url": "https://github.com/kvenLin" },
   "homepage": "https://github.com/kvenLin/shotweave",
@@ -9,7 +9,7 @@
   "interface": {
     "displayName": "镜织 · ShotWeave",
     "shortDescription": "用本机 MiniMax H3 拍摄、审片和剪辑短片",
-    "longDescription": "与 Codex 协作写剧本、画分镜、准备定妆和音色，使用本地 NVIDIA 显卡生成原声短片。可在时间线上逐条对比、退回修改。通过人工审核并明确发起导出后才合成。适用于 Windows 和 Node.js 22.19 或更高版本。",
+    "longDescription": "与 Codex 协作写剧本、画分镜、准备定妆和音色，由镜织管理独立 Tela 引擎，复用本地模型和 NVIDIA 显卡生成原声短片。可在时间线上逐条对比、退回修改。通过人工审核并明确发起导出后才合成。适用于 Windows 和 Node.js 22.19 或更高版本。",
     "developerName": "kvenLin",
     "category": "Productivity",
     "brandColor": "#0C8669",

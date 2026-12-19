@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { useStudio, Field, Modal, Empty } from './ui'
 import { CopyText } from './Generator'
+import { EngineManager } from './EngineManager'
 import { ImageLink } from './ImageDesk'
 import { precisions, videoModel } from '../studio/video'
 import { activeImageTasks, availableImageTask } from '../studio/prep'
@@ -33,15 +34,12 @@ const titles = {
   nv: '首尾帧 / 文生 · NVFP4',
   int8: '首尾帧 / 文生 · INT8',
   sr: 'Real-ESRGAN x2plus',
-  cuda128: 'Tela 0.5.17 · CUDA 12.8',
-  cuda134: 'Tela 0.5.17 · CUDA 13.4',
 }
 const labels = {
   data: '项目数据',
   models: '模型目录',
   cache: '缓存与安装包',
   exports: '导出目录',
-  tela: 'Tela 程序',
   ffmpeg: 'FFmpeg 程序',
   python: '超分 Python',
 }
@@ -59,17 +57,25 @@ export function Settings() {
   const plan = diag?.plans.find((x) => x.profile === profile)
   const [loading, busy] = useState(false)
   const change = (key: keyof Config, value: any) => set((old) => ({ ...old, [key]: value }))
-  async function test() {
+  async function test(checkUpdates = false) {
     busy(true)
-    info(await read('inspect_environment'))
-    busy(false)
+    try {
+      const next: Info | null = await read('inspect_environment', { checkUpdates })
+      if (next) info(next)
+      return next
+    } finally {
+      busy(false)
+    }
   }
   useEffect(() => {
     if (panel === '环境中心') test()
-  }, [panel])
+  }, [panel, state.config.engineVersion, state.config.version])
   async function save() {
     const updates = Object.fromEntries(
-      Object.entries(c).filter(([k, v]) => v !== state.config[k as keyof Config] && k !== 'paused'),
+      Object.entries(c).filter(
+        ([k, v]) =>
+          v !== state.config[k as keyof Config] && !['paused', 'version', 'engineVersion'].includes(k),
+      ),
     )
     if (Object.keys(updates).length && !(await act('config', updates, '设置已保存'))) return false
     if (
@@ -103,7 +109,7 @@ export function Settings() {
         <>
           <div className="row">
             <h3 className="grow">01　检查本机环境</h3>
-            <button disabled={loading} onClick={test}>
+            <button disabled={loading} onClick={() => test()}>
               <RefreshCw className={loading ? 'spin' : ''} />
               {loading ? '检测中' : '重新检测'}
             </button>
@@ -135,8 +141,7 @@ export function Settings() {
               </div>
               <div className="row wrap">
                 {[
-                  [diag.cli, 'Tela CLI'],
-                  [diag.bridge.online, 'Tela MCP'],
+                  [diag.cli, c.engine === 'managed' ? '本地引擎' : 'Tela CLI'],
                   [diag.ffmpeg, 'FFmpeg'],
                   [diag.sr, 'x2plus'],
                 ].map(([ready, t]) => (
@@ -146,21 +151,59 @@ export function Settings() {
                   </span>
                 ))}
               </div>
-              <small>
-                {diag.next}　{diag.bridge.running ? 'Tela 正在执行外部任务' : ''}
-              </small>
+              <small>{diag.next}</small>
             </>
           )}
-          <div className="line" />
-          <h3>02　选择模型与引擎</h3>
-          <div className="two">
+          {diag && <EngineManager info={diag} loading={loading} check={() => test(true)} save={save} />}
+          <details className="engine-advanced">
+            <summary>高级设置 · {c.engine === 'managed' ? '使用镜织独立引擎' : '自定义接入'}</summary>
             <Field name="生成路径">
               <select value={c.engine} onChange={(e) => change('engine', e.target.value)}>
-                <option value="auto">自动 · 匹配预设优先走 MCP</option>
-                <option value="mcp">视频仅用 Tela MCP</option>
-                <option value="cli">仅用 Tela CLI</option>
+                <option value="managed">镜织独立引擎（默认）</option>
+                <option value="cli">自定义 Tela 程序</option>
+                <option value="auto">外部 Tela MCP 优先，允许本地执行</option>
+                <option value="mcp">仅使用外部 Tela MCP</option>
               </select>
             </Field>
+            {(c.engine === 'auto' || c.engine === 'cli') && (
+              <Field name="自定义程序，留空使用镜织已安装版本">
+                <div className="row">
+                  <input
+                    aria-label="自定义 Tela 程序"
+                    value={c.tela}
+                    onChange={(e) => change('tela', e.target.value)}
+                  />
+                  <button
+                    onClick={async () => {
+                      const file = await read('pick', { file: true })
+                      if (file) change('tela', file)
+                    }}
+                  >
+                    <FolderOpen />
+                    选择
+                  </button>
+                </div>
+              </Field>
+            )}
+            {(c.engine === 'auto' || c.engine === 'mcp') && (
+              <>
+                <Field name="外部 Tela MCP 端口">
+                  <input type="number" value={c.port} onChange={(e) => change('port', +e.target.value)} />
+                </Field>
+                <small>
+                  仅此兼容方式需启动外部桥接。
+                  {state.config.engine === c.engine
+                    ? diag?.bridge.online
+                      ? '桥接已连接'
+                      : '桥接未连接'
+                    : '保存后重新检测。'}
+                </small>
+              </>
+            )}
+          </details>
+          <div className="line" />
+          <h3>02　模型与显存</h3>
+          <div className="two">
             <Field name="默认精度 · 所有视频模式">
               <select
                 value={c.profile}
@@ -180,7 +223,7 @@ export function Settings() {
                 ))}
               </select>
             </Field>
-            <Field name="显存预算 · MCP 与 CLI">
+            <Field name="显存预算">
               <select value={c.budget} onChange={(e) => change('budget', e.target.value)}>
                 {['6gb', '8gb', '12gb', '16gb', 'auto'].map((v) => (
                   <option key={v} value={v}>
@@ -189,14 +232,7 @@ export function Settings() {
                 ))}
               </select>
             </Field>
-            <Field name="Tela MCP 端口">
-              <input type="number" value={c.port} onChange={(e) => change('port', +e.target.value)} />
-            </Field>
           </div>
-          <small>
-            镜织统一排队。自动模式下，预设权重或预算不一致会走本机 CLI。仅用 MCP 时会提示调整预设。预算传给
-            Tela，实际显存占用随阶段变化。
-          </small>
           <div className="row wrap">
             {(['text', 'reference'] as const).map((mode) => {
               const { selected, model } = videoModel(mode, 'auto', c)
@@ -207,7 +243,8 @@ export function Settings() {
                   className={profile === selected ? 'primary' : ''}
                   onClick={() => choose(selected)}
                 >
-                  {model} · {!matched ? '检查中' : matched.bytes ? '需补齐' : '已就绪'}
+                  {model} ·{' '}
+                  {!matched ? '检查中' : matched.items.some((item) => !item.ready) ? '需补齐' : '已就绪'}
                 </button>
               )
             })}
@@ -228,7 +265,7 @@ export function Settings() {
                   {v.ready ? <Check /> : <Download />}
                   <span className="grow">{v.name}</span>
                   <small>
-                    {v.ready ? '已检测到' : '待下载'} · {size(v.size)}
+                    {v.ready ? '已检测到' : v.cached ? '已缓存' : '待下载'} · {size(v.size)}
                   </small>
                 </div>
               ))}
@@ -247,7 +284,11 @@ export function Settings() {
               }}
             >
               <Download />
-              {plan?.bytes ? '安装 ' + size(plan.bytes) : '校验与配置'}
+              {plan?.bytes
+                ? '安装 ' + size(plan.bytes)
+                : plan?.items.some((item) => !item.ready)
+                  ? '从缓存安装'
+                  : '校验与配置'}
             </button>
           </div>
           {check('allowSetup', '允许已连接的 AI 安装上述清单中的版本')}
@@ -410,11 +451,13 @@ function TaskStatus({ j }: { j: Job }) {
           <span>{v.steps} 步</span>
           <span>预算 {v.budget.toUpperCase()}</span>
           <span>
-            {v.route
-              ? 'Tela ' + v.route.toUpperCase()
-              : v.engine === 'auto'
-                ? '自动调度'
-                : v.engine.toUpperCase()}
+            {v.engine === 'managed'
+              ? '本机 Tela ' + (v.engineVersion || '')
+              : v.route
+                ? 'Tela ' + v.route.toUpperCase()
+                : v.engine === 'auto'
+                  ? '自动调度'
+                  : v.engine.toUpperCase()}
           </span>
         </div>
       )}
@@ -451,6 +494,11 @@ function TaskStatus({ j }: { j: Job }) {
             种子 {v.seed} · {v.seconds} 秒 · {v.quant}{' '}
             {v.step != null ? '· 采样 ' + v.step + '/' + v.totalSteps : ''}
           </div>
+          {v.engineVersion && (
+            <div>
+              独立引擎 · Tela {v.engineVersion} · {v.build}
+            </div>
+          )}
           {v.lora && <div>LoRA · {v.lora}</div>}
           {v.workflow && <div>预设 · {v.workflow}</div>}
           {v.batch && <div>批次 · {v.batch}</div>}
