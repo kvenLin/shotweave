@@ -97,6 +97,7 @@ export function effectiveShot(s: Shot, c?: Continuity): Shot {
   return {
     ...s,
     seconds: c.seconds,
+    motion: undefined,
     prompt: c.prompt ?? s.prompt,
     ...(s.mode === 'frames' ? { mode: 'text' as const, binding: undefined, refs: [] } : {}),
   }

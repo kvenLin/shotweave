@@ -1,5 +1,8 @@
 import { asset, cutInfo, cutReferences, type Project, type Shot, type Target } from './types'
 import { compose } from './prompts'
+import { motionLinked } from './motion'
+import { actionAdvice } from './action-timing'
+import { grids } from './continuity'
 import { bindingOf, linesOf, speakers, voiceFor, castFor } from './prep'
 
 export function stillPlan(p: Project, s: Shot, target: Target = 'reference') {
@@ -63,6 +66,22 @@ export function assess(p: Project, s: Shot) {
     errors: string[] = []
   const action = s.description + ' ' + s.english
   const names = speakers(s)
+  if (s.motion) {
+    const m = s.motion
+    issues.push(...actionAdvice(s, previous))
+    if (!motionLinked(s) || !asset(p, m.guide) || asset(p, m.guide)?.archived)
+      errors.push('动作绑定已变化，请重新准备动作参考。')
+    if (asset(p, m.source)?.review === 'changes') errors.push('动作原片已退回，请重新选择原片。')
+    if (s.mode === 'reference' && s.prompt.trim()) {
+      const video = s.refs.filter((id) => asset(p, id)?.kind === 'video').indexOf(m.guide) + 1
+      if (!s.prompt.includes('<Video ' + video + '>'))
+        issues.push('手写原文未指明动作引导视频，请核对视频编号。')
+    }
+    if (grids(s.seconds) !== m.frames) errors.push('动作引导与生成帧数已不同，请恢复时长或重新准备动作参考。')
+    for (const person of m.people)
+      if (!person.portrait) issues.push(person.role + ' 仅随引导视频入镜，缺少独立造型图。')
+    if (m.wide) issues.push('远景人物需放大检查轮廓、落点及遮挡。')
+  }
   for (const c of castFor(p, s)) {
     const actual = b.voices.find((v) => v.role === c.role)?.audio
     if (c.voice && actual && c.voice.id !== actual)
@@ -168,6 +187,7 @@ export function assess(p: Project, s: Shot) {
     s.notes,
     b,
     s.roles,
+    ...(s.motion ? [s.motion] : []),
     castFor(p, s),
     s.refs.map((id) => asset(p, id)?.review),
   ])
@@ -211,5 +231,6 @@ export function context(p: Project, s: Shot) {
     cast: castFor(p, s),
     voices: voiceFor(p, s),
     sentRefs: s.refs,
+    motion: s.motion,
   }
 }

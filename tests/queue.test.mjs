@@ -35,6 +35,13 @@ test('Video families share a precision setting and respect per-shot overrides', 
   assert.equal(videoSize('9:16', 'wide'), '864x1536')
   assert.throws(() => videoSize('4:3', 'wide'), /画幅/)
 })
+test('Masked sampling reports actual partial denoise steps without counting encoder progress', async () => {
+  const { telaProgress } = await moduleFrom('studio/progress.ts')
+  const updates = []
+  const send = telaProgress({ video: (v) => updates.push(v), report: () => {} }, 8, () => {}, true)
+  send('encode 3/4 ███\rdone 2/2 ████ 36.8 s\n')
+  assert.deepEqual(updates, [{ step: 2, totalSteps: 2 }])
+})
 test('Window sampling reports actual total work for 8-step, four-window renders', async () => {
   const { telaProgress } = await moduleFrom('studio/progress.ts')
   const updates = [],
@@ -303,6 +310,9 @@ test(
     const inspect = await post('inspect_prompt', ref)
     assert.equal(inspect.video.budget, '16gb')
     assert.equal(inspect.video.model, 'FL2VA NVFP4')
+    const pose = await post('setup_plan', { profile: 'pose' })
+    assert.ok(pose.items.some((v) => v.id === 'rtmpose' && v.size === 54330887 && v.sha256.length === 64))
+    assert.ok(pose.items.every((v) => ['ffmpeg', 'rtmpose', 'uv'].includes(v.id)))
     for (const profile of ['ref', 'ref_nv', 'ref_int8']) {
       const plan = await post('setup_plan', { profile })
       assert.ok(

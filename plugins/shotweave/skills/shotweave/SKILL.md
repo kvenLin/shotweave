@@ -7,6 +7,29 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 
 创作或重拍时读取[镜织短片导演](../shotweave-director/SKILL.md)，或调用 get_direction 获取同版手册、每镜实际音色和候选观察。用 inspect_voice 直接试听已生成视频，再用 record_take_review 记录每条视频的取舍。人工审核与这些建议独立。
 
+## 原片动作与角色一致性
+
+- 有原片的复刻、打戏、换位或远景任务，先用 get_project 和 search_assets 找未归档原片。缺少时按已有授权从收件箱 attach_media。全程使用项目内的素材编号。工作台入口为分镜 → 动作拆镜。
+- analyze_motion 按 24 fps、从零开始、左闭右开区间读取。每次最多 1440 帧。按 next 传 offset 看同区间其他页，长片跨区间保留一秒重叠再合并。每行对应一个候选镜头，重点复核摇镜、闪光、长短镜边界。原片切点不确定时用 inspect_frame 查看相邻几帧。
+- 阅读角色库、定妆和切点图后调用 prepare_motion，每次追加一镜。按角色顺序写 people，分别给 role、造型 look、英文 appearance，默认造型省略 look。优先复用已确认定妆，同原片同造型可复用单镜图。新造型用 portrait 或 crop 选清晰单人候选，不代用户确认。crop 和 marks 都用原片绝对帧号 frame 与左上角 x、y、宽 w、高 h，数值以全幅为 1。远景用 wide 和 focus，接触帧写入 keyframes。区间 3 到 360 帧。收到新 revision 后再写下一镜。
+- 默认自动选择模式。生成前检查 inspect_prompt 中的 motion、refs、video 和六段提示。多参考按当前顺序发送角色图和无声动作视频，复杂镜头附带起落构图。首尾帧只传两张图。换参考、顺序或时长后重读绑定。用 generate_shot 排队，禁止自行启动推理。
+- 动作候选保留未选状态。pending_work 提供逐条风险。用 inspect_motion 传 shot 和 take 看对照，指定 center 看连续帧，focus 放大局部。核实每个动作、角色归属和远景轮廓，再听原声，record_take_review 记录建议。不得据自动指标选片、通过审核或无限重拍。
+
+### 逐帧节拍与遮挡拆拍
+
+- 先复看 analyze_motion 的 wipes。start 含、end 不含，split 是短暂全暗中间的建议切点。夜景、转场、镜头急摇都可能干扰，原片连续运动可以合并多个候选区间。两侧各留至少三帧。只在确认需要时分别 prepare_motion，前镜止于 split，后镜从 split 起。切点前后的遮挡物、进出边应一致。
+- 动作戏给 prepare_motion 加 beats，原片绝对帧严格递增，最多六条，每条用 140 字符内的简短英文动作。类型为 windup、contact、evade、react、land、recover、cover、reveal、camera。角色编号只引用本镜 people。举例为 `[{"frame":104,"phase":"evade","english":"S2 ducks under the sweeping sleeve"},{"frame":111,"phase":"land","english":"S2 braces on the left palm before rising"}]`。同一帧的多人动作写在同一条。普通 keyframes 只用于定位。前景从右往左移时另传 foreground 为 left，反之为 right。
+- 用 inspect_prompt 的 direction.actionBeats 查看原帧、guideFrame 和 seconds，按引导秒数核对自动提示。手写版自行带上对应时间。动作引导用一个连续段，分窗长镜头另做。提交前复核短镜被拉长后的帧数。inspect_motion 用 center 传原片帧号，读 sourceFrames 与 takeFrames 确认位置；beats 里的 takeFrame 是按时长换算的预计帧，不证明实际击中。回剪按原片节奏检查，不能直接拼接拉长的生成素材。
+- wipe 风险表示预期遮挡附近缺少相似的全暗区间。检查是否漏拍或动作提前，优先拆开遮挡前后的动作。仅局部肢体偏移再考虑姿态校正。放大 focus 只改变审片视图。
+
+## 姿态校正与局部重绘
+
+- 适用于已有完整多参考动作候选的局部修复。先用 inspect_environment 检查 pose，本机引擎需要支持 canvas、mask 和 diff-diffusion。缺少时先看 setup_plan(profile="pose")。单独确认后才可 install_profile。CPU 模型使用工作区的独立 Python 环境，保留视频模型和显存预算。
+- 用 inspect_motion 看动作发生在哪几帧。通过 inspect_pose 传 project、shot、与底片一致的 quality 和 pose。最小参数形如 `{"take":"本镜候选 UUID","role":"角色名","part":"arms","start":110,"end":121}`。按问题选 body、arms、legs、head，原片绝对帧号左闭右开，优先缩短改动范围。先复用该角色的 marks。没有时 AI 看引导图补框。用 center 检查相邻帧。上排引导，中排未改候选，下排红色标记拟重绘区。
+- 检查 blocked、weakFrames、matchedFrames 和遮罩是否误伤另一人。按需替换 pose.marks，画面坐标归一化，angle 为头朝向从上往右的连续角度。用 beats 指定原片 frame 对应未剪候选的零基 takeFrame，二者严格递增。确认看得清时才用 pins 指定 frame、joint、目标 x/y 和可选的候选位置 from。遮挡无法辨认时缩小范围或保留旧版，不臆造肢体。
+- align 设为 0 仅重绘，缺省 0.8。denoise 控制 H3 去噪，mix 是遮罩内 H3 所占比例，其余保留校正底片。修改参数后重新预览。仅在获得拍摄授权后把同一 pose、quality 传给 inspect_prompt 和 generate_shot，连同 kind="video"、最新 revision 和 expectedPrompt 提交。不能同时续拍、开长窗口或超分。
+- 用 list_jobs 和 pending_work 查看 poseReport、poseCheck。前后中位偏差只计三条画面同帧可见的对应点。样本少、复核失败或姿态偏差增大时逐帧复看。再用 inspect_motion、inspect_voice 和 record_take_review 记录建议。只追加候选，保留原声与选片。
+
 ## 接手续拍与调整切点
 
 长镜头和多帧续拍复用 `inspect_prompt`、`generate_shot`。拍摄连续动作传 `continuity={"mode":"long"}`，保留本镜已选片段续拍 4 秒传 `continuity={"mode":"extend","source":"current","seconds":4}`。从前镜接拍新镜头用 previous。把相同的 continuity、quality、预览返回的 revision 与原文 expectedPrompt 一并提交。用 list_jobs 看 video.continuity、video.seams 与候选版本。遵守用户的模型和显存预算。

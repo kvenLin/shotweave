@@ -44,6 +44,7 @@ export type TakeReview = {
 }
 export type RequestNote = {
   id: string
+  batch?: string
   area: 'story' | Target | 'voice' | 'prompt' | 'video' | 'assessment'
   body: string
   at: string
@@ -51,6 +52,9 @@ export type RequestNote = {
   closed?: boolean
 }
 export type Asset = {
+  motionSource?: import('./motion').Motion
+  motionCheck?: import('./motion').MotionCheck
+  motionError?: string
   id: string
   name: string
   kind: Media
@@ -96,6 +100,7 @@ export type Asset = {
   seed?: number
 }
 export type Shot = {
+  motion?: import('./motion').Motion
   id: string
   title: string
   description: string

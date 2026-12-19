@@ -19,12 +19,22 @@ import { captureHistory, finishTake } from './continuation'
 import { videoModel, videoSize, type VideoInfo } from './video'
 import { version } from './lifecycle'
 import { telaProgress } from './progress'
-export function videoInfo(p: Project, s: Shot, quality = 'standard', requested?: Continuity): VideoInfo {
+import { posePlan, type Pose } from './pose'
+import { cleanPose, finishPose, poseFiles, preparePose } from './pose-media'
+export function videoInfo(
+  p: Project,
+  s: Shot,
+  quality = 'standard',
+  requested?: Continuity,
+  pose?: Pose,
+): VideoInfo {
   const modelInfo = videoModel(s.mode, s.model, cfg)
   const c = strategy(s, requested)
+  if (pose) guard(!c && cfg.engine !== 'mcp', '姿态重绘请使用本机引擎，不能与续拍或长镜头合用')
   const continuity = c && planContinuity(p, s, c)
   return {
     ...modelInfo,
+    pose: pose && posePlan(p, s, pose, videoSize(p.ratio, quality)),
     budget: cfg.budget,
     engine: cfg.engine,
     ...(cfg.engine === 'managed' && cfg.engineVersion
@@ -112,13 +122,18 @@ export function recipe(
   p: Project,
   original: Shot,
   quality: string,
-  opts: { expectedPrompt?: string; continuity?: Continuity; revision?: number } = {},
+  opts: { expectedPrompt?: string; continuity?: Continuity; revision?: number; pose?: Pose } = {},
 ) {
   const c = strategy(original, opts.continuity)
   const s = effectiveShot(original, c)
   if (c) guard(cfg.engine !== 'mcp', '连续镜头请使用独立 Tela 引擎或本机 CLI')
   if (c?.mode === 'extend') guard(opts.revision === p.rev, '请先预览续拍并提交最新 revision')
-  const info = videoInfo(p, original, quality, c)
+  if (opts.pose)
+    guard(
+      opts.revision === p.rev && opts.expectedPrompt !== undefined,
+      '重绘前请先预览并提交最新 revision 和原文',
+    )
+  const info = videoInfo(p, original, quality, c, opts.pose)
   const plan = info.continuity
   const inputs = s.refs.map((a) => asset(p, a)!)
   if (s.mode === 'text') guard(!inputs.length, '已绑定素材，请切到多参考或首尾帧模式')
@@ -149,7 +164,9 @@ export function recipe(
     ratio: p.ratio,
     requested: c,
     shotSeconds: original.seconds,
-    take: plan?.mode === 'extend' ? plan.take : undefined,
+    take: plan?.mode === 'extend' ? plan.take : info.pose?.take,
+    poseInput: info.pose && poseFiles(p, info.pose),
+    poseRequested: opts.pose,
     historyFile: plan?.mode === 'extend' ? mediaPath(p, plan.take) : '',
   }
 }
@@ -244,12 +261,19 @@ async function viaBridge(
   }
 }
 export async function generate(r: Recipe, work: string, ctx: Run) {
+  try {
+    return await renderVideo(r, work, ctx)
+  } finally {
+    if (r.pose) cleanPose(work)
+  }
+}
+async function renderVideo(r: Recipe, work: string, ctx: Run) {
   ctx.report(0.02, '核对权重和显存预算')
   const call =
-    !r.continuity && (r.engine === 'auto' || r.engine === 'mcp')
+    !r.continuity && !r.pose && (r.engine === 'auto' || r.engine === 'mcp')
       ? await connect(1600).catch(() => null)
       : null
-  let reason = r.continuity ? '连续镜头使用本机引擎' : 'Tela MCP 未连接'
+  let reason = r.pose ? '姿态重绘使用本机引擎' : r.continuity ? '连续镜头使用本机引擎' : 'Tela MCP 未连接'
   if (call) {
     while ((await call('task_status')).running) {
       ctx.report(0.02, '等待 Tela 释放当前任务')
@@ -329,6 +353,14 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
     dest,
   ]
   args.push('--audio', 'generate')
+  if (r.pose && r.poseInput) {
+    const help = await probe(exe, ['--help'])
+    guard(
+      ['--canvas', '--mask', '--diff-diffusion'].every((k) => help.includes(k)),
+      '当前引擎不支持遮罩重绘，请检查版本',
+    )
+    args.push(...(await preparePose(r.pose, r.poseInput, r.size, work, ctx)))
+  }
   if (r.continuity) {
     const help = await probe(exe, ['--help'])
     const extend = r.continuity.mode === 'extend'
@@ -369,7 +401,12 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
   }
   fs.writeFileSync(path.join(work, 'command.json'), JSON.stringify(args, null, 2))
   ctx.report(0.06, '加载 H3 权重')
-  const progress = telaProgress(ctx, r.steps, (str) => fs.appendFileSync(path.join(work, 'tela.log'), str))
+  const progress = telaProgress(
+    ctx,
+    r.steps,
+    (str) => fs.appendFileSync(path.join(work, 'tela.log'), str),
+    !!r.pose,
+  )
   await run(
     exe,
     args,
@@ -394,5 +431,6 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
   )
   progress('\n')
   guard(fs.existsSync(dest), '没有生成可用的媒体，检查 Tela 运行日志')
+  if (r.pose && r.poseInput) return finishPose(r.pose, r.poseInput, r.size, work, dest, ctx)
   return r.continuity ? finishTake(r.continuity, r.historyFile, dest, r.size, work, ctx) : dest
 }

@@ -114,6 +114,16 @@ export function casting(p: Project, only?: Shot) {
       }
       if (ambiguous) return 'review'
       if (slot === 'portrait') {
+        // Assigned single-shot looks can cover a role without becoming confirmed cast.
+        if (
+          shots.size &&
+          [...shots].every((id) => {
+            const s = p.shots.find((v) => v.id === id)
+            const pic = s?.motion?.people.find((v) => v.role === role)?.portrait
+            return pic && s?.refs.includes(pic) && valid(p, asset(p, pic), 'portrait')
+          })
+        )
+          return 'pending'
         if (
           p.imageTasks?.some(
             (t) => t.role === role && t.target === 'portrait' && !['cancelled', 'returned'].includes(t.state),

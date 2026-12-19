@@ -34,6 +34,7 @@ const titles = {
   nv: '首尾帧 / 文生 · NVFP4',
   int8: '首尾帧 / 文生 · INT8',
   sr: 'Real-ESRGAN x2plus',
+  pose: '动作修复 · RTMPose-M（CPU）',
 }
 const labels = {
   data: '项目数据',
@@ -271,6 +272,12 @@ export function Settings() {
               ))}
             </div>
           )}
+          {profile === 'pose' && (
+            <small>
+              姿态环境{diag?.pose ? '已就绪' : '待安装或校验'}。另装独立的 ONNX Runtime、OpenCV 和
+              NumPy，必要时下载 Python。保留当前 H3 和显存预算。
+            </small>
+          )}
           {profile === 'sr' && (
             <small>首次安装可能额外下载数 GB 的 PyTorch CUDA 环境。安装包与权重会验证 SHA-256。</small>
           )}
@@ -439,7 +446,7 @@ function duration(seconds: number) {
 function bytes(n: number) {
   return n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'
 }
-function TaskStatus({ j }: { j: Job }) {
+function TaskStatus({ j }: { j: Omit<Job, 'recipe' | 'actor' | 'updated' | 'project' | 'shot' | 'action'> }) {
   const { video: v, gpu, download: d } = j
   const live = j.state === 'running'
   return (
@@ -502,6 +509,26 @@ function TaskStatus({ j }: { j: Job }) {
         <details className="job-trace">
           <summary>执行参数</summary>
           <div>{v.checkpoint}</div>
+          {v.pose && (
+            <div>
+              局部重绘 · {v.pose.role} · 原片 {v.pose.start}–{v.pose.end - 1} 帧 · 姿态{' '}
+              {Math.round(100 * v.pose.align)}% · 重绘 {Math.round(100 * v.pose.denoise)}% · H3 占比{' '}
+              {Math.round(100 * (v.pose.mix ?? 1))}%
+            </div>
+          )}
+          {v.poseCheck && (
+            <div>
+              同帧可比关节 {v.poseCheck.samples} 个 · {v.poseCheck.frames} 帧{' '}
+              {v.poseCheck.samples > 0 &&
+                '· 中位偏差 ' + v.poseCheck.beforePx + ' → ' + v.poseCheck.afterPx + ' 像素'}
+            </div>
+          )}
+          {v.poseReport && (
+            <div>
+              移动遮罩平均 {(100 * v.poseReport.meanArea).toFixed(1)}% · 关节不足{' '}
+              {v.poseReport.weakFrames.length} 个原片帧 · 保留底片原声
+            </div>
+          )}
           {v.continuity?.window && (
             <div>
               窗口 {v.continuity.window.frames} 帧 · 重叠 {v.continuity.window.overlap} 帧 ·{' '}
@@ -533,6 +560,58 @@ function TaskStatus({ j }: { j: Job }) {
     </>
   )
 }
+function LinkedQueue() {
+  const { state } = useStudio()
+  const link = state.linkedQueue
+  if (!link) return null
+  const active = link.jobs.filter((j) => j.state === 'running' || j.state === 'queued')
+  const rest = link.jobs.filter((j) => !active.includes(j))
+  const row = (j: (typeof link.jobs)[number]) => (
+    <article key={j.id} className={'queue-job ' + (link.stale ? '' : j.state)}>
+      <div className="row">
+        <strong className="grow">{j.title}</strong>
+        <small>
+          {
+            {
+              running: '执行中',
+              queued: `排队第 ${j.position} 位`,
+              done: '已完成',
+              failed: '失败',
+              cancelled: '已取消',
+            }[j.state]
+          }
+        </small>
+      </div>
+      <TaskStatus j={j} />
+    </article>
+  )
+  return (
+    <section className="linked-queue">
+      <div className="row">
+        <strong className="grow">
+          补拍队列 · 已完成 {rest.filter((j) => j.state === 'done').length}/{link.jobs.length}
+        </strong>
+        <a target="_blank" rel="noreferrer" href={`http://127.0.0.1:${link.port}/?page=queue`}>
+          打开补拍工作区 ↗
+        </a>
+      </div>
+      {link.stale ? (
+        <small className="warn">进度同步中断，请打开补拍工作区核对。</small>
+      ) : (
+        <>
+          <small>来自独立工作区，在此只显示进度。暂停和取消请在补拍工作区操作。</small>
+          {active.map(row)}
+        </>
+      )}
+      {!!rest.length && (
+        <details>
+          <summary>已结束的补拍 · {rest.length}</summary>
+          {rest.map(row)}
+        </details>
+      )}
+    </section>
+  )
+}
 export function Queue() {
   const { state, act, show, go, p, select } = useStudio()
   const [logs, tab] = useState(false)
@@ -561,6 +640,7 @@ export function Queue() {
           {paused ? '继续排队' : '暂停取新任务'}
         </button>
       </div>
+      {!logs && <LinkedQueue />}
       {!logs && images.length > 0 && (
         <details className="image-queue">
           <summary>当前项目 · {images.length} 项图片任务</summary>

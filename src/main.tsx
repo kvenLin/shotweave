@@ -1,3 +1,4 @@
+import { MotionDesk } from './Motion'
 import { Films } from './Films'
 import { version } from '../package.json'
 import { LibraryBig } from 'lucide-react'
@@ -170,8 +171,10 @@ function App() {
     open(id)
     show('素材详情')
   }
-  const running = state.jobs.find((j) => j.state === 'running')
+  const shared = state.linkedQueue && !state.linkedQueue.stale ? state.linkedQueue.jobs : []
+  const running = state.jobs.find((j) => j.state === 'running') ?? shared.find((j) => j.state === 'running')
   const count =
+    shared.filter((j) => j.state === 'queued').length +
     state.jobs.filter((j) => ['queued', 'running'].includes(j.state)).length +
     (p ? activeImageTasks(p).length : 0)
   const target = p && asset(p, aid)
@@ -309,6 +312,7 @@ function App() {
           </Empty>
         )}
         {['环境中心', '工作目录', 'AI 接入'].includes(panel) && <Settings />}
+        {panel === '动作拆镜' && p && <MotionDesk key={p.id} />}
         {panel === '编辑分镜' && s && <EditShot key={s.id} />}
         {panel === '镜头备注' && s && <Notes key={s.id} />}
         {panel === '素材库' && <Library key={p?.id || 'global'} />}

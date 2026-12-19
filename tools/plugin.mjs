@@ -18,6 +18,7 @@ const files = [
   'main.cjs',
   'enhance.py',
   'repair.py',
+  'pose.py',
   'public/index.html',
   'public/app.js',
   'public/app.css',

@@ -12,9 +12,11 @@ export type State = {
   guide: string[][]
   audit: Entry[]
   jobs: Job[]
+  linkedQueue?: import('../studio/linked-queue').LinkedQueue
 }
 export type Page = '剧本' | '分镜' | '素材准备' | '视频生成' | '剪辑' | '作品库'
 export type Panel =
+  | '动作拆镜'
   | '素材库'
   | '镜头备注'
   | '编辑分镜'

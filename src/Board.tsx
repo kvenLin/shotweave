@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clapperboard,
   ClipboardCheck,
+  Undo2,
   ListFilter,
   AlignJustify,
   LayoutList,
@@ -16,8 +17,10 @@ import {
   MessageSquarePlus,
   RefreshCw,
   BookOpenText,
+  ScanLine,
 } from 'lucide-react'
 import { assess } from '../studio/assessment'
+import { assessmentPlan, filmAssessment, pendingAssessment } from '../studio/assessment-requests'
 import { bindingOf } from '../studio/prep'
 import { asset, type Shot, type RequestNote } from '../studio/types'
 import { useStudio, media, pad, Empty, Field, Modal, Add } from './ui'
@@ -71,12 +74,13 @@ export function Find({ q, set, label }: { q: string; set: (s: string) => void; l
   )
 }
 export function Board() {
-  const { p, select, go, show, act, notify } = useStudio()
+  const { p, select, go, show, act, notify, ask } = useStudio()
   const [q, set] = useState(''),
     [filter, which] = useState('全部'),
     [tight, dense] = useState(false)
   const report = useMemo(() => p.shots.map((s) => assess(p, s)), [p])
-  const [batch, copy] = useState(false)
+  const [handoff, copy] = useState('')
+  const { count, batches } = useMemo(() => assessmentPlan(p.shots), [p])
   const rows = report.filter(
     (v) =>
       matches(p.shots[v.index - 1], q) &&
@@ -89,15 +93,36 @@ export function Board() {
   )
   async function evaluate() {
     if (
-      await act('request_changes', {
-        project: p.id,
-        area: 'assessment',
-        body: '核对剧本、前后镜头、动作顺序与角色参考。分别判断首帧和尾帧应保留、重做还是可省，说明原因。',
-      })
-    ) {
-      copy(true)
-      notify('已写入 AI 待办，交给已接入的助手处理')
+      !(await ask(
+        '请 AI 评估全片？',
+        `全片共 ${p.shots.length} 镜，将新增 ${count} 条评估备注，已有相同待办的镜头会跳过。提交后可撤回未回复的请求。此操作不会生成视频。`,
+        `添加 ${count} 条备注`,
+      ))
+    )
+      return
+    const result = await act('request_changes', {
+      project: p.id,
+      revision: p.rev,
+      area: 'assessment',
+      body: filmAssessment,
+    })
+    if (result?.batch) {
+      copy(result.batch)
+      notify(`已添加 ${result.added} 条评估备注`)
     }
+  }
+  async function withdraw(batch: string, size: number) {
+    if (
+      !(await ask(
+        '撤回这批全片评估？',
+        `仅移除这批尚未处理的 ${size} 条评估备注。手写意见、单镜请求、已有回复和已关闭的记录都会保留。`,
+        `撤回 ${size} 条`,
+        true,
+      ))
+    )
+      return
+    const result = await act('withdraw_assessment', { project: p.id, revision: p.rev, batch })
+    if (result) notify(`已撤回 ${result.removed} 条评估备注`)
   }
   return (
     <div className="page scroll board-page">
@@ -121,8 +146,13 @@ export function Board() {
               <ImagePlus />
               素材库
             </button>
-            <button disabled={!p.shots.length} onClick={evaluate}>
-              <ClipboardCheck />请 AI 评估全片
+            <button onClick={() => show('动作拆镜')}>
+              <ScanLine />
+              动作拆镜
+            </button>
+            <button disabled={!count} onClick={evaluate}>
+              <ClipboardCheck />
+              {p.shots.length && !count ? '全片已加入评估' : '请 AI 评估全片'}
             </button>
             <button className="primary" disabled={!p.shots.length} onClick={() => go('素材准备')}>
               准备素材
@@ -130,7 +160,23 @@ export function Board() {
             </button>
           </div>
         </div>
-        {batch && (
+        {batches.map(({ batch, at, pending }) => (
+          <div className="row assessment-batch" key={batch}>
+            <ClipboardCheck />
+            <strong>全片评估</strong>
+            <small>
+              {new Date(at).toLocaleString()} · {pending.size} 条待处理
+            </small>
+            <button className="link" onClick={() => copy(handoff === batch ? '' : batch)}>
+              {handoff === batch ? '收起' : '查看交接指令'}
+            </button>
+            <button onClick={() => withdraw(batch, pending.size)}>
+              <Undo2 />
+              撤回全片评估
+            </button>
+          </div>
+        ))}
+        {batches.some((g) => g.batch === handoff) && (
           <div className="handoff">
             <CopyText
               display
@@ -140,7 +186,6 @@ export function Board() {
                 '。逐镜调用 assess_shots，结合台本、前后动作和 inspect_frame 返回的已绑定图像，分别判断首尾帧，调用 write_assessment 写回。不要直接生成视频。'
               }
             />
-            <button onClick={() => copy(false)}>收起</button>
           </div>
         )}
         <div className="row board-tools">
@@ -330,7 +375,7 @@ export function EditShot() {
   )
 }
 export function Notes() {
-  const { p, s, act, show } = useStudio()
+  const { p, s, act, show, ask } = useStudio()
   const [body, edit] = useState(''),
     [area, choose] = useState<RequestNote['area']>('story')
   const [image, send] = useState(true)
@@ -389,6 +434,24 @@ export function Notes() {
           </div>
           <p>{n.body}</p>
           {n.answer && <blockquote>{n.answer}</blockquote>}
+          {pendingAssessment(n) && (
+            <button
+              className="link"
+              onClick={async () => {
+                if (
+                  await ask('撤回这条评估？', '只移除当前镜头的这条评估请求，其他备注会保留。', '撤回', true)
+                )
+                  await act(
+                    'withdraw_assessment',
+                    { ...ids, revision: p.rev, request: n.id },
+                    '已撤回评估请求',
+                  )
+              }}
+            >
+              <Undo2 />
+              撤回这条评估
+            </button>
+          )}
           <button
             className="link"
             onClick={() => act('close_note', { ...ids, request: n.id, closed: !n.closed })}

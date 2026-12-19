@@ -1,7 +1,12 @@
 import { asset, cutReferences, newShot, type Project, type Shot } from './types'
 import { bindingOf, linesOf, castFor } from './prep'
 import { delivery } from './director'
+import { actionPrompt, fightBlocking } from './action-timing'
 export const guide = [
+  [
+    '动作节拍',
+    '先辨认发力、接触或闪避、承重、收势。前景遮满可拆拍，核对进出方向，按原片节拍复查抢拍和漏招。',
+  ],
   [
     '长动作分阶段',
     '长镜头逐窗写动作，保持人物、服装、机位与运动惯性。用 || 分隔完整窗口提示。续拍只写接下来要发生的事，接点前后连看、连听。',
@@ -60,6 +65,9 @@ const rules: [RegExp, string][] = [
   [/古装|修仙|仙侠|道友/, 'Period Chinese robes and hair ornaments move with a light breeze.'],
   [/现代/, 'Contemporary clothing and surroundings.'],
   [/剑/, 'A slender Chinese sword retains its shape.'],
+  [/挥拳|出拳/, 'The fist drives forward from a planted stance.'],
+  [/扫腿/, 'One supporting leg pivots as the other sweeps across.'],
+  [/翻身落地/, 'Complete the rotation before settling into a low landing.'],
   [/符/, 'A small rectangular paper charm held between two fingertips.'],
   [/鸭/, 'A white duck glides across the water with a gentle wake.'],
   [/猫/, 'A small cat moves naturally, whiskers catching the light.'],
@@ -112,7 +120,7 @@ export function draft(text: string) {
 }
 export function compose(p: Project, s: Shot): { prompt: string; warn: string[] } {
   // Each window needs its own complete H3 message. Dialogue beats require manual timing.
-  if (!s.prompt.trim() && !s.dialogue.trim() && s.english.includes('||')) {
+  if (!s.prompt.trim() && !s.dialogue.trim() && s.english.includes('||') && !s.motion?.beats?.length) {
     const parts = s.english.split('||')
     const phases = parts.map((english) =>
       compose(p, { ...s, english: english.trim(), seconds: s.seconds / parts.length }),
@@ -132,8 +140,10 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
   const labels = lines.map((l) => l.role || bind.voices[0]?.role || 'S1')
   const cast = castFor(p, s)
   const speaking = new Set([...labels, ...bind.voices.filter((v) => v.audio).map((v) => v.role)])
-  const roles = [...new Set([...speaking, ...(s.roles || [])])]
-  const visual = s.english.trim() || s.description.trim()
+  const motion = s.mode === 'reference' ? s.motion : undefined
+  const roles = [...new Set([...(motion?.people.map((p) => p.role) ?? []), ...speaking, ...(s.roles || [])])]
+  const visual =
+    (motion?.beats?.length ? s.english.replaceAll('||', ' ') : s.english).trim() || s.description.trim()
   const hints = rules.filter(([k]) => k.test(visual + ' ' + p.look)).map(([, a]) => a)
   const describe = cjk.test(visual) ? hints.join(' ') : visual
   if (cjk.test(visual)) warn.push('本地规则只提取已识别的动作与场景，建议交给接入的 AI 补齐英文画面。')
@@ -164,23 +174,34 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
     else if (!/laugh|giggl|chuckl|silent|no vocal/i.test(s.prompt))
       warn.push('笑的声音意图未写清，区分无声表情和有意的笑声。')
   }
-  const match = roles.map((role) =>
-    pics.findIndex((a) => !a.cutSource && a.id === cast.find((c) => c.role === role)?.portrait?.id),
-  )
+  const match = roles.map((role) => {
+    const person = motion?.people.find((v) => v.role === role)
+    const id = person ? person.portrait : cast.find((c) => c.role === role)?.portrait?.id
+    return pics.findIndex((a) => (motion || !a.cutSource) && a.id === id)
+  })
   const available = pics
     .map((_, i) => i)
-    .filter((i) => !match.includes(i) && !pics[i].cutSource && pics[i].id !== bind.last)
+    .filter(
+      (i) =>
+        !match.includes(i) &&
+        !pics[i].cutSource &&
+        pics[i].id !== bind.last &&
+        (!motion || pics[i].id !== bind.first),
+    )
   const definitions = Array.from(
     { length: Math.max(1, roles.length || available.length, audio.length) },
     (_, i) => {
-      const pic = (match[i] ?? -1) >= 0 ? match[i] : available.shift()
+      const pic = (match[i] ?? -1) >= 0 ? match[i] : motion ? undefined : available.shift()
+      const person = motion?.people.find((p) => p.role === roles[i])
       const n = i + 1
       const ref =
         s.mode === 'frames'
           ? 'the supplied frame'
           : pic !== undefined
             ? '<Picture ' + (pic + 1) + '>'
-            : 'the same scene'
+            : motion
+              ? 'the action video'
+              : 'the same scene'
       const assigned = bind.voices.find((v) => v.role === roles[i])
       const ai = audio.findIndex((a) => a?.id === assigned?.audio)
       const voice =
@@ -199,11 +220,14 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
         ' from ' +
         ref +
         '.' +
+        (person?.appearance ? ' ' + person.appearance + ' ' : '') +
         voice
       )
     },
   )
   if (s.mode === 'frames') definitions.splice(Math.max(roles.length, 1))
+  if (motion && bind.first)
+    definitions.push('Use <Picture 1> for the opening composition and initial positions only.')
   if (s.mode === 'reference')
     pics.forEach((pic, i) => {
       if (!pic.cutSource || pic.id === bind.last) return
@@ -229,9 +253,23 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
   }
   input
     .filter((a) => a?.kind === 'video')
-    .forEach((_, i) => definitions.push('Use <Video ' + (i + 1) + '> for movement and continuity.'))
+    .forEach((v, i) =>
+      definitions.push(
+        'Use <Video ' +
+          (i + 1) +
+          '>' +
+          (motion?.guide === v.id
+            ? ' as the exact forward choreography, timing, trajectory and camera path. Keep the same performer in each outfit through crossings and occlusions.'
+            : ' for movement and continuity.'),
+      ),
+    )
+  if (motion?.wide)
+    definitions.push(
+      'Keep distant figures distinct, at their original scale with readable silhouettes and continuous limbs.',
+    )
   const look = styles[s.style] + (p.look && !cjk.test(p.look) ? ' ' + p.look : '')
   const summary = describe || 'A quiet moment with one clear intention and a single natural action.'
+  const blocking = motion ? actionPrompt(motion) : fightBlocking(visual)
   const plan = delivery(s)
   if (!s.prompt.trim() && plan.spare > 1.5)
     warn.push('台词短，余量较长。给停顿设计一个具体反应，或在剪辑时收紧。')
@@ -275,10 +313,11 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
     'Preserve exact identity, age, face, dark irises, hair, real skin texture, wardrobe, screen direction and light. ' +
       look,
     '[Shot 1] 0.0-' +
-      s.seconds.toFixed(1) +
+      (motion ? motion.frames / 24 : s.seconds).toFixed(1) +
       's. One continuous take. ' +
       summary +
       ' ' +
+      (blocking ? blocking + ' ' : '') +
       action +
       ' ' +
       cut +
@@ -292,7 +331,9 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
       (speaking.size > 1
         ? ' Only the speaker articulates. Let the listener register the words with a change in gaze before answering. No overlap.'
         : '') +
-      ' Follow the physical action through the end of the line. Leave a short editing handle without holding a pose. Keep the image free of overlays and writing.',
+      (motion
+        ? ' Match each initiation, contact, reaction and recovery in order, with continuous weight transfer. No added freeze, reverse, cut or overlay.'
+        : ' Follow the physical action through the end of the line. Leave a short editing handle without holding a pose. Keep the image free of overlays and writing.'),
     (acts.length ? 'Intimate synchronized natural Mandarin, unforced pacing and distinct voices. ' : '') +
       'Quiet location ambience, subtle wind and cloth.',
     'N/A',

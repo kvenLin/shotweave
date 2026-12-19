@@ -974,6 +974,17 @@ button.tag:hover {
 .tight .shot-name small {
   margin-top: 1px;
 }
+.assessment-batch {
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  margin-bottom: 14px;
+}
+.assessment-batch small {
+  margin-right: auto;
+}
 .handoff {
   display: flex;
   align-items: center;

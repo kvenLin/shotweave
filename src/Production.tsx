@@ -18,6 +18,7 @@ import { assess } from '../studio/assessment'
 import { presets, type Shot } from '../studio/types'
 import { useStudio, Field } from './ui'
 import { SentRefs, ShotRail, ShotHeader, NoteLink, Assessment } from './Board'
+import { MotionStatus } from './Motion'
 import { videoModel, videoSize, precisions } from '../studio/video'
 import { ModeHint } from './Prepare'
 
@@ -370,6 +371,7 @@ export function Production() {
           </Field>
           <div className="line" />
           {(!extending || s.mode !== 'frames') && <SentRefs />}
+          {!extending && <MotionStatus key={s.id} disablePose={changed || !!continuity} />}
           <div className="line" />
           <Assessment />
         </div>

@@ -1,7 +1,7 @@
 import type { Run } from './base'
 
 // Tela draws the HUD in-place. A pipe can split a UTF-8 glyph or a CSI sequence anywhere.
-export function telaProgress(ctx: Run, steps: number, log: (line: string) => void) {
+export function telaProgress(ctx: Run, steps: number, log: (line: string) => void, masked = false) {
   let tail = '',
     last = '',
     highest = 0,
@@ -31,10 +31,13 @@ export function telaProgress(ctx: Run, steps: number, log: (line: string) => voi
       line.match(/(\d+)\s*\/\s*(\d+)\s*(?:steps?|it\b|[█▓▒░])/i)
     // A windowed HUD counts all DiT evaluations, including the joint blending phase.
     const total = Number(match?.[2])
-    if (match && total >= steps && total % steps === 0 && +match[1] <= total && +match[1] > reported) {
+    const sampling = masked
+      ? total > 0 && total <= steps && /^(?:done|step|denoise|sampl)/i.test(line)
+      : total >= steps && total % steps === 0
+    if (match && sampling && +match[1] <= total && +match[1] > reported) {
       if (hud) log(line.slice(0, 2000) + '\n')
       reported = +match[1]
-      const count = total / steps
+      const count = masked ? 1 : total / steps
       ctx.video?.({ step: reported, totalSteps: total, ...(count > 1 ? { windowCount: count } : {}) })
       stage(
         0.16 + (0.73 * (reported - 1)) / total,

@@ -111,6 +111,7 @@ async function retire(old: Service) {
     __filename,
     'enhance.py',
     'repair.py',
+    'pose.py',
     'public/index.html',
     'public/app.js',
     'public/app.css',

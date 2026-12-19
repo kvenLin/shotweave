@@ -1,5 +1,13 @@
 [
   {
+    "id": "rtmpose",
+    "name": "RTMPose-M · 17 关节 · CPU",
+    "repo": "AXERA-TECH/RTMPose",
+    "file": "rtmpose_m_256x192.onnx",
+    "size": 54330887,
+    "sha256": "3f0bbe036e98aa62913e8b2b1e523cb7d614e1be3255fe9cf22df3c4a8342bd3"
+  },
+  {
     "id": "text",
     "name": "Qwen3-VL · INT8",
     "repo": "Comfy-Org/MiniMax-H3",

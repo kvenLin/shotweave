@@ -36,6 +36,10 @@ export function videoSize(ratio: string, quality: string) {
   return size
 }
 export type VideoInfo = ReturnType<typeof videoModel> & {
+  pose?: import('./pose').PosePlan
+  poseReport?: import('./pose').PoseReport
+  poseCheck?: import('./pose').PoseCheck
+  poseCheckFailed?: boolean
   continuity?: ContinuityPlan
   seams?: Seam[]
   seamCheckFailed?: boolean

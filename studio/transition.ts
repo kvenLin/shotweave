@@ -80,17 +80,23 @@ function chunk(tag: string, data: Buffer) {
   return buf
 }
 // Encode the exact RGB samples used for the luma comparison, without disk writes.
-function sheet(pics: Buffer[], w: number, h: number) {
+export function sheet(pics: Buffer[], w: number, h: number, cols = 4) {
+  const height = Math.ceil(pics.length / cols) * h
   const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(4 * w)
-  ihdr.writeUInt32BE(2 * h, 4)
+  ihdr.writeUInt32BE(cols * w)
+  ihdr.writeUInt32BE(height, 4)
   ihdr[8] = 8
   ihdr[9] = 2
-  const stride = 1 + 12 * w
-  const rows = Buffer.alloc(2 * h * stride)
+  const stride = 1 + 3 * cols * w
+  const rows = Buffer.alloc(height * stride)
   pics.forEach((pic, i) => {
     for (let y = 0; y < h; y++)
-      pic.copy(rows, (Math.floor(i / 4) * h + y) * stride + 1 + (i % 4) * 3 * w, y * w * 3, (y + 1) * w * 3)
+      pic.copy(
+        rows,
+        (Math.floor(i / cols) * h + y) * stride + 1 + (i % cols) * 3 * w,
+        y * w * 3,
+        (y + 1) * w * 3,
+      )
   })
   return Buffer.concat([
     Buffer.from('89504e470d0a1a0a', 'hex'),

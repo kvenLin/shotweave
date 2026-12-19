@@ -1,3 +1,4 @@
+import { MotionStatus } from './Motion'
 import {
   useState,
   useRef,
@@ -125,7 +126,7 @@ function Inspector({
   seek: (n: number) => void
 }) {
   const { p, s, inspect, act, select, ask } = useStudio()
-  const [generate, set] = useState(!s.take)
+  const [generate, set] = useState(!s.take && !s.takes.length)
   const a = asset(p, s.take)
   const observation = s.takeReviews?.[s.take]
   const range = observation?.range
@@ -206,6 +207,7 @@ function Inspector({
                 })}
               </div>
             )}
+            <MotionStatus key={s.id} />
             <select aria-label="选择视频" value={s.take} onChange={(e) => cut({ take: e.target.value })}>
               <option value="" disabled>
                 从素材库选择视频
@@ -629,7 +631,7 @@ export function Editor() {
         </div>
         <div className="scroll shotlist">
           {shots.map((item) => {
-            const thumb = item.take || item.images[0],
+            const thumb = item.take || item.takes[0] || item.images[0] || item.motion?.first,
               active = item === s
             return (
               <button
@@ -650,7 +652,11 @@ export function Editor() {
                   <strong className="ell">{item.title}</strong>
                   <span>
                     <i className={'dot ' + item.review} />
-                    {item.take ? 'V' + pad(item.takes.length - item.takes.indexOf(item.take)) : '待生成'}
+                    {item.take
+                      ? 'V' + pad(item.takes.length - item.takes.indexOf(item.take))
+                      : item.takes.length
+                        ? item.takes.length + ' 条待选'
+                        : '待生成'}
                     <small>{duration(item).toFixed(1)}s</small>
                   </span>
                 </div>

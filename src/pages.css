@@ -453,6 +453,20 @@ audio[controls] {
   color: var(--mint);
   font-variant-numeric: tabular-nums;
 }
+.linked-queue {
+  display: grid;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0 18px;
+}
+.linked-queue a {
+  font-size: 13px;
+  color: var(--mint);
+}
+.linked-queue summary {
+  cursor: pointer;
+  font-size: 13px;
+}
 .queue-job {
   gap: 8px;
   min-width: 0;

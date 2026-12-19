@@ -1,5 +1,6 @@
 import { asset, cutInfo, cutReferences, type Project, type Shot } from './types'
 import { bindingOf, linesOf, speakers } from './prep'
+import { actionAdvice, beatPlan } from './action-timing'
 
 // A pacing suggestion, not ASR. Long takes may need business after the line, not slower speech.
 export function delivery(s: Shot) {
@@ -58,7 +59,13 @@ export function direction(p: Project, s: Shot) {
     }
   })
   const plan = delivery(s)
-  const advice: string[] = []
+  const advice = actionAdvice(s, p.shots[i - 1])
+  if (s.motion)
+    advice.push(
+      '用 inspect_motion 比较未剪候选与引导，再传 center 复看接触点。按原片 ' +
+        (s.motion.end - s.motion.start) +
+        ' 帧核对节奏，检查每人的出招和反应。',
+    )
   if (s.seconds >= 7)
     advice.push(
       '长镜头先 inspect_prompt 传 continuity.mode=long，按预估窗口安排动作阶段。保持同机位、人物与运动方向，后段承接已完成的动作。',
@@ -89,6 +96,7 @@ export function direction(p: Project, s: Shot) {
     continuity: asset(p, id)?.generation?.continuity,
     seams: asset(p, id)?.generation?.seams,
     observation: s.takeReviews?.[id] || null,
+    motionCheck: asset(p, id)?.motionCheck,
   }))
   return {
     shot: s.id,
@@ -99,6 +107,8 @@ export function direction(p: Project, s: Shot) {
     previous: adjacent(p.shots[i - 1]),
     next: adjacent(p.shots[i + 1]),
     mode: s.mode,
+    motion: s.motion,
+    actionBeats: s.motion && beatPlan(s.motion),
     manual: !!s.prompt.trim(),
     voices,
     estimate: plan,

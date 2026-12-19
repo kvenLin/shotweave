@@ -67,7 +67,15 @@ async function discover() {
       m?.toolsError,
     )
     assert(m && m.tools.get_direction && m.tools.open_studio)
-    for (const name of ['capture_reference', 'inspect_transition', 'repair_transition'])
+    for (const name of [
+      'capture_reference',
+      'inspect_transition',
+      'repair_transition',
+      'analyze_motion',
+      'prepare_motion',
+      'inspect_motion',
+      'inspect_pose',
+    ])
       assert(m.tools[name], name)
     assert.deepEqual(Object.keys(server.tools).sort(), Object.keys(m.tools).sort())
     for (const name of Object.keys(m.tools)) {
@@ -102,10 +110,12 @@ try {
   console.log(authorize('--enable'))
   const enabled = readConfig()
   assert(enabled.includes('# preserve me') && enabled.includes('other@other'))
-  assert.match(authorize('--enable'), /39\/41/)
+  const count = Object.keys(JSON.parse(fs.readFileSync('plugins/shotweave/tool-policy.json', 'utf8'))).length
+  const enabledCount = new RegExp(count - 2 + '/' + count + '\\b')
+  assert.match(authorize('--enable'), enabledCount)
   assert.equal(readConfig(), enabled, 'Repeated grants must be idempotent')
-  assert.match(authorize('--prompt'), /0\/41/)
-  assert.match(authorize('--enable'), /39\/41/)
+  assert.match(authorize('--prompt'), new RegExp(' 0/' + count + '\\b'))
+  assert.match(authorize('--enable'), enabledCount)
   run('plugin', 'add', plugin, '--json')
   await discover()
   await client.connect(new StdioClientTransport({ ...transport, env, cwd: transport.cwd }))

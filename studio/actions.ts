@@ -2,8 +2,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { z } from 'zod'
+import { assessmentPlan, filmAssessment, pendingAssessment } from './assessment-requests'
+import { linkedQueue } from './linked-queue'
 import {
   cfg,
+  home,
   collection,
   shelf,
   configFile,
@@ -66,6 +69,9 @@ import { videoModel } from './video'
 import { bridgeInfo, videoInfo } from './tela'
 import { ingest, still, listen } from './media'
 import { reference, selected, transition } from './transition'
+import { analyzeMotion, prepareMotion, inspectMotion, discard } from './motion-media'
+import { motionLinked } from './motion'
+import { inspectPose } from './pose-media'
 import { library, filmFile } from './films'
 import { enqueue, choose, queueView, retry, pending, cancel, pump, addMedia } from './queue'
 import { studioAddress } from './lifecycle'
@@ -105,6 +111,7 @@ export function state() {
     config: cfg,
     guide,
     jobs: queueView(),
+    linkedQueue: linkedQueue(home, prefs.active),
     audit: audit.slice(0, 80),
   }
 }
@@ -596,6 +603,7 @@ export async function invoke(
     guard(!a.shot || shot, '镜头不存在')
     return {
       characters: castFor(current, shot),
+      motionPeople: shot?.motion?.people,
       binding: shot && bindingOf(current, shot),
       sentRefs: shot?.refs,
       globalAvailable: globalAccess(current),
@@ -644,6 +652,44 @@ export async function invoke(
       script: current.script,
       look: current.look,
       shots: shots.map((s) => context(current, s)),
+    }
+  }
+  if (name === 'analyze_motion' || name === 'inspect_motion' || name === 'inspect_pose') {
+    const rev = current.rev
+    const result = await (name === 'analyze_motion'
+      ? analyzeMotion(current, a)
+      : name === 'inspect_pose'
+        ? inspectPose(current, a)
+        : inspectMotion(current, a))
+    checkRev(current, rev)
+    if (agent) auth('read', current)
+    return result
+  }
+  if (name === 'prepare_motion') {
+    const p = structuredClone(current),
+      created: Project['assets'] = []
+    const check = () => {
+      checkRev(current, p.rev)
+      if (agent) auth('write', current)
+    }
+    let shot: Shot
+    try {
+      shot = await prepareMotion(p, a, created, check)
+      refCheck(p, shot)
+      check()
+      commit(p)
+    } catch (error) {
+      discard(p, created)
+      throw error
+    }
+    log(actor, name, shot.title, p.id)
+    return {
+      revision: p.rev,
+      shot: shot.id,
+      motion: shot.motion,
+      refs: shot.refs,
+      binding: shot.binding,
+      checks: assess(p, shot),
     }
   }
   if (name === 'inspect_transition') {
@@ -727,7 +773,15 @@ export async function invoke(
       unreviewedTakes: current.shots.flatMap((s) =>
         s.takes
           .filter((id) => !s.takeReviews?.[id] && !asset(current, id)?.archived)
-          .map((take) => ({ shot: s.id, take })),
+          .map((take) => ({
+            shot: s.id,
+            take,
+            motion: asset(current, take)?.motionCheck,
+            pose: asset(current, take)?.generation?.poseReport,
+            poseCheck: asset(current, take)?.generation?.poseCheck,
+            poseCheckFailed: asset(current, take)?.generation?.poseCheckFailed,
+            motionError: asset(current, take)?.motionError,
+          })),
       ),
       assetFeedback: current.assets
         .filter((a) => !a.archived && a.review === 'changes')
@@ -792,9 +846,17 @@ export async function invoke(
           )
           guard(!activeImageTasks(p).some((t) => t.source === item.id), '该素材有未完成的生图任务')
           guard(
+            !p.assets.some((a) => !a.archived && a.motionSource?.guide === item.id),
+            '该动作引导仍用于候选对照',
+          )
+          guard(
             p.music !== item.id &&
               !p.shots.some(
-                (v) => v.take === item.id || refsFor('reference', bindingOf(p, v)).includes(item.id),
+                (v) =>
+                  v.take === item.id ||
+                  refsFor('reference', bindingOf(p, v)).includes(item.id) ||
+                  (v.motion &&
+                    [v.motion.source, v.motion.guide, v.motion.first, v.motion.last].includes(item.id)),
               ),
             '素材正在镜头或配乐中使用，请先解除绑定',
           )
@@ -877,16 +939,39 @@ export async function invoke(
     }
     case 'request_changes': {
       guard(s || a.area === 'assessment', '请指定镜头')
+      const batch = !s && a.body === filmAssessment ? id() : undefined
+      const at = now()
+      let added = 0
       for (const item of s ? [s] : p.shots) {
         const tasks = (item.requests ??= [])
         let note = tasks.find((v) => !v.closed && !v.answer && v.area === a.area && v.body === a.body)
         if (!note) {
-          note = { id: id(), area: a.area, body: a.body, at: now() }
+          note = { id: id(), area: a.area, body: a.body, at, ...(batch && { batch }) }
           tasks.unshift(note)
+          added++
         }
         if ((a.image ?? true) && ['first', 'last', 'reference'].includes(a.area)) {
           extra = { task: requestImage(p, { shot: item.id, request: note.id, target: a.area, note: a.body }) }
         }
+      }
+      if (batch) {
+        if (!added) return { revision: p.rev, added }
+        extra = { batch, added }
+      }
+      break
+    }
+    case 'withdraw_assessment': {
+      if (s) {
+        const note = s.requests?.find((n) => n.id === a.request)
+        guard(note && pendingAssessment(note), '只可撤回未回复、未关闭的评估请求')
+        s.requests = s.requests!.filter((n) => n.id !== note.id)
+        extra = { removed: 1 }
+      } else {
+        const group = assessmentPlan(p.shots).batches.find((g) => g.batch === a.batch)
+        guard(group, '该批次没有可撤回的全片评估请求')
+        for (const shot of p.shots)
+          if (shot.requests) shot.requests = shot.requests.filter((n) => !group.pending.has(n.id))
+        extra = { removed: group.pending.size }
       }
       break
     }
@@ -928,13 +1013,15 @@ export async function invoke(
       break
     }
     case 'inspect_prompt': {
+      guard(!a.pose || (!a.image && !a.target), '图片预览不支持视频姿态重绘')
       if (a.image || a.target) return { ...stillPlan(p, s, a.target), imageInstructions }
-      const video = videoInfo(p, s, a.quality, a.continuity)
+      const video = videoInfo(p, s, a.quality, a.continuity, a.pose)
       const effective = effectiveShot(s, a.continuity)
       return {
         ...takePrompt(p, s, a.continuity, video.continuity),
         revision: p.rev,
         video,
+        motion: effective.motion,
         guide,
         cast: castFor(p, effective),
         checks: assess(p, effective),
@@ -942,6 +1029,7 @@ export async function invoke(
       }
     }
     case 'generate_shot':
+      guard(!a.pose || a.kind === 'video', '超分不能附带姿态重绘')
       guard(!a.continuity || a.kind === 'video', '超分不能附带续拍参数')
       return { job: enqueue(actor, a.kind, p, s, a) }
     case 'repair_transition':
@@ -1078,6 +1166,7 @@ export async function invoke(
       if (s.binding && !a.values.binding && a.values.dialogue !== undefined)
         s.binding = ordered(s, s.binding, confirmedVoices(p))
       refCheck(p, s)
+      if (s.motion && !motionLinked(s)) delete s.motion
       s.review = 'pending'
       break
     }

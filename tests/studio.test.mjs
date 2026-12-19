@@ -66,6 +66,9 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       'get_project',
       'get_direction',
       'inspect_frame',
+      'analyze_motion',
+      'inspect_motion',
+      'inspect_pose',
       'inspect_transition',
       'inspect_voice',
       'inspect_prompt',
@@ -95,6 +98,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
           'request_image',
           'generate_shot',
           'capture_reference',
+          'prepare_motion',
           'repair_transition',
         ].includes(name)
       )
@@ -117,6 +121,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       'edit_film',
       'close_note',
       'request_changes',
+      'withdraw_assessment',
       'shutdown',
       'pick',
     ])
@@ -145,6 +150,40 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     shots: [shot],
   } = await ai('create_project', { title: '雪夜', idea: '雨中她抬眼，看着远处的灯。' })
   const get = () => ai('get_project', { project })
+  await t.test('Linked shoots are local read-only UI progress scoped to the current project', async () => {
+    const file = path.join(home, 'linked-queue-' + project + '.json')
+    const current = async () => (await (await fetch(base + '/state')).json()).linkedQueue
+    const job = {
+      id: crypto.randomUUID(),
+      title: '补拍测试',
+      progress: 0.3,
+      message: '采样',
+      state: 'running',
+      created: new Date().toISOString(),
+      recipe: { private: true },
+    }
+    const publish = (age, port = 29888) => {
+      fs.writeFileSync(file, JSON.stringify({ port, jobs: [job], at: Date.now() - age }))
+    }
+    try {
+      publish(0)
+      const view = await current()
+      assert.equal(view.stale, false)
+      assert.equal(view.jobs[0].progress, 0.3)
+      assert(!('recipe' in view.jobs[0]))
+      assert(!(await ai('list_jobs')).some((j) => j.id === job.id))
+      publish(18000)
+      assert((await current()).stale)
+      publish(87000000)
+      assert.equal(await current(), undefined)
+      publish(0, 0)
+      assert.equal(await current(), undefined)
+      fs.writeFileSync(file, 'bad data')
+      assert.equal(await current(), undefined)
+    } finally {
+      fs.unlinkSync(file)
+    }
+  })
   await t.test('Open the exact preparation page and shot', async () => {
     assert.equal(
       (await ai('open_studio', { show: false, page: 'prepare', shot })).url,
@@ -245,6 +284,51 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     assert.equal((await ai('list_projects')).projects.length, 0)
     await post('config', { data: path.join(home, 'projects') })
     assert.equal((await ai('list_projects')).active, other)
+  })
+  await t.test('Whole-film undo only retracts unanswered requests created in the chosen batch', async () => {
+    const { project, shots } = await ai('create_project', {
+      title: '全片评估',
+      shots: ['起', '承', '转', '合'].map((title) => ({ title })),
+    })
+    const get = () => ai('get_project', { project })
+    const args = {
+      project,
+      area: 'assessment',
+      body: '核对剧本、前后镜头、动作顺序与角色参考。分别判断首帧和尾帧应保留、重做还是可省，说明原因。',
+    }
+    await post('request_changes', { ...args, shot: shots[0] })
+    await post('request_changes', { project, shot: shots[3], area: 'video', body: '请保留后退的动作' })
+    const result = await post('request_changes', args)
+    assert.equal(result.added, 3)
+    assert.equal((await post('request_changes', args)).added, 0)
+    const before = (await get()).shots.map((s) => s.requests[0])
+    assert.equal(before[0].batch, undefined)
+    assert(before.slice(1).every((n) => n.batch === result.batch))
+    const ref = { project, shot: shots[1], request: before[1].id }
+    await ai('respond_to_note', { ...ref, answer: '已分析' })
+    await post('close_note', { project, shot: shots[2], request: before[2].id, closed: true })
+    const undo = { project, batch: result.batch, revision: result.revision }
+    await assert.rejects(post('withdraw_assessment', undo), /更新/)
+    const revision = (await get()).rev
+    await assert.rejects(post('withdraw_assessment', { ...ref, revision }), /只可撤回/)
+    await assert.rejects(post('withdraw_assessment', { ...undo, batch: 'missing', revision }), /批次/)
+    const removed = await post('withdraw_assessment', { ...undo, revision })
+    assert.equal(removed.removed, 1)
+    const after = (await get()).shots.map((s) => s.requests)
+    assert.deepEqual(after[0], [before[0]])
+    assert.equal(after[1][0].answer, '已分析')
+    assert.equal(after[2][0].closed, true)
+    assert.deepEqual(
+      after[3].map((n) => n.body),
+      ['请保留后退的动作'],
+    )
+    await post('withdraw_assessment', {
+      project,
+      shot: shots[0],
+      request: before[0].id,
+      revision: removed.revision,
+    })
+    assert.equal((await get()).shots[0].requests.length, 0)
   })
   await t.test('Cast, frame selection, asset filtering and export records survive a reload', async () => {
     const {
@@ -860,6 +944,142 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
           assert.equal((await preview({})).next.take, black.id)
         },
       )
+      await t.test('Motion MCP splits, binds, resamples, compares and respects project rights', async () => {
+        const { project, inbox } = await ai('create_project', { title: '动作', shots: [] })
+        const filename = 'source.mp4'
+        const cmd = (...args) => spawnSync(cfg.ffmpeg, ['-v', 'error', ...args], { windowsHide: true })
+        const r = cmd(
+          '-f',
+          'lavfi',
+          '-i',
+          'color=black:s=160x96:r=24:d=2,drawbox=t=fill:c=white:enable=gte(n\\,24)',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=d=2',
+          path.join(inbox, filename),
+        )
+        assert.equal(r.status, 0, r.stderr?.toString())
+        const { id: source } = await ai('attach_media', { project, filename })
+        const params = { project, source, start: 12, end: 36 }
+        const scan = await client.callTool({ name: 'analyze_motion', arguments: params })
+        assert(!scan.isError, scan.content[0].text)
+        assert.equal(scan.content[1].mimeType, 'image/png')
+        const plan = JSON.parse(scan.content[0].text)
+        assert.deepEqual(
+          plan.shots.map((x) => x.start),
+          [12, 24],
+        )
+        const person = { role: '甲', look: '换装', crop: { frame: 14, x: 0, y: 0, w: 0.5, h: 1 } }
+        const made = await ai('prepare_motion', {
+          ...params,
+          revision: plan.revision,
+          anchors: true,
+          people: [person],
+          keyframes: [23],
+          beats: [
+            { frame: 12, phase: 'windup', english: 'S1 lowers his center of gravity' },
+            { frame: 24, phase: 'evade', english: 'S1 ducks under the swing' },
+          ],
+          foreground: 'left',
+        })
+        assert.equal(made.motion.mode, 'reference')
+        const { shot, motion } = made
+        assert.equal(motion.people[0].origin, 'crop')
+        const cast = await ai('get_cast', { project, shot })
+        assert.deepEqual(cast.casting.missingPortraits, [])
+        assert.deepEqual(cast.casting.needsReview, ['甲'])
+        assert.equal(cast.motionPeople[0].portrait, motion.people[0].portrait)
+        assert.equal(motion.frames, 56)
+        assert.deepEqual(made.refs, [motion.first, motion.people[0].portrait, motion.guide, motion.last])
+        const p = await ai('get_project', { project })
+        const clip = p.assets.find((x) => x.id === motion.guide)
+        const file = path.resolve(inbox, '..', clip.file)
+        const exact = cmd('-i', file, '-vf', 'scale=1:1,format=gray', '-f', 'rawvideo', 'pipe:1').stdout
+        assert.equal(exact.length, 56)
+        assert.equal(
+          exact.findIndex((n) => n > 128),
+          28,
+        )
+        assert.notEqual(cmd('-i', file, '-map', '0:a', '-f', 'null', '-').status, 0)
+        const preview = await ai('inspect_prompt', { project, shot })
+        assert.match(preview.prompt, /subject from <Picture 2>/)
+        assert.match(preview.prompt, /<Video 1>/)
+        assert.match(preview.prompt, /At 1.21s \(evade\), S1 ducks/)
+        assert.match(preview.prompt, /screen-left/)
+        assert.equal(preview.direction.actionBeats[1].guideFrame, 29)
+        assert.ok(motion.keyframes.includes(24))
+        for (const [beats, reason] of [
+          [[{ frame: 36, phase: 'land', english: 'Plants a foot' }], /范围/],
+          [[{ frame: 20, phase: 'land', english: 'S2 lands' }], /没有对应角色/],
+          [
+            [
+              { frame: 21, phase: 'land', english: 'Land' },
+              { frame: 20, phase: 'recover', english: 'Stand' },
+            ],
+            /递增/,
+          ],
+          [[{ frame: 20, phase: 'land', english: '<Video 2>' }], /标签/],
+        ])
+          await assert.rejects(ai('prepare_motion', { ...params, people: [person], beats }), reason)
+        await assert.rejects(
+          ai('prepare_motion', { ...params, mode: 'frames', foreground: 'right' }),
+          /多参考/,
+        )
+        assert.deepEqual(preview.checks.errors, [])
+        await assert.rejects(ai('prepare_motion', { ...params, revision: plan.revision }), /项目已更新/)
+        await assert.rejects(ai('prepare_motion', { ...params, people: [person, person] }), /不能重复/)
+        await assert.rejects(
+          ai('prepare_motion', { ...params, people: [{ role: '乙', portrait: source }] }),
+          /角色图/,
+        )
+        await assert.rejects(ai('prepare_motion', { ...params, focus: { x: 0.5, y: 0, w: 1, h: 1 } }), /超出/)
+        assert.equal((await ai('get_project', { project })).assets.length, p.assets.length)
+        const follow = await ai('prepare_motion', {
+          ...params,
+          start: 24,
+          people: [{ role: '甲', look: '换装' }],
+        })
+        assert.equal(follow.motion.people[0].origin, 'reuse')
+        assert.equal(follow.motion.people[0].portrait, motion.people[0].portrait)
+        const blank = await ai('prepare_motion', { ...params, start: 24 })
+        assert.equal(blank.motion.mode, 'frames')
+        assert.equal(blank.refs.length, 2)
+        const get = async () => (await ai('get_project', { project })).shots[0]
+        assert.equal((await get()).take, '')
+        await ai('edit_cut', { project, shot, take: clip.id })
+        const before = await get()
+        const review = await client.callTool({
+          name: 'inspect_motion',
+          arguments: { project, shot, center: 23 },
+        })
+        assert(!review.isError, review.content[0].text)
+        assert.equal(JSON.parse(review.content[0].text).check.forward, 0)
+        const proof = JSON.parse(review.content[0].text)
+        assert.deepEqual(proof.sourceFrames, [20, 21, 22, 23, 24, 25, 26])
+        assert.equal(proof.beats[1].takeFrame, 29)
+        assert.equal(review.content[1].mimeType, 'image/png')
+        assert.deepEqual(await get(), before)
+        const invalidPose = { take: clip.id, role: '甲' }
+        await assert.rejects(ai('inspect_pose', { project, shot: follow.shot, pose: invalidPose }), /本镜/)
+        await assert.rejects(
+          ai('inspect_prompt', { project, shot, pose: invalidPose, continuity: { mode: 'long' } }),
+          /续拍/,
+        )
+        await assert.rejects(
+          ai('generate_shot', { project, shot, kind: 'enhance', pose: invalidPose }),
+          /超分/,
+        )
+        await assert.rejects(
+          ai('generate_shot', { project, shot, kind: 'video', pose: invalidPose }),
+          /revision/,
+        )
+        assert.deepEqual(await get(), before)
+        await assert.rejects(ai('inspect_motion', { project, shot: follow.shot, take: clip.id }), /本镜/)
+        await post('rights', { project, rights: ['read'] })
+        await assert.rejects(ai('prepare_motion', params), /授权/)
+        await ai('analyze_motion', params)
+      })
     },
   )
 })

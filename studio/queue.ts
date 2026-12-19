@@ -20,6 +20,7 @@ import { generate, recipe, videoInfo } from './tela'
 import { assess } from './assessment'
 import { install, probe } from './environment'
 import { ingest, enhance, render } from './media'
+import { checkMotion } from './motion-media'
 import { repair, repairPlan } from './repair'
 import {
   blocks,
@@ -105,22 +106,25 @@ export function enqueue(
       guard(!rejected, '存在退回的参考素材，请先换掉它')
       spec = {
         ...recipe(p, s, opts.quality, opts),
+        motionSource: opts.continuity?.mode === 'extend' ? undefined : s.motion,
         fingerprint: assess(p, s).fingerprint,
       }
     }
   }
   const title =
-    (spec.continuity?.mode === 'extend'
-      ? '多帧续拍'
-      : spec.continuity
-        ? '连续长镜头'
-        : {
-            video: '生成视频',
-            enhance: '超分',
-            repair: '接戏修复',
-            install: '环境安装',
-            export: '导出成片',
-          }[action]) +
+    (spec.pose
+      ? '姿态局部重绘'
+      : spec.continuity?.mode === 'extend'
+        ? '多帧续拍'
+        : spec.continuity
+          ? '连续长镜头'
+          : {
+              video: '生成视频',
+              enhance: '超分',
+              repair: '接戏修复',
+              install: '环境安装',
+              export: '导出成片',
+            }[action]) +
     ' · ' +
     (s?.title ||
       p?.title ||
@@ -139,7 +143,8 @@ export function enqueue(
     progress: 0,
     recipe: spec,
     retryOf,
-    video: action === 'video' && p && s ? videoInfo(p, s, opts.quality, opts.continuity) : undefined,
+    video:
+      action === 'video' && p && s ? videoInfo(p, s, opts.quality, opts.continuity, opts.pose) : undefined,
   }
   jobs.unshift(j)
   persist()
@@ -206,6 +211,7 @@ export function retry(job: string) {
       quality: r.quality,
       strength: r.strength,
       continuity: r.requested,
+      pose: r.poseRequested,
       revision: p.rev,
     },
     j.id,
@@ -316,6 +322,17 @@ export async function pump() {
         guard(s, '镜头已移除')
         const initial = JSON.stringify(s)
         const checkSource = (project: Project) => {
+          if (j.recipe.pose) {
+            const shot = project.shots.find((v) => v.id === j.shot)
+            guard(
+              shot &&
+                assess(project, shot).fingerprint === j.recipe.fingerprint &&
+                JSON.stringify(
+                  videoInfo(project, shot, j.recipe.quality, undefined, j.recipe.poseRequested).pose,
+                ) === JSON.stringify(j.recipe.pose),
+              '重绘来源、引导或拍摄参数变化，请重新预览',
+            )
+          }
           if (j.recipe.continuity?.mode !== 'extend') return
           const shot = project.shots.find((v) => v.id === j.shot)
           guard(
@@ -344,6 +361,16 @@ export async function pump() {
         p = verifyResult()
         const a = await ingest(p, file, path.basename(file), ctx)
         try {
+          if (j.action === 'video' && j.recipe.motionSource) {
+            verifyResult()
+            a.motionSource = j.recipe.motionSource
+            report(0.98, '核对动作方向、节奏和人物位置')
+            try {
+              a.motionCheck = await checkMotion(p, j.recipe.motionSource, file, Math.round(a.duration * 24))
+            } catch (error) {
+              a.motionError = '自动检查未完成，请手动复看。' + (error as Error).message.slice(-220)
+            }
+          }
           p = verifyResult()
         } catch (error) {
           for (const f of [a.file, a.thumbnail]) if (f) fs.rmSync(path.join(dirOf(p.id), f), { force: true })
@@ -373,6 +400,7 @@ export async function pump() {
           a,
           latest,
           j.action !== 'repair' &&
+            !a.motionSource &&
             j.recipe.continuity?.mode !== 'extend' &&
             !!unchanged &&
             !!latest &&
@@ -389,7 +417,14 @@ export async function pump() {
     }
     j.state = 'done'
     j.progress = 1
-    j.message = j.action === 'export' ? '已导出' : j.action === 'install' ? '安装完成' : '已回填，可审阅'
+    j.message =
+      j.action === 'export'
+        ? '已导出'
+        : j.action === 'install'
+          ? '安装完成'
+          : j.recipe.motionSource
+            ? '已回填动作候选，待对照选用'
+            : '已回填，可审阅'
   } catch (e) {
     j.state = signal.aborted ? 'cancelled' : 'failed'
     j.message = signal.aborted ? '已取消' : (e as Error).message.slice(-950)

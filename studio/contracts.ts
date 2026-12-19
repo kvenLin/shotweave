@@ -1,4 +1,5 @@
 import { qualities } from './video'
+import { phases } from './action-timing'
 import { z } from 'zod'
 import { presets, ratios, scopes, type Scope } from './types'
 const set = (arr: readonly string[]) => z.enum(arr as [string, ...string[]])
@@ -18,6 +19,86 @@ const previewCut = {
 const link = z.union([key, z.literal('')])
 const voice = z.object({ role: z.string().trim().min(1).max(32), audio: link }).strict()
 const role = voice.shape.role
+const frame = z
+  .number()
+  .int()
+  .min(0)
+  .max(24 * 3600 * 24)
+const region = z.object({ x: level, y: level, w: level.positive(), h: level.positive() }).strict()
+const mark = region.extend({ frame })
+const point = z.object({ x: level, y: level }).strict()
+const pose = z
+  .object({
+    take: key.describe('同镜头的原始 H3 候选，禁止跨镜'),
+    role,
+    part: z.enum(['body', 'arms', 'legs', 'head']).default('body'),
+    start: frame.optional(),
+    end: frame.optional(),
+    marks: z
+      .array(mark.extend({ angle: z.number().min(-720).max(720).optional() }))
+      .min(1)
+      .max(24)
+      .optional()
+      .describe(
+        '替代角色定位框。原片绝对帧号，归一化坐标，angle 是头朝向从正上顺时针的连续度数，横躺 90、倒立 180、整圈 360。',
+      ),
+    pins: z
+      .array(
+        point.extend({
+          frame,
+          joint: z.enum([
+            'nose',
+            'leftShoulder',
+            'rightShoulder',
+            'leftElbow',
+            'rightElbow',
+            'leftWrist',
+            'rightWrist',
+            'leftHip',
+            'rightHip',
+            'leftKnee',
+            'rightKnee',
+            'leftAnkle',
+            'rightAnkle',
+          ]),
+          from: point.optional(),
+        }),
+      )
+      .max(48)
+      .optional()
+      .describe('可选，原片目标关节 x/y。误检时 from 指定对应候选位置。按人体左右，短间隔插值'),
+    beats: z
+      .array(z.object({ frame, takeFrame: frame }).strict())
+      .min(1)
+      .max(12)
+      .optional()
+      .describe('用原片绝对帧号 frame 指定对应的候选帧 takeFrame（从 0 起），两列严格递增。缺省自动对时'),
+    align: level.default(0.8).describe('0 只重绘，1 按姿态和节奏校正底片'),
+    denoise: z.number().min(0.1).max(0.85).default(0.5),
+    mix: z
+      .number()
+      .min(0.1)
+      .max(1)
+      .default(1)
+      .describe('遮罩内 H3 画面占比，余量使用对时和姿态校正后的底片。大范围暗部或重绘损失纹理时可调低'),
+    padding: z.number().min(0.04).max(0.35).default(0.12),
+  })
+  .strict()
+  .describe('姿态辅助局部重绘。区间为原片绝对帧号 [start,end)，默认全镜。先 inspect_pose 检查遮罩和错位。')
+const motionPerson = z
+  .object({
+    role,
+    look: role.optional().describe('造型或阶段，按角色和造型跨镜复用'),
+    portrait: key.optional().describe('项目内的单人图。未指定时匹配定妆、同造型参考或用 crop 取样'),
+    crop: mark.optional().describe('从同一原片抽取单人造型候选，绝对帧号及左上角、宽高，坐标均为 0 到 1'),
+    marks: z
+      .array(mark)
+      .max(8)
+      .optional()
+      .describe('本镜可辨认时的角色框，绝对帧号。遮挡时不要标，换位后按身份分别标注'),
+    appearance: z.string().trim().max(320).optional().describe('英文外观特征及开场位置'),
+  })
+  .strict()
 const character = voice.extend({
   portrait: link.optional(),
   description: z.string().trim().max(1200).optional(),
@@ -77,6 +158,7 @@ const engineVersion = z
   .optional()
   .describe('独立 Tela 正式版本，例如 0.5.25。仅用于 cuda128 或 cuda134。')
 export const profile = set([
+  'pose',
   'ref',
   'ref_nv',
   'ref_int8',
@@ -279,6 +361,72 @@ export const tools = {
         .describe('从指定边缘向片内偏移的帧数，24 fps'),
     }),
   ),
+  analyze_motion: tool(
+    'read',
+    '按 24 fps 查找硬切和短暂全暗 wipes，返回建议区间和当前页关键姿态图，每行一镜。核对是否真正遮满，快速移物也会触发切点。帧号从零起，含 start 不含 end。单次最多 60 秒，可分页。',
+    z.object({
+      ...ver,
+      source: key,
+      start: frame.default(0),
+      end: frame.optional(),
+      offset: z.number().int().min(0).default(0),
+      sensitivity: z.number().min(0.5).max(2).default(1),
+    }),
+  ),
+  prepare_motion: tool(
+    'write',
+    '按核实的原片区间追加一镜。动作戏先看 analyze_motion 的 wipes，确认遮挡再拆拍。people 顺序决定 S1、S2。beats 按原片绝对帧标发力、接触或避让、落地等并写英文动作，foreground 只描述前景横移。只准备素材，不生成或审核。',
+    z.object({
+      ...ver,
+      source: key,
+      start: frame,
+      end: frame,
+      title: title.optional(),
+      description: text.optional(),
+      english: text.optional(),
+      people: z.array(motionPerson).max(6).default([]),
+      mode: z.enum(['auto', 'reference', 'frames']).default('auto'),
+      anchors: z.boolean().optional().describe('多参考加起落构图图，默认多人、远景或高速时启用'),
+      wide: z.boolean().default(false),
+      focus: region.optional().describe('远景或接触部位的放大检查区域，归一化坐标'),
+      keyframes: z.array(frame).max(8).optional().describe('AI 认出的原片接触、反应等绝对帧号'),
+      beats: z
+        .array(
+          z
+            .object({
+              frame,
+              phase: z.enum(phases),
+              english: z
+                .string()
+                .trim()
+                .min(1)
+                .max(140)
+                .regex(/^[\x20-\x7e]+$/)
+                .describe('简短英文动作，S1、S2 对应 people，避免在遮挡前写出后半招'),
+            })
+            .strict(),
+        )
+        .max(6)
+        .optional()
+        .describe('按严格递增的原片绝对帧排列。同帧的动作合在一条。'),
+      foreground: z
+        .enum(['left', 'right'])
+        .optional()
+        .describe('前景物体在屏幕上移向哪一侧，独立于人物与摄影机方向'),
+      model: inputs.shape.model,
+      seed: inputs.shape.seed,
+    }),
+  ),
+  inspect_motion: tool(
+    'read',
+    '按同一动作进度对照无声引导与候选。上排引导，下排生成。可指定原片绝对帧号 center 连看接触前后，focus 放大局部。风险仅供复看。',
+    z.object({ ...sid, take: key.optional(), center: frame.optional(), focus: region.optional() }),
+  ),
+  inspect_pose: tool(
+    'read',
+    'CPU 检测同一人物在动作引导与候选中的关节，预览姿态校正和移动遮罩。上排引导、中排原候选、下排为拟送 H3 的底片和遮罩。低置信度时请缩短范围或补定位。不会生成视频。',
+    z.object({ ...sid, pose, quality: set(qualities).default('standard'), center: frame.optional() }),
+  ),
   inspect_frame: tool(
     'read',
     '查看项目内图片或视频指定秒的预览帧，核对眼神、手势和口型，不改变审核结果。',
@@ -323,12 +471,13 @@ export const tools = {
   ),
   inspect_prompt: tool(
     'read',
-    '核对原文、实际素材、预算及 video.continuity 的窗口或接戏计划。quality 和 continuity 与 generate_shot 保持一致。',
+    '核对原文、实际素材、预算、video.pose 重绘及 video.continuity 接戏计划。quality、pose 或 continuity 与 generate_shot 保持一致。',
     z.object({
       ...sid,
       image: z.boolean().default(false),
       target: target.optional(),
       quality: set(qualities).optional(),
+      pose: pose.optional(),
       continuity,
     }),
   ),
@@ -455,10 +604,11 @@ export const tools = {
   ),
   generate_shot: tool(
     'generate',
-    '所有 H3 视频、多参考 NVFP4 和超分通过此工具入队。长镜头用 continuity.mode=long，多帧续拍用 extend，先 inspect_prompt 再带 revision 提交。用 list_jobs 跟踪，禁止另起脚本代跑。',
+    '所有 H3 视频、多参考 NVFP4、姿态局部重绘和超分通过此工具入队。局部重绘先 inspect_pose。长镜头用 continuity.mode=long，多帧续拍用 extend。先 inspect_prompt，再带 revision、expectedPrompt 与相同参数提交。用 list_jobs 跟踪，禁止另起脚本代跑。',
     z.object({
       ...sid,
       kind: set(['video', 'enhance']),
+      pose: pose.optional(),
       continuity,
       expectedPrompt: text.optional().describe('视频提交前核对 inspect_prompt 的原文，变更时拒绝提交'),
       quality: set(qualities).default('standard').describe('wide 为横版 1536×864 或竖版 864×1536。'),
@@ -547,6 +697,10 @@ export const uiOnly = {
     body: message,
   }),
   close_note: z.object({ ...sid, request: key, closed: z.boolean() }),
+  withdraw_assessment: z.union([
+    z.strictObject({ ...pid, revision: z.number().int(), batch: z.string().min(1).max(80) }),
+    z.strictObject({ ...pid, revision: z.number().int(), shot: key, request: key }),
+  ]),
   switch_project: z.object(pid),
   config: configSchema,
   rights: z.object({ ...pid, rights: rightsSchema, shareGlobal: z.boolean().nullable().optional() }),

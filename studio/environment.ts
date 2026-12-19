@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { probe, hash, download } from './artifacts'
 import { enginePlan, installEngine, isEngine, managedBinary, preferredVersion, runtimeStatus } from './engine'
 export { probe, hash } from './artifacts'
@@ -18,6 +19,7 @@ export const profiles: Record<string, string[]> = {
   nv: ['text', 'video', 'audio', 'nv', 'turbo'],
   int8: ['text', 'video', 'audio', 'int8'],
   sr: ['sr'],
+  pose: ['rtmpose'],
   ffmpeg: ['ffmpeg'],
   cuda128: ['cuda128'],
   cuda134: ['cuda134'],
@@ -31,12 +33,20 @@ const urls: Record<string, string> = {
 function destination(k: string) {
   const row = entry(k)
   if (isArchive(k)) return path.join(cfg.cache, 'archives', row.file)
+  if (k === 'rtmpose') return path.join(cfg.models, 'pose', row.file)
   return path.join(cfg.models, row.file.replace(/^dit\//, 'diffusion_models/'))
 }
 const isArchive = (k: string) => k === 'uv' || k === 'ffmpeg'
 const binPath = (k: string) => path.join(cfg.cache, 'tools', k, k === 'uv' ? 'uv.exe' : 'bin/ffmpeg.exe')
 const py = () => path.join(cfg.cache, 'superres', 'Scripts', 'python.exe')
 export const python = () => first(py(), cfg.python)
+const poseUv = () => first(binPath('uv'), path.join(os.homedir(), '.local', 'bin', 'uv.exe'))
+export const posePython = () => path.join(cfg.cache, 'pose', 'Scripts', 'python.exe')
+const poseCheck = [
+  '-I',
+  '-c',
+  'import numpy,cv2,onnxruntime as ort;print(int("CPUExecutionProvider" in ort.get_available_providers()))',
+]
 export const binary = () => (cfg.engine === 'managed' ? managedBinary() : first(cfg.tela) || managedBinary())
 export function model(k: string) {
   if (isArchive(k)) return binPath(k)
@@ -61,7 +71,15 @@ export function plan(profile: string, engineVersion?: string) {
   guard(Object.hasOwn(profiles, profile), '请选择已登记的版本')
   const keys = [...profiles[profile]]
   if (profile === 'sr' && !python()) keys.push('uv')
-  if (!isEngine(profile) && !isArchive(profile) && profile !== 'sr' && cfg.engine !== 'mcp' && !binary())
+  if (profile === 'pose' && !poseUv()) keys.push('uv')
+  if (
+    !isEngine(profile) &&
+    !isArchive(profile) &&
+    profile !== 'sr' &&
+    profile !== 'pose' &&
+    cfg.engine !== 'mcp' &&
+    !binary()
+  )
     keys.unshift(cfg.version)
   if (!isEngine(profile) && !isArchive(profile) && (!fs.existsSync(cfg.ffmpeg) || !fs.existsSync(ffprobe())))
     keys.unshift('ffmpeg')
@@ -76,7 +94,7 @@ export function plan(profile: string, engineVersion?: string) {
   return { profile, items, bytes: items.filter((i) => !i.ready && !i.cached).reduce((s, i) => s + i.size, 0) }
 }
 export async function diagnostics(checkUpdates = false) {
-  const [gpu, ff, fp, cli, sr, runtime] = await Promise.all([
+  const [gpu, ff, fp, cli, sr, runtime, pose] = await Promise.all([
     probe('nvidia-smi', [
       '--query-gpu=name,memory.total,memory.free,driver_version,utilization.gpu,compute_cap',
       '--format=csv,noheader,nounits',
@@ -90,6 +108,7 @@ export async function diagnostics(checkUpdates = false) {
       'import importlib.util as i;print(int(all(i.find_spec(k) for k in ["torch","spandrel","numpy"])))',
     ]),
     runtimeStatus(checkUpdates),
+    valid('rtmpose') && probe(posePython(), poseCheck, 12000),
   ])
   const [name, total, free, driver, load, cap] = gpu
     .split('\n')[0]
@@ -103,6 +122,7 @@ export async function diagnostics(checkUpdates = false) {
     ffmpeg: !!(ff && fp),
     cli,
     sr: sr === '1' && valid('sr'),
+    pose: pose === '1',
     plans,
     recommend: gpuInfo && gpuInfo.total > 10500 ? '12gb' : '6gb',
     driverUrl: 'https://www.nvidia.com/drivers/',
@@ -165,6 +185,51 @@ export async function install(profile: string, ctx: Run, engineVersion?: string)
       cfg.ffmpeg = binPath('ffmpeg')
       save(configFile, cfg)
     }
+  }
+  if (profile === 'pose') {
+    const uv = poseUv()
+    guard(uv, '未找到 uv 安装工具')
+    const env = {
+      ...process.env,
+      UV_CACHE_DIR: path.join(cfg.cache, 'uv'),
+      UV_PYTHON_INSTALL_DIR: path.join(cfg.cache, 'interpreters'),
+    }
+    ctx.report(0.92, '安装独立 CPU 姿态运行环境，不修改视频模型和其他 Python 环境')
+    if (!fs.existsSync(posePython())) {
+      const current = await probe(cfg.python, [
+        '-I',
+        '-c',
+        'import sys;print(int((3,10)<=sys.version_info[:2]<=(3,13)))',
+      ])
+      await run(
+        uv,
+        ['venv', '--python', current === '1' ? cfg.python : '3.12', path.dirname(path.dirname(posePython()))],
+        ctx,
+        undefined,
+        env,
+      )
+    }
+    await run(
+      uv,
+      [
+        'pip',
+        'install',
+        '--python',
+        posePython(),
+        '--only-binary',
+        ':all:',
+        'numpy==2.2.6',
+        'opencv-python-headless==4.12.0.88',
+        'onnxruntime==1.23.2',
+      ],
+      ctx,
+      undefined,
+      env,
+    )
+    guard(
+      (await probe(posePython(), poseCheck, 20000)) === '1',
+      '无法启动 CPU 姿态环境，请检查 Python 运行库',
+    )
   }
   if (profile === 'sr') {
     const check = ['-I', '-c', 'import torch,spandrel,numpy;print(int(torch.cuda.is_available()))']
