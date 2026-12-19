@@ -21,8 +21,11 @@ import { SentRefs, ShotRail, ShotHeader, NoteLink, Assessment } from './Board'
 import { MotionStatus } from './Motion'
 import { videoModel, videoSize, precisions } from '../studio/video'
 import { ModeHint } from './Prepare'
+import { Quality } from './Quality'
+import { sampling } from '../studio/quality'
 
 type Draft = {
+  tuning?: Shot['tuning']
   revision: number
   prompt: string
   seconds: number
@@ -35,7 +38,7 @@ type Draft = {
 const drafts = new Map<string, Draft>()
 function readDraft(s: Shot, rev: number): Draft {
   const { prompt, seconds, seed, steps, style, model, english } = s
-  return { revision: rev, prompt, seconds, seed, steps, style, model, english }
+  return { revision: rev, prompt, seconds, seed, steps, style, model, english, tuning: s.tuning }
 }
 export function Production() {
   const { s, p, act, show, go, notify, ask, state } = useStudio()
@@ -48,11 +51,24 @@ export function Production() {
   const { revision, ...values } = params
   const v = { ...s, ...values }
   const [method, setMethod] = useState<Continuity>()
+  const [count, setCount] = useState(1)
   const continuity = strategy(v, method)
   const extending = continuity?.mode === 'extend'
   const view = effectiveShot(v, continuity)
-  const { plan, error } = previewPlan(p, v, continuity)
+  let resolved = v.steps,
+    samplingError = ''
+  const selected = videoModel(v.mode, v.model, state.config).selected
+  try {
+    resolved = sampling(v, selected).steps
+    if (v.tuning?.control && selected !== 'ref_int8') samplingError = '结构控制需切换本镜至 Ref2VA INT8'
+  } catch (e) {
+    samplingError = (e as Error).message
+  }
+  const { plan, error } = previewPlan(p, { ...v, steps: resolved }, continuity)
   const report = assess(p, view)
+  if (samplingError) report.errors.push(samplingError)
+  if (continuity && (v.tuning?.pins?.length || v.tuning?.cues?.length || v.tuning?.control))
+    report.errors.push('请移除动作点、固定帧与结构控制后再使用连续镜头')
   const director = direction(p, view)
   const spec = takePrompt(p, v, continuity, plan)
   const prompt = view.prompt === ' ' ? '' : spec.prompt
@@ -88,7 +104,17 @@ export function Production() {
         rev &&
         (await act(
           'generate_shot',
-          { ...ids, revision: rev, kind: 'video', expectedPrompt: prompt, quality, continuity },
+          {
+            ...ids,
+            revision: rev,
+            kind: 'video',
+            expectedPrompt: prompt,
+            quality,
+            continuity,
+            ...(count > 1 && !extending
+              ? { seeds: Array.from({ length: count }, (_, i) => (v.seed + i) >>> 0) }
+              : {}),
+          },
           '已按当前原文加入队列',
         ))
       )
@@ -167,7 +193,7 @@ export function Production() {
               {extending
                 ? '只写接下来要做的动作，删除重复对白。续拍原文仅本次使用，不会改写原分镜。'
                 : continuity
-                  ? '用 || 分隔各窗口的完整六段原文。只写一组时，各窗口共享提示词。'
+                  ? '用 || 分隔每个窗口的完整提示词。只写一组时，各窗口共享提示词。'
                   : '生成时原样提交。修改后转为手写，切镜暂存草稿。'}
             </small>
             {changed && (
@@ -232,7 +258,7 @@ export function Production() {
                 : values.prompt
                   ? '已使用手写原文。恢复自动后英文动作才会生效。'
                   : continuity
-                    ? '无对白时，用 || 分隔动作阶段，自动分别生成六段提示。'
+                    ? '无对白时，用 || 分隔动作阶段，各阶段按模式编排提示。'
                     : '改动会实时写入上方提示词。'
             }
           >
@@ -341,12 +367,16 @@ export function Production() {
                 onChange={(e) => update({ seconds: +e.target.value })}
               />
             </Field>
-            <Field name="采样步数">
+            <Field name="采样步数 · 修改用旧档">
               <input
                 disabled={extending}
                 type="number"
-                value={v.steps}
-                onChange={(e) => update({ steps: +e.target.value })}
+                min={1}
+                max={50}
+                value={resolved}
+                onChange={(e) =>
+                  update({ steps: +e.target.value, tuning: { ...v.tuning, preset: 'legacy' } })
+                }
               />
             </Field>
             <Field name="随机种子">
@@ -358,6 +388,14 @@ export function Production() {
               />
             </Field>
           </div>
+          <Quality
+            shot={v}
+            update={update}
+            count={extending ? 1 : count}
+            setCount={setCount}
+            locked={extending}
+            renderFrames={plan?.renderFrames}
+          />
           <Field name="自动组装风格">
             <select
               disabled={extending || !!v.prompt}
@@ -370,7 +408,7 @@ export function Production() {
             </select>
           </Field>
           <div className="line" />
-          {(!extending || s.mode !== 'frames') && <SentRefs />}
+          {(!extending || s.mode !== 'frames') && <SentRefs refs={report.sentRefs} />}
           {!extending && <MotionStatus key={s.id} disablePose={changed || !!continuity} />}
           <div className="line" />
           <Assessment />
@@ -392,9 +430,11 @@ export function Production() {
                 : '排队中 · ' + active.position
               : extending
                 ? '生成续拍候选'
-                : changed
-                  ? '保存并生成视频'
-                  : '生成视频'}
+                : count > 1
+                  ? '生成 ' + count + ' 条候选'
+                  : changed
+                    ? '保存并生成视频'
+                    : '生成视频'}
           </button>
         </footer>
       </aside>

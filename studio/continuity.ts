@@ -6,9 +6,8 @@ import { compose } from './prompts'
 export type Continuity = NonNullable<z.infer<typeof tools.generate_shot.shape>['continuity']>
 export type Seam = { frame: number; delta: number; relative: number; check: boolean }
 export type ContinuityPlan = ReturnType<typeof planContinuity>
-export const grids = (sec: number) => 5 + 17 * Math.round((sec * 24 - 5) / 17)
-// Round the combined request up once. History does not count towards new footage.
-const cover = (frames: number) => 5 + 17 * Math.ceil((frames - 5) / 17)
+import { cover } from './quality'
+export { grids } from './quality'
 export const strategy = (s: Shot, requested?: Continuity): Continuity | undefined =>
   requested ?? (s.seconds > 15 ? { mode: 'long' } : undefined)
 
@@ -104,7 +103,11 @@ export function effectiveShot(s: Shot, c?: Continuity): Shot {
 }
 export function takePrompt(p: Project, s: Shot, c?: Continuity, plan?: ContinuityPlan) {
   const effective = effectiveShot(s, c)
-  const result = compose(p, effective)
+  const result = compose(
+    p,
+    effective,
+    plan?.mode === 'extend' ? plan.renderFrames - plan.history : plan?.renderFrames,
+  )
   if (plan && result.prompt.includes('||')) {
     const count = plan.window?.estimated ?? 1
     const beats = result.prompt.split('||').length
@@ -124,5 +127,8 @@ export function takePrompt(p: Project, s: Shot, c?: Continuity, plan?: Continuit
     if (effective.mode !== 'reference' && /<(Picture|Video|Audio)\s+\d+>/i.test(result.prompt))
       result.warn.push('手写提示词引用了未传入的素材。续拍时请移除旧的素材标签。')
   }
-  return { ...result, refs: effective.refs }
+  return {
+    ...result,
+    refs: [...new Set([...effective.refs, ...(effective.tuning?.pins?.map((k) => k.image) ?? [])])],
+  }
 }

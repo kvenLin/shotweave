@@ -34,6 +34,11 @@ const titles = {
   nv: '首尾帧 / 文生 · NVFP4',
   int8: '首尾帧 / 文生 · INT8',
   sr: 'Real-ESRGAN x2plus',
+  relay: '视频超分 · RelayVSR ×2',
+  seedvr: '视频超分 · SeedVR2 3B',
+  control: '骨骼与深度控制 · Union 2 + Ref2VA INT8',
+  refvsr: '参考图超分 · TaoMate + Ref2VA INT8',
+  decoder: '精细解码 · 视频 VAE FP16',
   pose: '动作修复 · RTMPose-M（CPU）',
 }
 const labels = {
@@ -456,6 +461,17 @@ function TaskStatus({ j }: { j: Omit<Job, 'recipe' | 'actor' | 'updated' | 'proj
           <span>{v.model}</span>
           <span>{v.size.replace('x', ' × ')}</span>
           <span>{v.steps} 步</span>
+          {v.sampling && (
+            <span>
+              {v.sampling.sampler.toUpperCase()} · {v.sampling.decoder.toUpperCase()} 解码
+            </span>
+          )}
+          {!v.continuity && v.frames && <span>{v.frames} 帧</span>}
+          {j.batch && (
+            <span>
+              候选 {j.batch.index}/{j.batch.count}
+            </span>
+          )}
           {v.continuity && <span>{v.continuity.outputFrames} 帧</span>}
           {v.windowCount && <span>{v.windowCount} 个窗口</span>}
           <span>预算 {v.budget.toUpperCase()}</span>
@@ -509,6 +525,28 @@ function TaskStatus({ j }: { j: Omit<Job, 'recipe' | 'actor' | 'updated' | 'proj
         <details className="job-trace">
           <summary>执行参数</summary>
           <div>{v.checkpoint}</div>
+          {v.peakGiB && <div>引擎峰值 {v.peakGiB} GiB</div>}
+          {!!v.references?.length && (
+            <div>参考校验 · {v.references.map((x) => x.sha256.slice(0, 10)).join(' / ')}</div>
+          )}
+          {v.sampling && (
+            <div>
+              预设 {v.sampling.preset} · CFG {v.sampling.cfg} · Shift {v.sampling.shift}
+              {v.sampling.knots && ' · 曲线 ' + v.sampling.knots}
+            </div>
+          )}
+          {v.framePlan?.csv && <div>固定帧 · {v.framePlan.csv}</div>}
+          {v.framePlan?.control && (
+            <div>
+              结构控制 · {v.framePlan.control.kind} · 强度 {v.framePlan.control.strength} ·{' '}
+              {v.framePlan.control.start}–{v.framePlan.control.end}
+            </div>
+          )}
+          {v.frames && (
+            <div>
+              推理 {v.frames} 帧 · {(v.frames / 24).toFixed(2)} 秒
+            </div>
+          )}
           {v.pose && (
             <div>
               局部重绘 · {v.pose.role} · 原片 {v.pose.start}–{v.pose.end - 1} 帧 · 姿态{' '}

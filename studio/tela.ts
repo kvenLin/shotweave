@@ -2,7 +2,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { cfg, guard, mediaPath, run, type Run } from './base'
-import { binary, ffprobe, entry, plan, model, probe, valid } from './environment'
+import { binary, telaEnv, entry, plan, model, probe, valid, hash } from './environment'
 import { asset, type Project, type Shot } from './types'
 import { assess } from './assessment'
 import {
@@ -20,7 +20,8 @@ import { videoModel, videoSize, type VideoInfo } from './video'
 import { version } from './lifecycle'
 import { telaProgress } from './progress'
 import { posePlan, type Pose } from './pose'
-import { cleanPose, finishPose, poseFiles, preparePose } from './pose-media'
+import { cleanPose, finishPose, poseFiles, preparePose, extractControl } from './pose-media'
+import { controlPlan, framesFor, sampling, adapterFor } from './quality'
 export function videoInfo(
   p: Project,
   s: Shot,
@@ -31,9 +32,31 @@ export function videoInfo(
   const modelInfo = videoModel(s.mode, s.model, cfg)
   const c = strategy(s, requested)
   if (pose) guard(!c && cfg.engine !== 'mcp', '姿态重绘请使用本机引擎，不能与续拍或长镜头合用')
-  const continuity = c && planContinuity(p, s, c)
+  const tuned =
+    cfg.engine === 'mcp' && (!s.tuning?.preset || s.tuning.preset === 'auto')
+      ? { ...s, tuning: { ...s.tuning, preset: 'legacy' as const } }
+      : s
+  const sampler = sampling(tuned, modelInfo.selected)
+  const continuity = c && planContinuity(p, { ...s, steps: sampler.steps }, c)
+  const frames = continuity?.renderFrames ?? framesFor(s)
+  const framePlan = controlPlan(p, s, frames, !!c || !!pose)
+  guard(!framePlan.control || modelInfo.selected === 'ref_int8', '结构控制需要多参考 INT8，请先切换本镜精度')
+  if (cfg.engine === 'mcp')
+    guard(
+      !framePlan.control &&
+        !framePlan.csv &&
+        sampler.preset === 'legacy' &&
+        sampler.decoder === 'int8' &&
+        s.tuning?.timing !== 'cover',
+      '指定采样、固定帧和结构控制请使用独立引擎',
+    )
   return {
     ...modelInfo,
+    revision: p.rev,
+    sampling: sampler,
+    framePlan,
+    frames,
+    renderSeconds: frames / 24,
     pose: pose && posePlan(p, s, pose, videoSize(p.ratio, quality)),
     budget: cfg.budget,
     engine: cfg.engine,
@@ -47,7 +70,7 @@ export function videoInfo(
     seed: s.seed,
     seconds: continuity ? continuity.outputFrames / 24 : s.seconds,
     continuity,
-    steps: s.steps,
+    steps: sampler.steps,
   }
 }
 export { grids }
@@ -135,7 +158,11 @@ export function recipe(
     )
   const info = videoInfo(p, original, quality, c, opts.pose)
   const plan = info.continuity
-  const inputs = s.refs.map((a) => asset(p, a)!)
+  const inputs = [...s.refs, ...(info.framePlan?.extras ?? [])].map((a) => asset(p, a)!)
+  guard(
+    inputs.every((a) => a && !a.archived && a.review !== 'changes'),
+    '参考素材已失效或退回，请更换',
+  )
   if (s.mode === 'text') guard(!inputs.length, '已绑定素材，请切到多参考或首尾帧模式')
   if (s.mode === 'reference') guard(inputs.length, '多参考模式需要绑定素材')
   if (s.mode === 'frames')
@@ -150,15 +177,16 @@ export function recipe(
     opts.expectedPrompt === undefined || opts.expectedPrompt === prompt,
     '提示词已变化，请核对最新原文后再生成',
   )
-  guard(!warn.some((w) => w.includes('手写提示词')), '请修正 H3 六段提示词和中文对白标记')
+  guard(!warn.some((w) => w.includes('手写提示词')), '请修正 H3 提示词格式和中文对白标记')
   guard(
     !warn.some((w) => w.includes('缺少具体')) || s.prompt,
     '缺少可执行的画面描述。请让接入的 AI 根据中文描述填写英文动作。',
   )
-  const refs = inputs.map((a) => ({ file: mediaPath(p, a.id), kind: a.kind }))
+  const refs = inputs.map((a) => ({ file: mediaPath(p, a.id), kind: a.kind, asset: a.id }))
   guard(!c || prompt.split('||').every((part) => part.trim()), '请补齐每个窗口的动作')
   return {
     ...info,
+    controlFile: info.framePlan?.control && mediaPath(p, info.framePlan.control.asset),
     prompt,
     refs,
     ratio: p.ratio,
@@ -269,11 +297,32 @@ export async function generate(r: Recipe, work: string, ctx: Run) {
 }
 async function renderVideo(r: Recipe, work: string, ctx: Run) {
   ctx.report(0.02, '核对权重和显存预算')
+  const references: NonNullable<VideoInfo['references']> = []
+  for (const ref of r.refs)
+    if (ref.asset)
+      references.push({ role: 'reference', asset: ref.asset, sha256: await hash(ref.file, ctx.signal) })
+  if (r.controlFile && r.framePlan?.control)
+    references.push({
+      role: 'control',
+      asset: r.framePlan.control.asset,
+      sha256: await hash(r.controlFile, ctx.signal),
+    })
+  if (r.historyFile && r.take)
+    references.push({ role: 'history', asset: r.take, sha256: await hash(r.historyFile, ctx.signal) })
+  ctx.video?.({ references })
+  const local =
+    r.framePlan?.control ||
+    r.framePlan?.csv ||
+    r.sampling?.decoder === 'fp16' ||
+    r.sampling?.knots ||
+    r.sampling?.preset === 'base' ||
+    (r.frames && r.frames !== grids(r.seconds))
   const call =
-    !r.continuity && !r.pose && (r.engine === 'auto' || r.engine === 'mcp')
+    !local && !r.continuity && !r.pose && (r.engine === 'auto' || r.engine === 'mcp')
       ? await connect(1600).catch(() => null)
       : null
   let reason = r.pose ? '姿态重绘使用本机引擎' : r.continuity ? '连续镜头使用本机引擎' : 'Tela MCP 未连接'
+  if (local && !r.continuity && !r.pose) reason = '按本镜质量及帧控制参数使用本机引擎'
   if (call) {
     while ((await call('task_status')).running) {
       ctx.report(0.02, '等待 Tela 释放当前任务')
@@ -324,23 +373,22 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     '--size',
     r.size,
     '--frames',
-    String(r.continuity?.renderFrames ?? grids(r.seconds)),
+    String(r.frames ?? r.continuity?.renderFrames ?? grids(r.seconds)),
     '--seed',
     String(r.seed),
-    '--steps',
-    String(r.steps),
+    ...(r.sampling?.knots ? ['--knots', r.sampling.knots] : ['--steps', String(r.steps)]),
     '--cfg',
     '1',
     '--sampler',
-    'euler',
+    r.sampling?.sampler ?? 'euler',
     '--shift',
-    '6/3',
+    r.sampling?.shift ?? '6/3',
     '--lora',
     'none',
     '--quant',
     'dit=' + r.quant,
     '--quant',
-    'vae-video-dec=int8',
+    'vae-video-dec=' + (r.sampling?.decoder ?? 'int8'),
     '--vram-budget',
     r.budget,
     '--preview',
@@ -353,6 +401,21 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     dest,
   ]
   args.push('--audio', 'generate')
+  if (r.sampling?.decoder === 'fp16') guard(valid('enc'), '请先在环境中心安装 FP16 视频解码权重')
+  if (r.framePlan?.csv) args.push('--pins', r.framePlan.csv)
+  const control = r.framePlan?.control
+  if (control) {
+    guard(r.controlFile && valid('control'), '请先在环境中心安装 H3 结构控制权重并检查引导素材')
+    const input = control.extract
+      ? await extractControl(r.controlFile, control.extract, r.size, r.frames!, work, ctx)
+      : r.controlFile
+    args.push(
+      '--controlnet',
+      [path.basename(model('control')), control.strength, control.start, control.end].join(':'),
+      '--control',
+      input,
+    )
+  }
   if (r.pose && r.poseInput) {
     const help = await probe(exe, ['--help'])
     guard(
@@ -388,12 +451,9 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
       r.refs.length >= 4 || r.refs.filter((ref) => ref.kind === 'image').length >= 3 ? ':0.5mp' : ':0.92mp'
     for (const ref of r.refs) args.push('--ref', ref.file + (ref.kind === 'image' ? suffix : ''))
   }
-  const lora =
-    r.mode === 'reference' && [6, 8].includes(r.steps)
-      ? 'pika'
-      : ['fl', 'nv'].includes(r.selected) && r.steps === 8
-        ? 'turbo'
-        : undefined
+  const lora = adapterFor(r.mode, r.selected, r.steps)
+  if (lora && r.sampling && r.sampling.preset !== 'legacy')
+    guard(valid(lora), '缺少 ' + lora + ' 加速权重，请在环境中心补齐或改用基础档')
   if (lora && valid(lora)) {
     const file = path.basename(entry(lora).file)
     ctx.video?.({ lora: file })
@@ -407,28 +467,7 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     (str) => fs.appendFileSync(path.join(work, 'tela.log'), str),
     !!r.pose,
   )
-  await run(
-    exe,
-    args,
-    ctx,
-    progress,
-    {
-      ...process.env,
-      ...(r.engine === 'managed'
-        ? {
-            TELA_OFFLINE: '1',
-            TELA_FFMPEG: cfg.ffmpeg,
-            TELA_FFPROBE: ffprobe(),
-            TELA_CACHE: path.join(cfg.cache, 'tela'),
-          }
-        : {}),
-      TELA_MODELS: cfg.models,
-      TELA_PREVIEW_PROTO: 'ansi',
-      NO_COLOR: undefined,
-      PATH: path.dirname(cfg.ffmpeg) + path.delimiter + path.dirname(exe) + path.delimiter + process.env.PATH,
-    },
-    work,
-  )
+  await run(exe, args, ctx, progress, telaEnv(exe), work)
   progress('\n')
   guard(fs.existsSync(dest), '没有生成可用的媒体，检查 Tela 运行日志')
   if (r.pose && r.poseInput) return finishPose(r.pose, r.poseInput, r.size, work, dest, ctx)

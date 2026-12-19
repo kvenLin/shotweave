@@ -22,4 +22,16 @@ Copy-Item -LiteralPath 'tools/connect.ps1' -Destination (Join-Path $bundle 'tool
 $zip = Join-Path $PWD 'artifacts/ShotWeave-Windows-x64.zip'
 Compress-Archive -Path $bundle -DestinationPath $zip -CompressionLevel Optimal -Force
 Write-Output $bundle
-Get-FileHash -LiteralPath $zip -Algorithm SHA256 | Format-List
+# npm may run Windows PowerShell with a PowerShell 7 module path. Use .NET
+# directly so packaging does not depend on the Get-FileHash cmdlet.
+$stream = [IO.File]::OpenRead($zip)
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+    $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+} finally {
+    $sha.Dispose()
+    $stream.Dispose()
+}
+$checksum = $digest + '  ' + [IO.Path]::GetFileName($zip)
+[IO.File]::WriteAllText($zip + '.sha256', $checksum + [Environment]::NewLine, [Text.Encoding]::ASCII)
+Write-Output $checksum

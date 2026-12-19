@@ -30,6 +30,7 @@ export function delivery(s: Shot) {
   }
 }
 
+import { framesFor, secondsOf } from './quality'
 export function direction(p: Project, s: Shot) {
   const i = p.shots.findIndex((item) => item.id === s.id)
   const adjacent = (x?: Shot) =>
@@ -58,7 +59,8 @@ export function direction(p: Project, s: Shot) {
       candidate: cast?.audio || null,
     }
   })
-  const plan = delivery(s)
+  const frames = framesFor(s)
+  const plan = delivery({ ...s, seconds: frames / 24 })
   const advice = actionAdvice(s, p.shots[i - 1])
   if (s.motion)
     advice.push(
@@ -96,6 +98,8 @@ export function direction(p: Project, s: Shot) {
     continuity: asset(p, id)?.generation?.continuity,
     seams: asset(p, id)?.generation?.seams,
     observation: s.takeReviews?.[id] || null,
+    generation: asset(p, id)?.generation,
+    enhancement: asset(p, id)?.enhancement,
     motionCheck: asset(p, id)?.motionCheck,
   }))
   return {
@@ -109,6 +113,20 @@ export function direction(p: Project, s: Shot) {
     mode: s.mode,
     motion: s.motion,
     actionBeats: s.motion && beatPlan(s.motion),
+    timing: {
+      requestedSeconds: s.seconds,
+      frames,
+      renderSeconds: secondsOf(frames),
+      cues: s.tuning?.cues?.map((x) => ({ ...x, seconds: secondsOf(x.frame) })),
+      pins: s.tuning?.pins,
+      control: s.tuning?.control,
+    },
+    comparison: {
+      unreviewed: takes.filter((t) => !t.observation).map((t) => t.id),
+      shortlist: takes
+        .filter((t) => t.observation?.recommendation === 'use' || t.observation?.recommendation === 'trim')
+        .map((t) => t.id),
+    },
     manual: !!s.prompt.trim(),
     voices,
     estimate: plan,

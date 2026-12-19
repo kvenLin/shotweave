@@ -10,6 +10,68 @@ import { videoSize } from './video'
 import { poseBlock, posePlan, type PosePlan, type PoseReport } from './pose'
 const script = fs.readFileSync(path.join(__dirname, 'pose.py'))
 
+export async function extractControl(
+  file: string,
+  method: 'pair' | 'single' | 'edges',
+  size: string,
+  frames: number,
+  work: string,
+  ctx: Run,
+) {
+  const [w, h] = size.split('x').map(Number)
+  const edges = method === 'edges'
+  ctx.report(0.04, edges ? '提取运动边缘' : '提取动作骨架')
+  const filter =
+    'fps=24,scale=' +
+    w +
+    ':' +
+    h +
+    ':force_original_aspect_ratio=increase,crop=' +
+    w +
+    ':' +
+    h +
+    ',setsar=1' +
+    (edges ? ',edgedetect=low=0.1:high=0.3' : '')
+  const src = path.join(work, 'structure.mp4')
+  await run(
+    cfg.ffmpeg,
+    [
+      '-v',
+      'error',
+      '-y',
+      '-nostdin',
+      '-i',
+      file,
+      '-vf',
+      filter,
+      '-an',
+      '-frames:v',
+      String(frames),
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      '-crf',
+      '14',
+      src,
+    ],
+    ctx,
+  )
+  guard((await inspect(src)).frames === frames, '引导帧数不足，检查源素材时长')
+  if (edges) return src
+  guard(
+    valid('rtmpose') && fs.existsSync(posePython()),
+    '自动骨架需要在环境中心安装 RTMPose，或直接选用预制骨架',
+  )
+  fs.writeFileSync(path.join(work, 'pose.py'), script)
+  fs.writeFileSync(
+    path.join(work, 'pose-input.json'),
+    JSON.stringify({ size: [w, h], frames, model: model('rtmpose'), pair: method === 'pair' }),
+  )
+  await run(posePython(), ['-I', '-X', 'utf8', 'pose.py', 'control'], ctx, undefined, process.env, work)
+  return path.join(work, 'skeleton.mp4')
+}
+
 export function poseFiles(p: Project, plan: PosePlan) {
   return { base: mediaPath(p, plan.take), guide: mediaPath(p, plan.guide) }
 }

@@ -54,6 +54,7 @@ const snippet = (s?: Shot) =>
     refs: s.refs,
     cut: cutInfo(s),
   }
+import { controlPlan, framesFor } from './quality'
 export function assess(p: Project, s: Shot) {
   const index = p.shots.findIndex((v) => v.id === s.id),
     previous = p.shots[index - 1],
@@ -65,6 +66,13 @@ export function assess(p: Project, s: Shot) {
   const issues: string[] = [],
     errors: string[] = []
   const action = s.description + ' ' + s.english
+  try {
+    controlPlan(p, s, framesFor(s), s.seconds > 15)
+    if (s.tuning?.control && s.model !== 'int8' && s.model !== 'auto')
+      errors.push('结构控制需要选择 INT8 权重')
+  } catch (e) {
+    errors.push((e as Error).message)
+  }
   const names = speakers(s)
   if (s.motion) {
     const m = s.motion
@@ -95,7 +103,8 @@ export function assess(p: Project, s: Shot) {
     issues.push('剧本中未找到「' + missed[0].text.slice(0, 32) + '」，请核对是否临时改词。')
   if (!action.trim()) issues.push('补充人物位置、动作和机位，便于判断首尾姿态。')
   if (s.mode === 'text' && s.refs.length) errors.push('纯文本模式不能提交素材，请切换生成模式。')
-  if (s.mode === 'reference' && !s.refs.length) errors.push('多参考模式至少需要一份素材。')
+  if (s.mode === 'reference' && !s.refs.length && !s.tuning?.pins?.length)
+    errors.push('多参考模式至少需要一份素材。')
   if (
     s.mode === 'frames' &&
     (!b.first || s.refs.length > 2 || s.refs.some((id) => asset(p, id)?.kind !== 'image'))
@@ -127,7 +136,10 @@ export function assess(p: Project, s: Shot) {
       ['Audio', 'audio'],
       ['Video', 'video'],
     ]) {
-      const count = s.refs.filter((id) => asset(p, id)?.kind === kind).length
+      const count = new Set([
+        ...s.refs.filter((id) => asset(p, id)?.kind === kind),
+        ...(kind === 'image' ? (s.tuning?.pins?.map((pin) => pin.image) ?? []) : []),
+      ]).size
       const mentions = Array.from(
         s.prompt.matchAll(new RegExp('<' + tag + '\\s+(\\d+)>', 'gi')),
         (m) => +m[1],
@@ -188,6 +200,7 @@ export function assess(p: Project, s: Shot) {
     b,
     s.roles,
     ...(s.motion ? [s.motion] : []),
+    ...(s.tuning ? [s.tuning] : []),
     castFor(p, s),
     s.refs.map((id) => asset(p, id)?.review),
   ])
@@ -213,6 +226,7 @@ export function assess(p: Project, s: Shot) {
     assessment,
     stale: !!s.assessment && !assessment,
     requests,
+    sentRefs: [...new Set([...s.refs, ...(s.tuning?.pins?.map((k) => k.image) ?? [])])],
   }
 }
 export function context(p: Project, s: Shot) {
@@ -230,7 +244,6 @@ export function context(p: Project, s: Shot) {
     binding: bindingOf(p, s),
     cast: castFor(p, s),
     voices: voiceFor(p, s),
-    sentRefs: s.refs,
     motion: s.motion,
   }
 }

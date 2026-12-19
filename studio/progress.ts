@@ -21,6 +21,8 @@ export function telaProgress(ctx: Run, steps: number, log: (line: string) => voi
       .trim()
     if (!line || !/[a-zA-Z0-9]/.test(line) || line === last) return
     last = line
+    const peak = /\bpeak_vram=([\d.]+)GiB\b/i.exec(line)
+    if (peak && Number.isFinite(+peak[1])) ctx.video?.({ peakGiB: +peak[1] })
     const hud = /^(?:vram |compute |→ |░|encode |decode |step |loading )/i.test(line)
     if (!hud || /error|fail|oom/i.test(line)) log(line.slice(0, 2000) + '\n')
     const loading = line.match(/(\d+)\s*\/\s*(\d+)\s*blocks/i)

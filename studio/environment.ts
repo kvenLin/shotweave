@@ -19,6 +19,11 @@ export const profiles: Record<string, string[]> = {
   nv: ['text', 'video', 'audio', 'nv', 'turbo'],
   int8: ['text', 'video', 'audio', 'int8'],
   sr: ['sr'],
+  relay: ['relay', 'relay_vae'],
+  seedvr: ['seedvr', 'seed_vae'],
+  control: ['text', 'video', 'audio', 'enc', 'ref_int8', 'control'],
+  refvsr: ['text', 'video', 'audio', 'enc', 'ref_int8', 'ref_adapter', 'ref_up'],
+  decoder: ['enc'],
   pose: ['rtmpose'],
   ffmpeg: ['ffmpeg'],
   cuda128: ['cuda128'],
@@ -34,6 +39,13 @@ function destination(k: string) {
   const row = entry(k)
   if (isArchive(k)) return path.join(cfg.cache, 'archives', row.file)
   if (k === 'rtmpose') return path.join(cfg.models, 'pose', row.file)
+  if (k === 'ref_adapter' || k === 'ref_up')
+    return path.join(
+      cfg.models,
+      k === 'ref_adapter' ? 'loras' : 'latent_upscale_models',
+      'TaoMate-RefVSR',
+      row.file,
+    )
   return path.join(cfg.models, row.file.replace(/^dit\//, 'diffusion_models/'))
 }
 const isArchive = (k: string) => k === 'uv' || k === 'ffmpeg'
@@ -67,6 +79,19 @@ export const valid = (k: string) => {
   return isArchive(k) || size === entry(k).size || size === entry(k).previous?.size
 }
 export const ffprobe = () => path.join(path.dirname(cfg.ffmpeg), 'ffprobe.exe')
+export function telaEnv(exe: string) {
+  return {
+    ...process.env,
+    TELA_OFFLINE: '1',
+    TELA_MODELS: cfg.models,
+    TELA_FFMPEG: cfg.ffmpeg,
+    TELA_FFPROBE: ffprobe(),
+    TELA_CACHE: path.join(cfg.cache, 'tela'),
+    TELA_PREVIEW_PROTO: 'ansi',
+    NO_COLOR: undefined,
+    PATH: path.dirname(cfg.ffmpeg) + path.delimiter + path.dirname(exe) + path.delimiter + process.env.PATH,
+  }
+}
 export function plan(profile: string, engineVersion?: string) {
   guard(Object.hasOwn(profiles, profile), '请选择已登记的版本')
   const keys = [...profiles[profile]]

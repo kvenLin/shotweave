@@ -254,6 +254,7 @@ async function mcp() {
       instructions:
         '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
+        ' 拍前按模式检查三段或六段提示词与实际帧数。用 edit_shot 的 tuning 设置采样、对白留量、落点与骨架。指定多候选才传 seeds，保留现有选片。' +
         ' 有原片的动作镜头用 analyze_motion 看切点和造型，prepare_motion 逐镜绑定，生成后用 inspect_motion 看接触前后和远人。单人局部错位用 inspect_pose 看骨架和遮罩，有拍摄授权时以相同 pose 和 quality 预览原文再入队，复核后记录意见。' +
         ' 默认独立引擎由镜织安装和升级，无需外部桌面程序或服务。核对 inspect_environment 的 runtime 和预算，安装前须单独确认，保留模型目录。所有视频（包括多参考 NVFP4）与超分用 generate_shot 入队，禁止用外部 CLI 或 Tela 绕过队列。list_jobs 跟踪，open_studio(page=queue) 查看进度。回复意见用 respond_to_note。不得自行审核。\n' +
         directorGuide,

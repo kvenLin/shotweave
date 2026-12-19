@@ -36,6 +36,14 @@ export function videoSize(ratio: string, quality: string) {
   return size
 }
 export type VideoInfo = ReturnType<typeof videoModel> & {
+  revision?: number
+  references?: { asset: string; sha256: string; role: 'reference' | 'control' | 'history' }[]
+  peakGiB?: number
+  elapsedSeconds?: number
+  sampling?: ReturnType<typeof import('./quality').sampling>
+  framePlan?: ReturnType<typeof import('./quality').controlPlan>
+  frames?: number
+  renderSeconds?: number
   pose?: import('./pose').PosePlan
   poseReport?: import('./pose').PoseReport
   poseCheck?: import('./pose').PoseCheck
@@ -64,4 +72,12 @@ export type VideoInfo = ReturnType<typeof videoModel> & {
   step?: number
   totalSteps?: number
   sampleSeconds?: number
+}
+export type EnhancementInfo = {
+  upscaler: import('./quality').Upscaler
+  strength: number
+  take: string
+  budget: Config['budget']
+  referenceImages: string[]
+  detailPrompt?: string
 }

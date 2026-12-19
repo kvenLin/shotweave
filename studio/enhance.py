@@ -11,6 +11,9 @@ cmd = [ff, "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
 meta = json.loads(sp.check_output([fp, "-v", "error", "-of","json", "-select_streams", "v:0",
     "-show_streams", "-count_packets", src], creationflags=hidden))["streams"][0]
 w,h = meta["width"],meta["height"]
+audio = sp.check_output([fp, "-v", "error", "-select_streams", "a:0", "-show_entries",
+    "stream=codec_name", "-of", "csv=p=0", src], creationflags=hidden).strip()
+audio_args = ["-c:a", "copy"] if audio == b"aac" else ["-c:a", "aac", "-b:a", "256k"]
 model = ModelLoader().load_from_state_dict(torch.load(weights,map_location="cpu",weights_only=True)).model
 model = model.eval().requires_grad_(False).to(device="cuda",dtype=torch.float16)
 torch.set_num_threads(3)
@@ -34,7 +37,7 @@ def recover(data):
 decoder = sp.Popen(cmd+["-noautorotate","-i",src,"-an","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],stdout=sp.PIPE,creationflags=hidden)
 encoder = sp.Popen(cmd+["-f","rawvideo","-video_size",f"{2*w}x{2*h}","-framerate",meta["avg_frame_rate"],
     "-pix_fmt","rgb24","-i","-","-i",src,"-map","0:v","-map","1:a?","-c:v","libx264",
-    "-pix_fmt","yuv420p","-crf","15","-preset","veryfast","-c:a","aac","-b:a","256k",out],
+    "-pix_fmt","yuv420p","-crf","15","-preset","veryfast",*audio_args,"-movflags","+faststart",out],
     stdin=sp.PIPE,creationflags=hidden)
 try:
     n=0

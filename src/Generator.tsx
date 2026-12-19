@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Images, Video, ScanLine } from 'lucide-react'
-import { useStudio, Modal, Field } from './ui'
+import { Upscale } from './Quality'
+import { Images, Video } from 'lucide-react'
+import { useStudio, Modal } from './ui'
 export function Prompt() {
   const { p, s, panel, read, state } = useStudio()
   const [data, set] = useState<{ prompt: string; warn: string[] }>(),
@@ -72,8 +73,7 @@ export function CopyText({ text, display = false }: { text: string; display?: bo
   )
 }
 export function Generator() {
-  const { go, p, s, act, show } = useStudio()
-  const [strength, set] = useState(0.45)
+  const { go, s } = useStudio()
   return (
     <div className="inspect scroll">
       <h3>补拍与版本</h3>
@@ -87,27 +87,7 @@ export function Generator() {
         检查提示词与生成
       </button>
       <div className="line" />
-      <h3>Real-ESRGAN x2plus</h3>
-      <Field name={'细节强度 · ' + Math.round(strength * 100) + '%'}>
-        <input
-          type="range"
-          min={0.05}
-          max={1}
-          step={0.05}
-          value={strength}
-          onChange={(e) => set(+e.target.value)}
-        />
-      </Field>
-      <button
-        disabled={!s.take}
-        onClick={async () => {
-          if (await act('generate_shot', { project: p.id, shot: s.id, kind: 'enhance', strength }))
-            show('任务队列')
-        }}
-      >
-        <ScanLine />
-        开始超分
-      </button>
+      <Upscale key={s.id} />
     </div>
   )
 }

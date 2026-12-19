@@ -19,7 +19,9 @@ import {
 import { generate, recipe, videoInfo } from './tela'
 import { assess } from './assessment'
 import { install, probe } from './environment'
-import { ingest, enhance, render } from './media'
+import { ingest, render } from './media'
+import { upscale, enhancementPlan } from './upscale'
+import { upscalers } from './quality'
 import { checkMotion } from './motion-media'
 import { repair, repairPlan } from './repair'
 import {
@@ -86,6 +88,14 @@ export function enqueue(
     '同一任务正在排队',
   )
   let spec: any = { ...opts }
+  const seeds: number[] | undefined = opts.seeds
+  if (seeds) {
+    guard(
+      action === 'video' && p && p.rev === opts.revision && opts.expectedPrompt !== undefined,
+      '多候选请先预览并提交最新 revision 和原文',
+    )
+    guard(new Set(seeds).size === seeds.length, '候选种子不能重复')
+  }
   if (action === 'export') {
     guard(p, '请指定项目')
     const problems = blocks(p)
@@ -97,8 +107,7 @@ export function enqueue(
     if (action === 'repair') {
       spec = repairPlan(p, s.id, opts)
     } else if (action === 'enhance') {
-      guard(s.take, '先选定一个视频')
-      spec = { take: s.take, strength: opts.strength }
+      spec = enhancementPlan(p, s, opts)
     } else {
       const rejected =
         !(s.mode === 'frames' && opts.continuity?.mode === 'extend') &&
@@ -106,6 +115,8 @@ export function enqueue(
       guard(!rejected, '存在退回的参考素材，请先换掉它')
       spec = {
         ...recipe(p, s, opts.quality, opts),
+        shotSeed: s.seed,
+        shotSteps: s.steps,
         motionSource: opts.continuity?.mode === 'extend' ? undefined : s.motion,
         fingerprint: assess(p, s).fingerprint,
       }
@@ -120,7 +131,7 @@ export function enqueue(
           ? '连续长镜头'
           : {
               video: '生成视频',
-              enhance: '超分',
+              enhance: action === 'enhance' ? upscalers[spec.upscaler as keyof typeof upscalers] : '超分',
               repair: '接戏修复',
               install: '环境安装',
               export: '导出成片',
@@ -142,11 +153,22 @@ export function enqueue(
     message: '等待执行',
     progress: 0,
     recipe: spec,
+    enhancement: action === 'enhance' ? spec : undefined,
     retryOf,
     video:
       action === 'video' && p && s ? videoInfo(p, s, opts.quality, opts.continuity, opts.pose) : undefined,
   }
-  jobs.unshift(j)
+  const variants = seeds?.map(
+    (seed, i): Job => ({
+      ...j,
+      id: i ? id() : j.id,
+      batch: { id: j.id, index: i + 1, count: seeds.length },
+      recipe: { ...spec, seed },
+      video: { ...j.video!, seed },
+      title: title + ' · ' + (i + 1) + '/' + seeds.length,
+    }),
+  ) ?? [j]
+  jobs.unshift(...variants.reverse())
   persist()
   log(actor, '加入队列', title, pid)
   setImmediate(pump)
@@ -191,8 +213,8 @@ export function retry(job: string) {
   if (j.action === 'video') {
     guard(
       r.fingerprint === assess(p, s).fingerprint &&
-        r.seed === s.seed &&
-        r.steps === s.steps &&
+        (r.shotSeed ?? r.seed) === s.seed &&
+        (r.shotSteps ?? r.steps) === s.steps &&
         r.mode === s.mode &&
         r.ratio === p.ratio &&
         (r.shotSeconds ?? r.seconds) === s.seconds &&
@@ -210,6 +232,10 @@ export function retry(job: string) {
       expectedPrompt: r.prompt,
       quality: r.quality,
       strength: r.strength,
+      upscaler: r.upscaler,
+      referenceImages: r.referenceImages,
+      detailPrompt: r.detailPrompt,
+      seeds: j.batch ? [r.seed] : undefined,
       continuity: r.requested,
       pose: r.poseRequested,
       revision: p.rev,
@@ -322,6 +348,19 @@ export async function pump() {
         guard(s, '镜头已移除')
         const initial = JSON.stringify(s)
         const checkSource = (project: Project) => {
+          if (j.enhancement) {
+            const shot = project.shots.find((v) => v.id === j.shot)
+            guard(shot && shot.take === j.enhancement.take, '超分来源已切换，请重新提交')
+            enhancementPlan(project, shot, j.enhancement)
+          }
+          if (j.batch || j.recipe.framePlan?.control || j.recipe.framePlan?.csv) {
+            const shot = project.shots.find((v) => v.id === j.shot)
+            guard(
+              shot && assess(project, shot).fingerprint === j.recipe.fingerprint,
+              '镜头设置或素材变化，请重新预览候选',
+            )
+            videoInfo(project, shot, j.recipe.quality, j.recipe.requested, j.recipe.poseRequested)
+          }
           if (j.recipe.pose) {
             const shot = project.shots.find((v) => v.id === j.shot)
             guard(
@@ -347,7 +386,7 @@ export async function pump() {
           j.action === 'repair'
             ? await repair(p, j.recipe, work, ctx)
             : j.action === 'enhance'
-              ? await enhance(p, j.recipe.take, work, j.recipe.strength, ctx)
+              ? await upscale(p, j.recipe, work, ctx)
               : await generate(j.recipe, work, ctx)
         signal.throwIfAborted()
         report(0.97, '检查输出并回填')
@@ -379,7 +418,12 @@ export async function pump() {
         a.name = j.title + ' · ' + (s.takes.length + s.images.length + 1)
         a.recipe = j.recipe.prompt
         a.seed = j.recipe.seed
-        if (j.video) a.generation = { ...j.video }
+        if (j.video)
+          a.generation = {
+            ...j.video,
+            elapsedSeconds: j.started ? Math.round((Date.now() - Date.parse(j.started)) / 1000) : undefined,
+          }
+        if (j.enhancement) a.enhancement = j.enhancement
         a.parent = j.recipe.take
         if (j.action === 'repair') {
           const { previous, next, motion, sound } = j.recipe
@@ -400,6 +444,7 @@ export async function pump() {
           a,
           latest,
           j.action !== 'repair' &&
+            !j.batch &&
             !a.motionSource &&
             j.recipe.continuity?.mode !== 'extend' &&
             !!unchanged &&

@@ -66,7 +66,19 @@ export function refsFor(mode: Shot['mode'], b: Binding) {
 export function linked(p: Project, s: Shot) {
   const b = bindingOf(p, s)
   const guides = s.motion ? [s.motion.source, s.motion.guide, s.motion.first, s.motion.last] : []
-  return [...new Set([...refsFor('reference', b), ...guides, ...s.images, ...s.takes, ...s.refs])]
+  const pinned = s.tuning?.pins?.map((k) => k.image) ?? []
+  const control = s.tuning?.control
+  return [
+    ...new Set([
+      ...refsFor('reference', b),
+      ...guides,
+      ...pinned,
+      ...(control ? [control.asset] : []),
+      ...s.images,
+      ...s.takes,
+      ...s.refs,
+    ]),
+  ]
 }
 export function voiceFor(p: Project, s: Shot) {
   return bindingOf(p, s).voices.map((v) => ({ ...v, file: asset(p, v.audio)?.name || '' }))

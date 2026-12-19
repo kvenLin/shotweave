@@ -36,6 +36,7 @@ import {
 import { asset, tc, frame, duration, type Shot } from '../studio/types'
 import { useStudio, media, pad, num, ReviewBar, UploadButton, Add, Badge, Empty } from './ui'
 import { Generator } from './Generator'
+import { Compare } from './Compare'
 import { usePreviewAudio } from './usePreviewAudio'
 import type { transition } from '../studio/transition'
 
@@ -174,6 +175,7 @@ function Inspector({
               <strong className="grow">
                 视频版本 <small> {s.takes.length}</small>
               </strong>
+              <Compare key={s.id} pause={() => video.current?.pause()} />
               <UploadButton shot={s.id} label="导入" />
             </div>
             {s.takes.length > 0 && (
@@ -548,7 +550,7 @@ export function Editor() {
     function press(e: KeyboardEvent) {
       if (
         panel ||
-        (e.target as HTMLElement).closest('dialog') ||
+        (e.target as HTMLElement).closest('dialog,[role=dialog]') ||
         /INPUT|TEXTAREA|SELECT|BUTTON/.test((e.target as HTMLElement).tagName)
       )
         return

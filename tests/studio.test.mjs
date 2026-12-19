@@ -197,7 +197,8 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       values: { dialogue: '甲：在哪里？\n乙：这里。', description: '对视，听完才抬手竖起一根手指' },
     })
     const { prompt } = await ai('inspect_prompt', { project, shot })
-    assert.match(prompt, /subject_definitions:/)
+    assert.match(prompt, /^integrated_multimodal_description:/)
+    assert.doesNotMatch(prompt, /subject_definitions:/)
     assert.match(prompt, /<d>\[Chinese\] 在哪里？<\/d>/)
     assert.match(prompt, /Only after it ends/)
     assert.match(prompt, /non_diegetic_music:\nN\/A/)
@@ -256,6 +257,31 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       prompt,
     )
     for (const job of jobs) await ai('cancel_job', { job })
+    const { revision } = await ai('inspect_prompt', ref)
+    const submit = { ...ref, kind: 'video', revision, expectedPrompt: prompt, seeds: [201, 202] }
+    await assert.rejects(ai('generate_shot', { ...submit, seeds: [201, 201] }), /重复/)
+    await assert.rejects(ai('generate_shot', { ...submit, expectedPrompt: undefined }), /预览/)
+    await assert.rejects(ai('generate_shot', { ...submit, upscaler: 'relay' }), /enhance/)
+    const group = await ai('generate_shot', submit)
+    assert.equal(group.jobs.length, 2)
+    assert.equal(group.job, group.jobs[0])
+    const candidates = (await ai('list_jobs')).filter((j) => j.batch?.id === group.job)
+    assert.deepEqual(
+      candidates.map((j) => [j.video.seed, j.batch.index, j.batch.count]),
+      [
+        [201, 1, 2],
+        [202, 2, 2],
+      ],
+    )
+    await assert.rejects(ai('generate_shot', submit), /排队/)
+    for (const job of group.jobs) await ai('cancel_job', { job })
+    for (const profile of ['relay', 'seedvr', 'control', 'refvsr', 'decoder']) {
+      const plan = await ai('setup_plan', { profile })
+      assert.ok(plan.items.length)
+      if (['control', 'refvsr'].includes(profile))
+        assert.equal(plan.items.filter((i) => i.id === 'ref_int8').length, 1)
+      await assert.rejects(ai('install_profile', { profile }), /confirm/)
+    }
   })
   await t.test('Agent permissions, model manifest and paused queue', async () => {
     await post('rights', { project, rights: ['read'] })

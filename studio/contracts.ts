@@ -146,7 +146,7 @@ const continuity = z
         seconds: z.number().min(1).max(15).describe('新增时长，历史不计入'),
         historyFrames: z.union([z.literal(22), z.literal(39), z.literal(90)]).optional(),
         audio: z.boolean().optional().describe('默认继承原声，22 帧仅画面'),
-        prompt: text.optional().describe('本次续拍专用 H3 六段原文，覆盖原有动作和对白，不改剧本或选片'),
+        prompt: text.optional().describe('本次续拍专用 H3 分模式原文，覆盖原有动作和对白，不改剧本或选片'),
       })
       .strict(),
   ])
@@ -166,12 +166,70 @@ export const profile = set([
   'nv',
   'int8',
   'sr',
+  'relay',
+  'seedvr',
+  'control',
+  'refvsr',
+  'decoder',
   'ffmpeg',
   'cuda128',
   'cuda134',
 ])
+const tuning = z
+  .object({
+    preset: z
+      .enum(['auto', 'legacy', 'turbo', 'pika', 'base'])
+      .optional()
+      .describe(
+        'auto 按模式，legacy 旧 Euler 自定义步数，base 基础25步，pika 多参考专用6步，turbo 首尾帧8步',
+      ),
+    decoder: z.enum(['int8', 'fp16']).optional(),
+    timing: z
+      .enum(['nearest', 'cover'])
+      .optional()
+      .describe('cover 为对白向上留足帧数。动作引导已有固定时间线。'),
+    cues: z
+      .array(
+        z
+          .object({
+            frame,
+            english: z
+              .string()
+              .trim()
+              .min(1)
+              .max(180)
+              .regex(/^[^<>\u3400-\u9fff|\r\n]+$/),
+          })
+          .strict(),
+      )
+      .max(8)
+      .optional()
+      .describe('生成视频零基帧号递增，自动提示词中使用的英文动作'),
+    pins: z
+      .array(z.object({ frame, image: key }).strict())
+      .max(6)
+      .optional()
+      .describe('Ref2VA 固定构图，当前项目图片 ID 和生成视频零基帧号，不与姿态局部修复 pins 混用'),
+    control: z
+      .object({
+        asset: key,
+        kind: z.enum(['pose', 'depth', 'canny']),
+        extract: z.enum(['single', 'pair', 'edges']).optional(),
+        strength: z.number().min(0.05).max(3),
+        start: level,
+        end: level,
+      })
+      .strict()
+      .optional()
+      .describe(
+        '仅 Ref2VA INT8。默认预处理好的姿态、深度或边缘素材，start/end 为采样比例。原片可选 extract 提取单人、左右双人骨架或边缘。',
+      ),
+  })
+  .strict()
+export type Tuning = z.infer<typeof tuning>
 export const inputs = z
   .object({
+    tuning: tuning.describe('单镜质量和动作设置。整体替换，传空对象恢复自动。'),
     title,
     description: text.describe('中文原始画面与动作'),
     english: text.describe(
@@ -190,7 +248,7 @@ export const inputs = z
     refs: z.array(key).max(9),
     roles: z.array(role).max(20).describe('出镜角色名，含无台词的人物。用于查找已确认定妆照。'),
     binding: binding.describe('首帧、尾帧、其余图片或视频、逐角色音色。空位用空字符串。与 refs 互斥。'),
-    prompt: text.describe('可选，手写 H3 六段提示。留空使用自动组装'),
+    prompt: text.describe('留空自动组装。文生/首尾帧三段，图像时间对齐放首行。多参考六段。兼容旧六段。'),
   })
   .partial()
   .strict()
@@ -611,6 +669,18 @@ export const tools = {
       pose: pose.optional(),
       continuity,
       expectedPrompt: text.optional().describe('视频提交前核对 inspect_prompt 的原文，变更时拒绝提交'),
+      seeds: z
+        .array(z.number().int().min(0).max(4294967295))
+        .min(1)
+        .max(4)
+        .optional()
+        .describe('明确授权多候选时传不同种子，串行生成，只添加候选，不改变选片'),
+      upscaler: z
+        .enum(['sr', 'relay', 'seedvr', 'refvsr'])
+        .optional()
+        .describe('超分仅用于 enhance，默认 sr。refvsr 需参考图和高清细节提示'),
+      referenceImages: z.array(key).min(1).max(4).optional(),
+      detailPrompt: z.string().trim().min(1).max(4000).optional(),
       quality: set(qualities).default('standard').describe('wide 为横版 1536×864 或竖版 864×1536。'),
       strength: z.number().min(0.05).max(1).default(0.45),
     }),

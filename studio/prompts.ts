@@ -1,6 +1,7 @@
 import { asset, cutReferences, newShot, type Project, type Shot } from './types'
 import { bindingOf, linesOf, castFor } from './prep'
 import { delivery } from './director'
+import { cueText, pinText, framesFor } from './quality'
 import { actionPrompt, fightBlocking } from './action-timing'
 export const guide = [
   [
@@ -118,12 +119,17 @@ export function draft(text: string) {
     }
   })
 }
-export function compose(p: Project, s: Shot): { prompt: string; warn: string[] } {
+const baseHeadings = ['integrated_multimodal_description', ...headings.slice(4)]
+export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: string; warn: string[] } {
   // Each window needs its own complete H3 message. Dialogue beats require manual timing.
   if (!s.prompt.trim() && !s.dialogue.trim() && s.english.includes('||') && !s.motion?.beats?.length) {
     const parts = s.english.split('||')
-    const phases = parts.map((english) =>
-      compose(p, { ...s, english: english.trim(), seconds: s.seconds / parts.length }),
+    const phases = parts.map((english, i) =>
+      compose(
+        p,
+        { ...s, english: english.trim(), seconds: s.seconds / parts.length },
+        Math.round(((i + 1) * frames) / parts.length) - Math.round((i * frames) / parts.length),
+      ),
     )
     return {
       prompt: phases.map((v) => v.prompt).join('\n||\n'),
@@ -148,7 +154,7 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
   const describe = cjk.test(visual) ? hints.join(' ') : visual
   if (cjk.test(visual)) warn.push('本地规则只提取已识别的动作与场景，建议交给接入的 AI 补齐英文画面。')
   if (!describe) warn.push('画面缺少具体动作，请在英文画面栏补充，或让 AI 扩写。')
-  if (acts.join('').length > 4.8 * s.seconds) warn.push('对白偏长，建议延长镜头或拆成两镜。')
+  if (acts.join('').length > (4.8 * frames) / 24) warn.push('对白偏长，建议延长镜头或拆成两镜。')
   if (audio.length > 0 && speaking.size !== audio.length)
     warn.push('音色数量与说话人数量不同，请核对参考顺序。')
   if (/竖|举|抬/.test(s.description) && /指|手/.test(s.description) && acts.length > 1)
@@ -184,6 +190,7 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
     .filter(
       (i) =>
         !match.includes(i) &&
+        !s.tuning?.pins?.some((k) => k.image === pics[i].id) &&
         !pics[i].cutSource &&
         pics[i].id !== bind.last &&
         (!motion || pics[i].id !== bind.first),
@@ -244,7 +251,7 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
     for (const i of available)
       if (pics[i]?.id !== bind.last)
         definitions.push('Use <Picture ' + (i + 1) + '> for composition, lighting and spatial continuity.')
-  if (s.mode === 'reference' && bind.last) {
+  if (s.mode === 'reference' && bind.last && !s.tuning?.pins?.some((k) => k.image === bind.last)) {
     definitions.push(
       'Use <Picture ' +
         pics.length +
@@ -270,7 +277,7 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
   const look = styles[s.style] + (p.look && !cjk.test(p.look) ? ' ' + p.look : '')
   const summary = describe || 'A quiet moment with one clear intention and a single natural action.'
   const blocking = motion ? actionPrompt(motion) : fightBlocking(visual)
-  const plan = delivery(s)
+  const plan = delivery({ ...s, seconds: frames / 24 })
   if (!s.prompt.trim() && plan.spare > 1.5)
     warn.push('台词短，余量较长。给停顿设计一个具体反应，或在剪辑时收紧。')
   const timing = plan.beats.map(({ text, role, at, turn }) => {
@@ -313,11 +320,15 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
     'Preserve exact identity, age, face, dark irises, hair, real skin texture, wardrobe, screen direction and light. ' +
       look,
     '[Shot 1] 0.0-' +
-      (motion ? motion.frames / 24 : s.seconds).toFixed(1) +
+      (frames / 24).toFixed(2) +
       's. One continuous take. ' +
       summary +
       ' ' +
       (blocking ? blocking + ' ' : '') +
+      [cueText(s), pinText(p, s)]
+        .filter(Boolean)
+        .map((t) => t + ' ')
+        .join('') +
       action +
       ' ' +
       cut +
@@ -338,14 +349,38 @@ export function compose(p: Project, s: Shot): { prompt: string; warn: string[] }
       'Quiet location ambience, subtle wind and cloth.',
     'N/A',
   ]
+  const reference = s.mode === 'reference'
+  const align =
+    s.mode !== 'frames'
+      ? ''
+      : pics.length < 2
+        ? 'Use <Picture 1> as the full opening frame of [Shot 1] at 0.00 seconds.\n\n'
+        : 'Align Picture 1 with the opening of Shot 1 at 0.00 seconds and Picture 2 with its end at ' +
+          (frames / 24).toFixed(2) +
+          ' seconds.\n\n'
+  const values = reference ? body : [body[3] + ' ' + body[2], ...body.slice(4)]
   const prompt = s.prompt.trim()
     ? s.prompt.replace(/\r\n?/g, '\n')
-    : headings.map((h, i) => h + ':\n' + body[i]).join('\n\n')
+    : align + (reference ? headings : baseHeadings).map((h, i) => h + ':\n' + values[i]).join('\n\n')
+  if (s.prompt.trim() && !reference && prompt.includes('subject_definitions:'))
+    warn.push('保留旧版六段原文。切回自动编排可对照基础三段。')
+  if (s.prompt.trim() && s.tuning?.cues?.length)
+    warn.push('已锁定原文，动作点只用于审片，请手工核对提示时间。')
   if (
-    !prompt.split('||').every((part) => headings.every((h) => part.includes(h + ':'))) ||
+    !prompt
+      .split('||')
+      .every(
+        (part) =>
+          headings.every((h) => part.includes(h + ':')) ||
+          (!reference && baseHeadings.every((h) => part.includes(h + ':'))),
+      ) ||
     cjk.test(prompt.replace(/<d>.*?<\/d>/gs, ''))
   )
-    warn.push('手写提示词需有六段英文，中文对白放入 <d>[Chinese] …</d>。')
+    warn.push(
+      '手写提示词需有' +
+        (reference ? '多参考六段' : '基础三段或旧版六段') +
+        '英文，中文对白放入 <d>[Chinese] …</d>。',
+    )
   return { prompt, warn }
 }
 export const authorBrief =

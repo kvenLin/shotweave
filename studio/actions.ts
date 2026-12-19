@@ -854,6 +854,8 @@ export async function invoke(
               !p.shots.some(
                 (v) =>
                   v.take === item.id ||
+                  v.tuning?.control?.asset === item.id ||
+                  v.tuning?.pins?.some((pin) => pin.image === item.id) ||
                   refsFor('reference', bindingOf(p, v)).includes(item.id) ||
                   (v.motion &&
                     [v.motion.source, v.motion.guide, v.motion.first, v.motion.last].includes(item.id)),
@@ -1021,6 +1023,7 @@ export async function invoke(
         ...takePrompt(p, s, a.continuity, video.continuity),
         revision: p.rev,
         video,
+        sentRefs: [...effective.refs, ...(video.framePlan?.extras ?? [])],
         motion: effective.motion,
         guide,
         cast: castFor(p, effective),
@@ -1028,10 +1031,24 @@ export async function invoke(
         direction: direction(p, effective),
       }
     }
-    case 'generate_shot':
+    case 'generate_shot': {
+      guard(
+        a.kind === 'enhance' || !(a.upscaler || a.detailPrompt || a.referenceImages),
+        '超分参数仅用于 enhance',
+      )
       guard(!a.pose || a.kind === 'video', '超分不能附带姿态重绘')
       guard(!a.continuity || a.kind === 'video', '超分不能附带续拍参数')
-      return { job: enqueue(actor, a.kind, p, s, a) }
+      const job = enqueue(actor, a.kind, p, s, a)
+      return a.seeds
+        ? {
+            job,
+            jobs: jobs
+              .filter((j) => j.batch?.id === job)
+              .reverse()
+              .map((j) => j.id),
+          }
+        : { job }
+    }
     case 'repair_transition':
       return { job: enqueue(actor, 'repair', p, s, a) }
     case 'export_film':

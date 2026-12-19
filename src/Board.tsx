@@ -662,15 +662,16 @@ export function Assessment() {
     </section>
   )
 }
-export function SentRefs() {
+export function SentRefs({ refs }: { refs?: string[] } = {}) {
   const { p, s } = useStudio()
+  const ids = refs ?? s.refs
   return (
     <div className="sent">
       <div className="row">
         <h3>实际提交素材</h3>
-        <small>{s.refs.length} 份</small>
+        <small>{ids.length} 份</small>
       </div>
-      {s.refs.map((id, i) => {
+      {ids.map((id, i) => {
         const a = asset(p, id)
         return (
           a && (
@@ -682,7 +683,7 @@ export function SentRefs() {
           )
         )
       })}
-      {!s.refs.length && <small>纯文字生成，无参考文件</small>}
+      {!ids.length && <small>纯文字生成，无参考文件</small>}
     </div>
   )
 }

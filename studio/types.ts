@@ -52,6 +52,7 @@ export type RequestNote = {
   closed?: boolean
 }
 export type Asset = {
+  enhancement?: import('./video').EnhancementInfo
   motionSource?: import('./motion').Motion
   motionCheck?: import('./motion').MotionCheck
   motionError?: string
@@ -100,6 +101,7 @@ export type Asset = {
   seed?: number
 }
 export type Shot = {
+  tuning?: import('./contracts').Tuning
   motion?: import('./motion').Motion
   id: string
   title: string
@@ -190,6 +192,8 @@ export type Job = {
   actor: Actor
   started?: string
   video?: import('./video').VideoInfo
+  batch?: { id: string; index: number; count: number }
+  enhancement?: import('./video').EnhancementInfo
   gpu?: { used: number; total: number; load: number }
   download?: { bytes: number; total: number; rate: number }
   elapsedSeconds?: number

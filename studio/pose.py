@@ -328,5 +328,54 @@ def main(c, action):
     Path('pose-report.json').write_text(json.dumps(report), encoding='utf-8')
 
 
+def control(c):
+    """Extract a sparse pose guide. Assumes one subject per horizontal region."""
+    w, h = c['size']
+    regions = 2 if c['pair'] else 1
+    boxes = [(i*w/regions, 0, w/regions, h) for i in range(regions)]
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 3
+    session = ort.InferenceSession(c['model'], sess_options=opts, providers=['CPUExecutionProvider'])
+    tracks = [[] for _ in boxes]
+    for img in read_clip('structure.mp4', c['frames'], (w, h)):
+        for track, box in zip(tracks, boxes):
+            track.append(locate(session, img, box, 0))
+    tracks = [smooth(np.asarray(track)) for track in tracks]
+    for track in tracks:
+        ok = (track[:, :, 2] >= THRESHOLD).sum(axis=1)
+        if (ok >= 4).mean() < .6:
+            raise ValueError('骨架可见率太低，请换全身参考、切换人数或使用预制引导')
+    edges = [(17, 6), (17, 5), (6, 8), (8, 10), (5, 7), (7, 9),
+             (17, 12), (12, 14), (14, 16), (17, 11), (11, 13), (13, 15),
+             (17, 0), (0, 2), (2, 4), (0, 1), (1, 3)]
+    hues = np.array([[[i*10, 255, 255] for i in range(18)]], dtype=np.uint8)
+    colors = cv.cvtColor(hues, cv.COLOR_HSV2BGR)[0].tolist()
+    radius = max(2, round(min(w, h)/128))
+    video = cv.VideoWriter('skeleton.mp4', cv.VideoWriter_fourcc(*'mp4v'), 24, (w,h))
+    if not video.isOpened():
+        raise IOError('骨架视频编码器不可用')
+    try:
+        for t in range(c['frames']):
+            img = np.zeros((h, w, 3), np.uint8)
+            for track in tracks:
+                neck = track[t, [5, 6]].mean(axis=0)
+                neck[2] = track[t, [5, 6], 2].min()
+                pts = np.vstack((track[t], neck))
+                xy = pts[:, :2].round().astype(int).tolist()
+                for k, (a, b) in enumerate(edges):
+                    if min(pts[a,2], pts[b,2]) >= THRESHOLD:
+                        cv.line(img, xy[a], xy[b], [v*.65 for v in colors[k]], radius*2, cv.LINE_AA)
+                for k, pos in enumerate(xy):
+                    if pts[k,2] >= THRESHOLD:
+                        cv.circle(img, pos, radius, colors[k], -1, cv.LINE_AA)
+            video.write(img)
+    finally:
+        video.release()
+
+
 if __name__ == '__main__':
-    main(json.loads(Path('pose-input.json').read_text(encoding='utf-8')), sys.argv[1])
+    c = json.loads(Path('pose-input.json').read_text(encoding='utf-8'))
+    if sys.argv[1] == 'control':
+        control(c)
+    else:
+        main(c, sys.argv[1])

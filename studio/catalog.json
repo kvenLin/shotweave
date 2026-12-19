@@ -1,5 +1,61 @@
 [
   {
+    "id": "control",
+    "name": "H3 动作控制 · Union 2 INT8",
+    "repo": "Comfy-Org/MiniMax-H3",
+    "file": "model_patches/minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors",
+    "size": 4531220608,
+    "sha256": "890af58bb350f0c2f6c409b1c67ea8f4196654297d037769b72de1e6f504c612"
+  },
+  {
+    "id": "ref_adapter",
+    "name": "TaoMate 参考超分 · 适配器",
+    "repo": "TaoLiveAIGC/TaoMate-RefVSR",
+    "file": "adapter.safetensors",
+    "size": 2480974048,
+    "sha256": "c23399f5b9d848308f9620cbb2f62b711f797b379d649d5b00df3c4061b71f86"
+  },
+  {
+    "id": "ref_up",
+    "name": "TaoMate 参考超分 · 上采样",
+    "repo": "TaoLiveAIGC/TaoMate-RefVSR",
+    "file": "upsampler.safetensors",
+    "size": 1382224896,
+    "sha256": "f7f439ad819d257f2c1615fd7bf2b82872f15ad27d1dfc7d831c711c33660d64"
+  },
+  {
+    "id": "relay",
+    "name": "RelayVSR ×2 · INT8",
+    "repo": "Comfy-Org/RelayVSR",
+    "file": "diffusion_models/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+    "size": 5163295248,
+    "sha256": "240e75e0c17cf2845d559b25254a230ff7458f81449d7a8c5e7e3fb8275c7b3c"
+  },
+  {
+    "id": "relay_vae",
+    "name": "RelayVSR · Flash 解码器",
+    "repo": "Comfy-Org/RelayVSR",
+    "file": "vae/relayvsr_flash_vae_x2_fp32.safetensors",
+    "size": 127759464,
+    "sha256": "b5bb0339acb5b52545911ea29a51b4c5b805776a779222b5a14591571f42e21c"
+  },
+  {
+    "id": "seedvr",
+    "name": "SeedVR2 3B · INT8",
+    "repo": "Comfy-Org/SeedVR2",
+    "file": "diffusion_models/seedvr2_3b_int8_convrot.safetensors",
+    "size": 3458259704,
+    "sha256": "c3dec8bcc5916843a8a858572970597462e1f2dc598d6dfd818f6cd40f53a157"
+  },
+  {
+    "id": "seed_vae",
+    "name": "SeedVR2 · 视频解码器",
+    "repo": "Comfy-Org/SeedVR2",
+    "file": "vae/seedvr2_ema_vae_fp16.safetensors",
+    "size": 501324814,
+    "sha256": "20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1"
+  },
+  {
     "id": "rtmpose",
     "name": "RTMPose-M · 17 关节 · CPU",
     "repo": "AXERA-TECH/RTMPose",
