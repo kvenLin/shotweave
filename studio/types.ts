@@ -125,6 +125,9 @@ export type Shot = {
   prompt: string
   images: string[]
   takes: string[]
+  // Persist ordinal numbers on the first deletion, including the highest number ever issued.
+  takeNumbers?: Record<string, number>
+  lastTakeNumber?: number
   takeReviews?: Record<string, TakeReview>
   savedCuts?: Record<string, { trimIn: number; trimOut: number; volume: number }>
   take: string
@@ -204,6 +207,7 @@ export type Job = {
   retryOf?: string
   recipe: any
   result?: string
+  resultRemoved?: boolean
 }
 export type Config = {
   data: string
@@ -255,6 +259,9 @@ export const newShot: Omit<Shot, 'id'> = {
   volume: 1,
   feedback: '',
   review: 'pending',
+}
+export function takeNumber(s: Shot, id: string) {
+  return s.takeNumbers?.[id] ?? s.takes.length - s.takes.indexOf(id)
 }
 export function duration(s: Shot) {
   return s.take ? Math.max(0, s.trimOut - s.trimIn) : s.seconds

@@ -122,7 +122,13 @@ try {
   const tools = (await client.listTools()).tools
   assert.match(client.getInstructions(), /镜织短片导演/)
   assert.match(client.getInstructions(), /真人表演的默认拍法/)
-  for (const name of ['delete_project', 'rename_project', 'project_history'])
+  for (const name of [
+    'delete_project',
+    'delete_projects',
+    'delete_takes',
+    'rename_project',
+    'project_history',
+  ])
     assert(!tools.some((t) => t.name === name), name + ' must remain a human UI action')
   assert(
     tools.some((t) => t.name === 'record_take_review') &&

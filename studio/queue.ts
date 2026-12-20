@@ -50,6 +50,14 @@ export function recover() {
   }
   persist()
 }
+function registerTake(s: Shot, aid: string) {
+  if (s.takes.includes(aid)) return
+  if (s.takeNumbers) {
+    s.lastTakeNumber = (s.lastTakeNumber ?? s.takes.length) + 1
+    s.takeNumbers[aid] = s.lastTakeNumber
+  }
+  s.takes.unshift(aid)
+}
 export function choose(p: Project, s: Shot, aid: string) {
   const a = asset(p, aid)
   guard(a?.kind === 'video', '请选择当前项目的视频')
@@ -57,7 +65,7 @@ export function choose(p: Project, s: Shot, aid: string) {
     s.savedCuts ??= {}
     s.savedCuts[s.take] = { trimIn: s.trimIn, trimOut: s.trimOut, volume: s.volume }
   }
-  if (!s.takes.includes(aid)) s.takes.unshift(aid)
+  registerTake(s, aid)
   s.take = aid
   const saved = s.savedCuts?.[aid]
   s.trimIn = saved?.trimIn ?? 0
@@ -69,7 +77,7 @@ export function addMedia(p: Project, a: Asset, s?: Shot, select = true) {
   p.assets.unshift(a)
   if (!s) return
   if (a.kind === 'video') {
-    s.takes.unshift(a.id)
+    registerTake(s, a.id)
     if (select) choose(p, s, a.id)
   } else if (a.kind === 'image') s.images.unshift(a.id)
 }
@@ -416,7 +424,7 @@ export async function pump() {
           for (const f of [a.file, a.thumbnail]) if (f) fs.rmSync(path.join(dirOf(p.id), f), { force: true })
           throw error
         }
-        a.name = j.title + ' · ' + (s.takes.length + s.images.length + 1)
+        a.name = j.title + ' · ' + ((s.lastTakeNumber ?? s.takes.length) + s.images.length + 1)
         a.recipe = j.recipe.prompt
         a.seed = j.recipe.seed
         if (j.video)

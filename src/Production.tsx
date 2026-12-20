@@ -22,6 +22,7 @@ import { MotionStatus } from './Motion'
 import { defaultQuality, videoModel, videoSize, precisions, splitPlan, splitBlock } from '../studio/video'
 import { ModeHint } from './Prepare'
 import { Quality } from './Quality'
+import { ManageTakes } from './TakeManager'
 import { sampling } from '../studio/quality'
 
 type Draft = {
@@ -309,6 +310,9 @@ export function Production() {
               <SlidersHorizontal />
               视频参数
             </h3>
+            {s.takes.length > 0 && (
+              <ManageTakes blocked={changed ? '保存或撤销本镜修改后，可删除版本。' : undefined} />
+            )}
             <button className="link" onClick={() => go('素材准备')}>
               {mode}
               <ArrowRight />

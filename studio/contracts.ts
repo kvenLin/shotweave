@@ -757,7 +757,16 @@ export const configSchema = z
   .strict()
 export const rightsSchema = z.array(set(scopes)).max(5)
 export type ToolName = keyof typeof tools
+const projectSelection = { ...pid, revision: z.number().int(), storage: key }
+const deletionOptions = { confirm: z.literal(true), deleteExports: z.boolean().default(false) }
 export const uiOnly = {
+  delete_takes: z.strictObject({
+    ...projectSelection,
+    shot: key,
+    takes: z.array(key).min(1),
+    clearCurrent: key.optional(),
+    confirm: z.literal(true),
+  }),
   retry_job: z.object({ job: key }),
   save_characters: z.object({ ...lib, cast: z.array(humanCast).max(80), apply: z.boolean().default(false) }),
   publish_global: z.object(transfer),
@@ -790,13 +799,11 @@ export const uiOnly = {
   ]),
   switch_project: z.object(pid),
   project_history: z.strictObject({ project: key.optional() }),
-  rename_project: z.strictObject({ ...pid, revision: z.number().int(), storage: key, title }),
-  delete_project: z.strictObject({
-    ...pid,
-    revision: z.number().int(),
-    storage: key,
-    confirmTitle: title,
-    deleteExports: z.boolean().default(false),
+  rename_project: z.strictObject({ ...projectSelection, title }),
+  delete_project: z.strictObject({ ...projectSelection, ...deletionOptions }),
+  delete_projects: z.strictObject({
+    projects: z.array(z.strictObject(projectSelection)).min(1),
+    ...deletionOptions,
   }),
   config: configSchema,
   rights: z.object({ ...pid, rights: rightsSchema, shareGlobal: z.boolean().nullable().optional() }),

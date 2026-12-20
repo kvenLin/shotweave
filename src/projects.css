@@ -84,12 +84,79 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .project-item {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
 }
 .project-item.selected {
   background: #182320;
   border-color: #325448;
+}
+.project-item.marked {
+  background: #1c302b;
+  border-color: #4c8b7a;
+}
+.project-check {
+  display: grid;
+  align-items: center;
+  align-self: stretch;
+  padding-right: 6px;
+}
+.project-check,
+.project-check input,
+.project-selection input {
+  cursor: pointer;
+}
+.project-check:has(:disabled),
+.project-check input:disabled,
+.project-selection input:disabled {
+  cursor: not-allowed;
+}
+.project-selection {
+  justify-content: flex-start;
+  gap: 6px 14px;
+  font-size: 12px;
+  min-height: 32px;
+  padding-left: 14px;
+}
+.project-selection > .row {
+  margin-left: auto;
+  padding-right: 5px;
+}
+.project-selection small span {
+  color: #efc489;
+}
+.project-selection .remove-selected {
+  color: #ffaf9b;
+  background: #442a26;
+  padding-block: 5px;
+}
+.project-selection .remove-selected:hover {
+  background: #5d3029;
+}
+.project-removals {
+  max-height: min(230px, 32dvh);
+  margin-bottom: 6px;
+  overscroll-behavior: contain;
+}
+.project-removals > div + div {
+  border-top: 1px solid var(--edge);
+  margin-top: 7px;
+  padding-top: 7px;
+}
+.project-removals strong {
+  min-width: 0;
+}
+.project-removals .row {
+  line-height: 1.5;
+  margin-bottom: 3px;
+}
+.removal-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.project-confirm ~ .switch input {
+  flex-shrink: 0;
 }
 .project-item strong {
   font-size: 14px;
@@ -150,9 +217,10 @@
 }
 @media (max-width: 780px) {
   .project-item {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
   }
   .project-actions {
+    grid-column: 1 / -1;
     flex-wrap: wrap;
     gap: 7px;
   }
@@ -181,6 +249,13 @@
   }
   .project-toolbar {
     gap: 6px;
+  }
+  .project-selection {
+    padding-left: 0;
+    gap: 4px 8px;
+  }
+  .project-selection > .row {
+    padding-right: 0;
   }
   .project-list {
     padding: 0;

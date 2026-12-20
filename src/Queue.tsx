@@ -78,19 +78,23 @@ function JobRow({ j, owner }: { j: LocalJob; owner: string }) {
           <button onClick={() => act('reveal', { project: j.project, export: j.result })}>定位文件</button>
         </div>
       )}
-      {j.shot && j.state === 'done' && p?.id === j.project && p.shots.some((s) => s.id === j.shot) && (
-        <button
-          className="link"
-          onClick={() => {
-            select(j.shot)
-            show('')
-            go(j.action === 'image' ? '素材准备' : '剪辑')
-          }}
-        >
-          {j.action === 'image' ? '查看候选图' : '查看镜头版本'}
-          <ChevronRight />
-        </button>
-      )}
+      {j.shot &&
+        !j.resultRemoved &&
+        j.state === 'done' &&
+        p?.id === j.project &&
+        p.shots.some((s) => s.id === j.shot) && (
+          <button
+            className="link"
+            onClick={() => {
+              select(j.shot)
+              show('')
+              go(j.action === 'image' ? '素材准备' : '剪辑')
+            }}
+          >
+            {j.action === 'image' ? '查看候选图' : '查看镜头版本'}
+            <ChevronRight />
+          </button>
+        )}
       {j.action === 'install' && (
         <button className="link" onClick={() => show('环境中心')}>
           检查环境

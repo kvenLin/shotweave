@@ -199,7 +199,7 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
   guard(typeof name === 'string', '操作名称无效')
   const release =
     typeof args?.project === 'string' &&
-    !['delete_project', 'rename_project', 'list_image_tasks'].includes(name)
+    !['delete_project', 'delete_takes', 'rename_project', 'list_image_tasks'].includes(name)
       ? holdProject(args.project)
       : undefined
   try {

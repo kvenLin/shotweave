@@ -33,11 +33,12 @@ import {
   Check,
   AudioLines,
 } from 'lucide-react'
-import { asset, tc, frame, duration, type Shot, type Asset } from '../studio/types'
+import { asset, tc, frame, duration, type Shot } from '../studio/types'
 import { samplingLabel } from '../studio/video'
 import { useStudio, media, pad, num, ReviewBar, UploadButton, Add, Badge, Empty } from './ui'
 import { Generator } from './Generator'
 import { Compare } from './Compare'
+import { ManageTakes, takeLabel, useTakeRemoval, versionNote } from './TakeManager'
 import { usePreviewAudio } from './usePreviewAudio'
 import type { transition } from '../studio/transition'
 
@@ -120,13 +121,6 @@ function TransitionReview({ pause }: { pause: () => void }) {
   )
 }
 
-function versionNote(a: Asset) {
-  if (a.repair) return '· 修复'
-  if (a.generation?.continuity) return a.generation.continuity.mode === 'extend' ? '· 续拍' : '· 长镜'
-  if (a.generation?.pose) return '· 重绘'
-  if (a.parent) return '· 超分'
-  return a.generation ? '· ' + (a.generation.split?.mode ?? '单采') : ''
-}
 function Inspector({
   video,
   seek,
@@ -136,6 +130,7 @@ function Inspector({
 }) {
   const { p, s, inspect, act, select, ask } = useStudio()
   const [generate, set] = useState(!s.take && !s.takes.length)
+  const remove = useTakeRemoval()
   const a = asset(p, s.take)
   const observation = s.takeReviews?.[s.take]
   const range = observation?.range
@@ -179,35 +174,50 @@ function Inspector({
               <p>{s.notes}</p>
             </details>
             <div className="line" />
-            <div className="row">
-              <strong className="grow">
-                视频版本 <small> {s.takes.length}</small>
-              </strong>
+            <div className="row wrap take-tools">
+              {s.takes.length ? (
+                <ManageTakes pause={() => video.current?.pause()} />
+              ) : (
+                <strong className="grow">视频版本</strong>
+              )}
               <Compare key={s.id} pause={() => video.current?.pause()} />
               <UploadButton shot={s.id} label="导入" />
             </div>
             {s.takes.length > 0 && (
               <div className="versions">
-                {s.takes.map((id, i) => {
+                {s.takes.map((id) => {
                   const a = asset(p, id)!
                   return (
-                    <button
-                      key={id}
-                      className={id === s.take ? 'chosen' : ''}
-                      data-hint={a.name}
-                      aria-label={a.name}
-                      onClick={() => (id === s.take ? inspect(id) : cut({ take: id }))}
-                    >
-                      <img src={media(p, id, true)} />
-                      <span>
-                        V{pad(s.takes.length - i)} {versionNote(a)}
-                      </span>
-                      {id === s.take && <Check />}
-                    </button>
+                    <div className="take-thumb" key={id}>
+                      <button
+                        className={id === s.take ? 'chosen' : ''}
+                        data-hint={a.name}
+                        aria-label={a.name}
+                        onClick={() => (id === s.take ? inspect(id) : cut({ take: id }))}
+                      >
+                        <img src={media(p, id, true)} />
+                        <span>
+                          {takeLabel(s, id)} {versionNote(a)}
+                        </span>
+                        {id === s.take && <Check />}
+                      </button>
+                      <button
+                        className="take-trash"
+                        aria-label={'删除 ' + takeLabel(s, id)}
+                        data-hint={'删除 ' + takeLabel(s, id)}
+                        onClick={() => {
+                          video.current?.pause()
+                          remove.request([id])
+                        }}
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
                   )
                 })}
               </div>
             )}
+            {remove.confirm}
             <MotionStatus key={s.id} />
             <select aria-label="选择视频" value={s.take} onChange={(e) => cut({ take: e.target.value })}>
               <option value="" disabled>
@@ -655,7 +665,7 @@ export function Editor() {
                   <span>
                     <i className={'dot ' + item.review} />
                     {item.take
-                      ? 'V' + pad(item.takes.length - item.takes.indexOf(item.take))
+                      ? takeLabel(item, item.take)
                       : item.takes.length
                         ? item.takes.length + ' 条待选'
                         : '待生成'}

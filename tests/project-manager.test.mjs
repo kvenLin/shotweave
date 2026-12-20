@@ -19,6 +19,8 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
   const load = (name) => JSON.parse(fs.readFileSync(file(name), 'utf8'))
   const a = id(),
     b = id(),
+    c = id(),
+    d = id(),
     stamp = new Date().toISOString()
   const film = (title, dir = 'exports') => {
     const uid = id(),
@@ -29,6 +31,7 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
   }
   const unique = film('own'),
     shared = film('shared'),
+    batchFilm = film('batch'),
     outside = film('source', 'outside')
   const p = (project, exports = []) => ({
     id: project,
@@ -46,7 +49,13 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
     look: '',
   })
   const dir = (project) => file('projects', project)
-  for (const v of [p(a, [unique, shared, outside]), p(b, [shared]), p('global')]) {
+  for (const v of [
+    p(a, [unique, shared, outside]),
+    p(b, [shared]),
+    p(c, [batchFilm, shared, outside]),
+    p(d, [batchFilm, shared]),
+    p('global'),
+  ]) {
     write(path.join(dir(v.id), 'project.json'), v)
     write(path.join(dir(v.id), 'inbox', 'input.txt'), v.id)
   }
@@ -105,10 +114,15 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
     if (!r.ok) throw Error(value.error)
     return value
   }
-  const select = async (project) => {
-    const { rev, storage, title } = (await state()).projects.find((s) => s.id === project)
-    return { project, revision: rev, storage, confirmTitle: title }
+  const selection = async (project) => {
+    const { rev, storage } = (await state()).projects.find((s) => s.id === project)
+    return { project, revision: rev, storage }
   }
+  const select = async (project) => ({ ...(await selection(project)), confirm: true })
+  const batch = async (...projects) => ({
+    projects: await Promise.all(projects.map(selection)),
+    confirm: true,
+  })
 
   await t.test(
     'The UI can read all retained activity beyond recent snapshots without switching projects',
@@ -131,34 +145,61 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
       assert.deepEqual(mine.audit, [entry(a)])
       await post('project_history', { project: b })
       assert.equal((await state()).project.id, a)
-      for (const name of ['delete_project', 'rename_project', 'project_history'])
+      for (const name of ['delete_project', 'delete_projects', 'rename_project', 'project_history'])
         await assert.rejects(post(name, await select(a), true), /不支持/)
     },
   )
-  await t.test('Stale title, revision, storage and unsafe paths cannot target another project', async () => {
-    const before = await select(a)
-    await assert.rejects(post('delete_project', { ...before, project: 'global' }))
-    await assert.rejects(post('delete_project', { ...before, project: '../exports' }))
-    await assert.rejects(post('delete_project', { ...before, confirmTitle: '错误' }), /名称/)
-    await assert.rejects(post('delete_project', { ...before, storage: id() }), /更新/)
-    await post('rename_project', {
-      project: a,
-      revision: before.revision,
-      storage: before.storage,
-      title: '  新项目名  ',
-    })
-    await assert.rejects(post('delete_project', before), /更新/)
-    assert.equal((await state()).project.title, '新项目名')
-    assert.equal((await state()).project.scriptReview, 'approved')
-    assert.equal((await post('project_history', { project: b })).audit.length, 405)
-    const previous = await select(a)
-    const copy = file('copy')
-    fs.cpSync(file('projects'), copy, { recursive: true })
-    await post('config', { data: copy })
-    await assert.rejects(post('delete_project', previous), /更新/)
-    await post('config', { data: file('projects') })
-    assert.ok(fs.existsSync(path.join(copy, a, 'project.json')))
-  })
+  await t.test(
+    'Button confirmation, current revision and storage are required without typing a title',
+    async () => {
+      const before = await select(a)
+      await assert.rejects(post('delete_project', { ...before, project: 'global' }))
+      await assert.rejects(post('delete_project', { ...before, project: '../exports' }))
+      await assert.rejects(post('delete_project', await selection(a)), /confirm/)
+      await assert.rejects(post('delete_project', { ...before, confirm: false }), /confirm/)
+      await assert.rejects(post('delete_project', { ...before, storage: id() }), /更新/)
+      const invalidated = await batch(b, a)
+      await post('rename_project', {
+        project: a,
+        revision: before.revision,
+        storage: before.storage,
+        title: '  新项目名  ',
+      })
+      await assert.rejects(post('delete_project', before), /更新/)
+      await assert.rejects(post('delete_projects', invalidated), /更新/)
+      assert.ok(fs.existsSync(dir(b)))
+      assert.equal((await state()).project.title, '新项目名')
+      assert.equal((await state()).project.scriptReview, 'approved')
+      assert.equal((await post('project_history', { project: b })).audit.length, 405)
+      const previous = await select(a)
+      const copy = file('copy')
+      fs.cpSync(file('projects'), copy, { recursive: true })
+      await post('config', { data: copy })
+      await assert.rejects(post('delete_project', previous), /更新/)
+      await post('config', { data: file('projects') })
+      assert.ok(fs.existsSync(path.join(copy, a, 'project.json')))
+    },
+  )
+  await t.test(
+    'Reject incomplete, duplicate or stale batches without touching any selected data',
+    async () => {
+      const targets = await batch(a, b)
+      const [first, second] = targets.projects
+      for (const args of [
+        { projects: targets.projects },
+        { ...targets, confirm: false },
+        { ...targets, projects: [] },
+        await batch(b, b),
+        { ...targets, projects: [first, { ...second, storage: id() }] },
+        { ...targets, projects: [first, { ...second, project: id() }] },
+      ])
+        await assert.rejects(post('delete_projects', args))
+      assert.equal((await state()).project.id, a)
+      assert.ok(fs.existsSync(dir(a)) && fs.existsSync(dir(b)))
+      assert.ok(fs.existsSync(cache(old)) && fs.existsSync(cache(other)))
+      assert.equal(load('jobs.json').length, 125)
+    },
+  )
   await t.test('Protect overlapping configured storage', async () => {
     await post('config', { exports: path.join(dir(a), 'inbox') })
     await assert.rejects(post('delete_project', await select(a)), /重叠/)
@@ -188,6 +229,7 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
     'An unfinished upload reserves its project and failed index updates restore all originals',
     async () => {
       const input = await select(a)
+      const all = await batch(b, a)
       const req = request(url + '/upload?project=' + a + '&name=placeholder.png', {
         method: 'POST',
         headers: { 'X-ShotWeave': '1', 'Content-Length': 100 },
@@ -200,17 +242,21 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
         for (let i = 0; i < 100 && !uploading(); i++) await wait(15)
         assert.ok(uploading())
         await assert.rejects(post('delete_project', input), /上传/)
+        await assert.rejects(post('delete_projects', all), /上传/)
+        assert.ok(fs.existsSync(dir(b)))
       } finally {
         req.destroy()
       }
       for (let i = 0; i < 100 && uploading(); i++) await wait(15)
       fs.renameSync(file('activity.json'), file('activity.backup'))
       fs.mkdirSync(file('activity.json'))
-      await assert.rejects(post('delete_project', { ...input, deleteExports: true }), /未删除/)
+      await assert.rejects(post('delete_projects', { ...all, deleteExports: true }), /未删除/)
       fs.rmdirSync(file('activity.json'))
       fs.renameSync(file('activity.backup'), file('activity.json'))
       assert.ok(!fs.readdirSync(home).some((name) => name.endsWith('.tmp')))
       assert.ok(fs.existsSync(cache(old)) && fs.existsSync(unique.path) && fs.existsSync(dir(a)))
+      assert.ok(fs.existsSync(cache(other)) && fs.existsSync(shared.path) && fs.existsSync(dir(b)))
+      assert.ok(!fs.readdirSync(file('projects')).some((name) => name.startsWith('.deleting-')))
       assert.equal(load('jobs.json').length, 125)
       assert.equal((await state()).project.id, a)
     },
@@ -238,6 +284,8 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
     const history = () => post('project_history', { project })
     assert.equal((await history()).jobs[0].position, 2)
     await assert.rejects(post('delete_project', await select(project)), /任务进行中/)
+    await assert.rejects(post('delete_projects', await batch(a, project)), /任务进行中/)
+    assert.ok(fs.existsSync(dir(a)))
     for (const { job } of tasks) await post('cancel_job', { job })
     const { task } = await post('request_image', { ...second, target: 'first', note: '灯下的街道' })
     await post('claim_image_task', { project, task, provider: 'codex_imagegen' })
@@ -245,12 +293,32 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
     assert.equal(image.state, 'claimed')
     assert.ok(!('leaseHash' in image) && !('fingerprint' in image))
     await assert.rejects(post('delete_project', await select(project)), /任务进行中/)
+    await assert.rejects(post('delete_projects', await batch(first.project, project)), /任务进行中/)
+    assert.ok(fs.existsSync(dir(first.project)))
     await post('manage_image_task', { project, task, action: 'cancel' })
     assert.equal((await history()).images[0].state, 'cancelled')
-    await post('delete_project', await select(first.project))
-    assert.equal((await state()).project.id, project)
-    await post('delete_project', await select(project))
+    for (const { job } of tasks) write(cache({ id: job }), 'temp')
+    const removed = await post('delete_projects', await batch(first.project, project))
+    assert.equal(removed.active, a)
+    assert.equal(load('active.json'), a)
+    for (const { job } of tasks) assert.ok(!fs.existsSync(cache({ id: job })))
+    for (const pid of [first.project, project]) {
+      assert.ok(!fs.existsSync(dir(pid)))
+      for (const f of ['jobs.json', 'activity.json']) assert.ok(!load(f).some((v) => v.project === pid))
+    }
   })
+  await t.test(
+    'Bulk cleanup handles duplicate project names and removes a shared export once only when all owners are selected',
+    async () => {
+      const removed = await post('delete_projects', { ...(await batch(c, d)), deleteExports: true })
+      assert.deepEqual(removed, { active: a, deletedExports: 1, keptExports: 2, cleanupPending: [] })
+      for (const f of [dir(c), dir(d), batchFilm.path]) assert.ok(!fs.existsSync(f))
+      for (const f of [dir(a), dir(b), dir('global'), shared.path, outside.path, unique.path])
+        assert.ok(fs.existsSync(f))
+      assert.equal((await state()).project.id, a)
+      assert.equal((await state()).projects.length, 2)
+    },
+  )
   await t.test(
     'Opt-in removes only managed, exclusive exports and matching cache, jobs and logs',
     async () => {

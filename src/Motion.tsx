@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ScanLine, Plus, X } from 'lucide-react'
-import { asset } from '../studio/types'
+import { asset, takeNumber } from '../studio/types'
 import type { MotionInput, MotionCheck } from '../studio/motion'
 import { beatError, beatPlan, phases, phaseLabels, type Beat } from '../studio/action-timing'
 import type { analyzeMotion, inspectMotion } from '../studio/motion-media'
@@ -484,7 +484,13 @@ export function MotionStatus({ disablePose = false }: { disablePose?: boolean } 
   const [take, choose] = useState(''),
     [result, show] = useState<Result>(),
     [busy, setBusy] = useState(false)
-  const item = asset(p, take || s.take || s.takes.find((id) => asset(p, id)?.motionSource) || s.takes[0])
+  const item = asset(
+    p,
+    (s.takes.includes(take) && take) ||
+      s.take ||
+      s.takes.find((id) => asset(p, id)?.motionSource) ||
+      s.takes[0],
+  )
   const m = item?.motionSource ?? s.motion
   if (!m) return null
   async function view(center?: number) {
@@ -532,9 +538,9 @@ export function MotionStatus({ disablePose = false }: { disablePose?: boolean } 
       {item && (
         <>
           <select aria-label="动作对照版本" value={item.id} onChange={(e) => choose(e.target.value)}>
-            {s.takes.map((id, i) => (
+            {s.takes.map((id) => (
               <option key={id} value={id}>
-                V{s.takes.length - i} · {asset(p, id)?.name}
+                V{takeNumber(s, id)} · {asset(p, id)?.name}
               </option>
             ))}
           </select>

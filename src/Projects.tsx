@@ -37,29 +37,76 @@ export function QuickProjects({ close }: { close: () => void }) {
   )
 }
 
-type Change = { item: ProjectSummary; remove: boolean }
+const keyOf = (v: ProjectSummary) => v.storage + '/' + v.id
+const selectionOf = (v: ProjectSummary) => ({ project: v.id, revision: v.rev, storage: v.storage })
+type Removal = { items: ProjectSummary[]; hidden: Set<string> }
 
-function EditProject({ item, remove, close }: Change & { close: () => void }) {
-  const { act, notify, state } = useStudio()
-  const [title, change] = useState(remove ? '' : item.title)
-  const [deleteExports, alsoRemove] = useState(false)
+function RenameProject({ item, close }: { item: ProjectSummary; close: () => void }) {
+  const { act, state } = useStudio()
+  const [title, change] = useState(item.title)
   const [busy, setBusy] = useState(false)
   const latest = state.projects.find((v) => v.id === item.id)
   const stale = latest?.rev !== item.rev || latest.storage !== item.storage
-  const blocked = remove && !!latest?.pendingCount
-  const valid = remove ? title === item.title : !!title.trim() && title.trim() !== item.title
+  const valid = !!title.trim() && title.trim() !== item.title
   async function submit() {
-    if (busy || !valid || stale || blocked) return
+    if (busy || !valid || stale) return
     setBusy(true)
     try {
-      const args = { project: item.id, revision: item.rev, storage: item.storage }
-      if (!remove) {
-        if (await act('rename_project', { ...args, title: title.trim() }, '项目已重命名')) close()
-        return
-      }
-      const result = await act('delete_project', { ...args, confirmTitle: title, deleteExports })
+      if (await act('rename_project', { ...selectionOf(item), title: title.trim() }, '项目已重命名')) close()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Overlay title="重命名项目" onClose={() => !busy && close()}>
+      <small>项目编号 {item.id}</small>
+      {stale ? (
+        <p className="warn">项目已更改，请关闭后重新核对。</p>
+      ) : (
+        <Field name="项目名称">
+          <input
+            autoFocus
+            maxLength={100}
+            autoComplete="off"
+            disabled={busy}
+            value={title}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => change(e.target.value)}
+          />
+        </Field>
+      )}
+      <div className="end">
+        <button disabled={busy} onClick={close}>
+          取消
+        </button>
+        <button className="primary" disabled={busy || stale || !valid} onClick={submit}>
+          {busy ? '正在处理…' : '保存名称'}
+        </button>
+      </div>
+    </Overlay>
+  )
+}
+
+function ConfirmDelete({ items, hidden, close }: Removal & { close: () => void }) {
+  const { act, notify, p, state } = useStudio()
+  const [deleteExports, alsoRemove] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const latest = new Map(state.projects.map((v) => [keyOf(v), v]))
+  const stale = items.some((v) => latest.get(keyOf(v))?.rev !== v.rev)
+  const blocked = items.filter((v) => latest.get(keyOf(v))?.pendingCount)
+  const sum = (field: 'count' | 'assetCount' | 'filmCount' | 'jobCount' | 'auditCount') =>
+    items.reduce((n, item) => n + item[field], 0)
+  const batch = items.length > 1
+  async function submit() {
+    if (busy || stale || blocked.length) return
+    setBusy(true)
+    try {
+      const opts = { confirm: true, deleteExports }
+      const result = batch
+        ? await act('delete_projects', { ...opts, projects: items.map(selectionOf) })
+        : await act('delete_project', { ...opts, ...selectionOf(items[0]) })
       if (!result) return
-      const notes = ['项目已删除']
+      const notes = [batch ? '已删除 ' + items.length + ' 个项目' : '项目已删除']
       if (result.deletedExports) notes.push('已清理 ' + result.deletedExports + ' 份成片')
       if (result.keptExports) notes.push(result.keptExports + ' 份作品未执行文件清理')
       if (result.cleanupPending?.length)
@@ -71,61 +118,61 @@ function EditProject({ item, remove, close }: Change & { close: () => void }) {
     }
   }
   return (
-    <Overlay title={remove ? '永久删除项目' : '重命名项目'} onClose={() => !busy && close()}>
+    <Overlay
+      title={batch ? '永久删除 ' + items.length + ' 个项目' : '永久删除项目'}
+      onClose={() => !busy && close()}
+    >
       <div className="project-confirm">
-        <strong>{item.title}</strong>
-        <small>
-          {item.count} 个分镜 · {item.assetCount} 份素材 · {item.filmCount} 份作品 · {item.jobCount} 项任务 ·{' '}
-          {item.auditCount} 条操作记录
+        <div className="project-removals scroll">
+          {items.map((v) => (
+            <div key={v.id}>
+              <div className="row left wrap">
+                <strong>{v.title}</strong>
+                {v.id === p?.id && <span className="badge approved">当前</span>}
+                {hidden.has(v.id) && <span className="badge pending">筛选范围外</span>}
+                {!!latest.get(keyOf(v))?.pendingCount && <span className="badge pending">任务进行中</span>}
+              </div>
+              <small>项目编号 {v.id}</small>
+            </div>
+          ))}
+        </div>
+        <small className="removal-totals">
+          <span>共 {sum('count')} 个分镜</span>
+          <span>{sum('assetCount')} 份素材</span>
+          <span>{sum('filmCount')} 份作品</span>
+          <span>{sum('jobCount')} 项任务</span>
+          <span>{sum('auditCount')} 条操作记录</span>
         </small>
-        <small>项目编号 {item.id}</small>
       </div>
-      {remove && (
-        <>
-          <p className="warn">
-            将永久删除项目目录内的全部文件，包括收件箱、剧本、素材和拍摄版本。同时清除该项目的任务、操作记录和作品索引。此操作无法撤销。
-          </p>
-          {item.filmCount > 0 && (
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={deleteExports}
-                disabled={busy}
-                onChange={(e) => alsoRemove(e.target.checked)}
-              />
-              同时删除导出目录中仅供该项目使用的受管成片
-            </label>
-          )}
-          <small>保留全局素材库、目录外的原始素材和其他项目共享的成片。</small>
-        </>
-      )}
-      {stale ? (
-        <p className="warn">项目已更改，请关闭后重新核对。</p>
-      ) : blocked ? (
-        <p className="warn">还有 {latest.pendingCount} 项任务正在执行或排队。请先等待完成或取消任务。</p>
-      ) : (
-        <Field name={remove ? '输入完整项目名确认删除' : '项目名称'}>
+      <p className="warn">
+        {hidden.size > 0 && <strong>包含筛选范围外的 {hidden.size} 个项目。</strong>}
+        将永久删除上述项目的全部文件，包括收件箱、剧本、素材和拍摄版本。同时清除相关任务、缓存、操作记录和作品索引。此操作无法撤销。
+      </p>
+      {sum('filmCount') > 0 && (
+        <label className="switch">
           <input
-            autoFocus
-            maxLength={100}
-            autoComplete="off"
+            type="checkbox"
+            checked={deleteExports}
             disabled={busy}
-            value={title}
-            onFocus={(e) => !remove && e.target.select()}
-            onChange={(e) => change(e.target.value)}
+            onChange={(e) => alsoRemove(e.target.checked)}
           />
-        </Field>
+          同时删除导出目录中仅供所选项目使用的受管成片
+        </label>
       )}
+      <small>保留全局素材库、目录外的原始素材和其他项目正在使用的成片。</small>
+      {stale ? (
+        <p className="warn">项目或工作目录已更改，请关闭后重新核对。</p>
+      ) : blocked.length ? (
+        <p className="warn">
+          有 {blocked.length} 个项目的任务正在执行或排队。请等待完成或从选择中移除这些项目。
+        </p>
+      ) : null}
       <div className="end">
-        <button disabled={busy} onClick={close}>
+        <button autoFocus disabled={busy} onClick={close}>
           取消
         </button>
-        <button
-          className={remove ? 'red' : 'primary'}
-          disabled={busy || stale || blocked || !valid}
-          onClick={submit}
-        >
-          {busy ? '正在处理…' : remove ? '永久删除' : '保存名称'}
+        <button className="red" disabled={busy || stale || !!blocked.length} onClick={submit}>
+          {busy ? '正在处理…' : batch ? '永久删除 ' + items.length + ' 个项目' : '永久删除'}
         </button>
       </div>
     </Overlay>
@@ -137,7 +184,9 @@ export function Projects() {
   const [query, search] = useState('')
   const [filter, choose] = useState('all')
   const [order, sort] = useState('recent')
-  const [edit, editing] = useState<Change>()
+  const [edit, editing] = useState<ProjectSummary>()
+  const [removal, confirm] = useState<Removal>()
+  const [checked, select] = useState(() => new Set<string>())
   const [history, inspect] = useState<{ project: string; logs: boolean }>()
   const matches = searchFor(query)
   const projects = state.projects
@@ -153,6 +202,28 @@ export function Projects() {
     )
     .sort(order === 'title' ? (a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true }) : byRecent)
   const { rows, list, pager } = usePage(projects, 12, JSON.stringify([query, filter, order]))
+  // Scope a selection to this storage generation, including across search and page changes.
+  const available = projects.filter((v) => !v.pendingCount)
+  const marked = (v: ProjectSummary) => checked.has(keyOf(v))
+  const all = available.length > 0 && available.every(marked)
+  const visible = new Set(projects.map((v) => v.id))
+  const selected = state.projects.filter(marked)
+  const hidden = new Set(selected.filter((v) => !visible.has(v.id)).map((v) => v.id))
+  function mark(items: ProjectSummary[], on: boolean) {
+    const next = new Set(checked)
+    for (const item of items) {
+      if (on) next.add(keyOf(item))
+      else next.delete(keyOf(item))
+    }
+    select(next)
+  }
+  function removeSelected() {
+    // Surface any off-filter selections at the top of the confirmation list.
+    const items = selected.sort(
+      (a, b) => Number(hidden.has(b.id)) - Number(hidden.has(a.id)) || byRecent(a, b),
+    )
+    confirm({ items, hidden })
+  }
   if (history) return <Queue project={history.project} logs={history.logs} back={() => inspect(undefined)} />
   return (
     <>
@@ -175,6 +246,40 @@ export function Projects() {
               新建项目
             </button>
           </div>
+          <div className="project-selection row wrap">
+            <label className="switch">
+              <input
+                type="checkbox"
+                aria-label="全选筛选结果"
+                checked={all}
+                ref={(el) => {
+                  if (el) el.indeterminate = !all && available.some(marked)
+                }}
+                disabled={!available.length}
+                onChange={(e) => mark(available, e.target.checked)}
+              />
+              全选筛选结果（{available.length}）
+            </label>
+            <small aria-live="polite">
+              {selected.length
+                ? '已选 ' + selected.length + ' 项'
+                : available.length < projects.length
+                  ? '跳过有任务进行中的项目'
+                  : '可跨页选择'}
+              {hidden.size > 0 && <span> · 含筛选范围外 {hidden.size} 项</span>}
+            </small>
+            {selected.length > 0 && (
+              <div className="row">
+                <button className="link" onClick={() => select(new Set())}>
+                  清空选择
+                </button>
+                <button className="remove-selected" onClick={removeSelected}>
+                  <Trash2 />
+                  删除所选（{selected.length}）
+                </button>
+              </div>
+            )}
+          </div>
           <div className="project-list scroll" ref={list}>
             {!rows.length && (
               <Empty>
@@ -183,7 +288,24 @@ export function Projects() {
               </Empty>
             )}
             {rows.map((v) => (
-              <article key={v.id} className={'project-item' + (v.id === p?.id ? ' selected' : '')}>
+              <article
+                key={v.id}
+                className={
+                  'project-item' + (v.id === p?.id ? ' selected' : '') + (marked(v) ? ' marked' : '')
+                }
+              >
+                <label
+                  className="project-check"
+                  title={v.pendingCount ? '项目有任务进行中' : '选择 ' + v.title}
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={'选择 ' + v.title}
+                    checked={marked(v)}
+                    disabled={!!v.pendingCount && !marked(v)}
+                    onChange={(e) => mark([v], e.target.checked)}
+                  />
+                </label>
                 <div className="project-summary">
                   <div className="row left">
                     <strong title={v.title} className="ell">
@@ -212,7 +334,7 @@ export function Projects() {
                     className="icon"
                     data-hint="重命名项目"
                     aria-label={'重命名 ' + v.title}
-                    onClick={() => editing({ item: v, remove: false })}
+                    onClick={() => editing(v)}
                   >
                     <Pencil />
                   </button>
@@ -220,7 +342,7 @@ export function Projects() {
                     className="icon remove-project"
                     data-hint="删除项目"
                     aria-label={'删除 ' + v.title}
-                    onClick={() => editing({ item: v, remove: true })}
+                    onClick={() => confirm({ items: [v], hidden: new Set() })}
                   >
                     <Trash2 />
                   </button>
@@ -238,7 +360,8 @@ export function Projects() {
           {pager}
         </div>
       </Modal>
-      {edit && <EditProject {...edit} close={() => editing(undefined)} />}
+      {edit && <RenameProject item={edit} close={() => editing(undefined)} />}
+      {removal && <ConfirmDelete {...removal} close={() => confirm(undefined)} />}
     </>
   )
 }

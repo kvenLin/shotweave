@@ -1,0 +1,146 @@
+button.link.take-open {
+  color: var(--green);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.inspect .take-tools {
+  gap: 6px;
+}
+.take-thumb {
+  position: relative;
+}
+.versions .take-thumb button.take-trash {
+  position: absolute;
+  width: 23px;
+  height: 23px;
+  top: 3px;
+  left: 3px;
+  color: white;
+  background-color: #080a10db;
+  border: 1px solid #ffffff2c;
+  opacity: 0;
+}
+.take-thumb:hover button.take-trash,
+.versions .take-thumb:focus-within button.take-trash {
+  opacity: 1;
+}
+.versions .take-thumb button.take-trash svg {
+  position: static;
+  color: inherit;
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.8;
+}
+.versions .take-thumb button.take-trash:hover,
+button.icon.take-delete:hover {
+  color: #ffac99;
+  background: #57261f;
+}
+.shade .dialog.wide:has(.take-manager) {
+  width: min(94vw, 960px);
+}
+.take-manager {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.take-columns {
+  display: grid;
+  grid-template-columns: 1.18fr 1fr;
+  gap: 18px;
+}
+.take-preview,
+.take-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.take-preview video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/10;
+  max-height: 43vh;
+  background: #08090b;
+  border-radius: var(--round);
+  margin-bottom: 4px;
+}
+.take-list {
+  max-height: min(53vh, 520px);
+  padding-right: 2px;
+}
+.take-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 5px 6px 12px;
+  background: #131419;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.take-row input {
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.take-row.marked {
+  border-color: #35725e;
+  background: #182722;
+}
+.take-row .take-play {
+  flex: 1;
+  gap: 10px;
+  padding: 4px;
+  text-align: left;
+  background: transparent;
+}
+.take-play img {
+  width: clamp(60px, 7vw, 86px);
+  height: 54px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.take-play[aria-pressed='true'] img,
+.take-play:hover img {
+  outline: 2px solid var(--mint);
+}
+.take-info {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+.take-info .badge {
+  margin-left: 4px;
+}
+.take-manager button.red:disabled {
+  opacity: 0.65;
+}
+.take-confirm {
+  display: grid;
+  max-height: 30vh;
+  gap: 8px;
+}
+.take-confirm > div {
+  min-width: 0;
+  background: #14161b;
+  border-radius: 8px;
+  padding: 10px;
+}
+@media (max-width: 760px) {
+  .take-columns {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .take-preview video {
+    max-height: 25vh;
+  }
+  .take-list {
+    max-height: 28vh;
+  }
+  .take-confirm > div {
+    flex-wrap: wrap;
+  }
+}

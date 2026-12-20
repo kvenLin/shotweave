@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Columns2, Play, Pause, StepBack, StepForward } from 'lucide-react'
+import { Columns2, Play, Pause, StepBack, StepForward, Trash2 } from 'lucide-react'
 import { asset, type Asset } from '../studio/types'
 import { upscalers } from '../studio/quality'
 import { samplingLabel } from '../studio/video'
-import { media, pad, useStudio } from './ui'
+import { media, useStudio } from './ui'
+import { takeLabel, useTakeRemoval } from './TakeManager'
 import { Overlay } from './Overlay'
 
 function parameters(a: Asset) {
@@ -37,6 +38,7 @@ export function Compare({ pause }: { pause: () => void }) {
   const video = useRef<(HTMLVideoElement | null)[]>([])
   const items = s.takes.map((id) => asset(p, id)).filter((a): a is Asset => !!a && !a.archived)
   const pairItems = pair.map((id) => items.find((a) => a.id === id))
+  const remove = useTakeRemoval(() => reset([]))
   const last = Math.max(0, Math.round(24 * Math.min(...pairItems.map((a) => a?.duration ?? 0))) - 1)
   function stop() {
     video.current.forEach((v) => v?.pause())
@@ -136,7 +138,8 @@ export function Compare({ pause }: { pause: () => void }) {
                         >
                           {items.map((t) => (
                             <option key={t.id} value={t.id} disabled={pair[1 - i] === t.id}>
-                              V{pad(s.takes.length - s.takes.indexOf(t.id))}
+                              {takeLabel(s, t.id)}
+                              {t.id === s.take ? ' · 当前选片' : ''}
                               {t.generation && ' · ' + samplingLabel(t.generation)}
                               {' · '}
                               {t.name}
@@ -147,6 +150,19 @@ export function Compare({ pause }: { pause: () => void }) {
                       <button className={sound === i ? 'on' : ''} onClick={() => hear(sound === i ? -1 : i)}>
                         {sound === i ? '正在听 ' + label : '听 ' + label}
                       </button>
+                      {!blind && (
+                        <button
+                          className="icon take-delete"
+                          aria-label={'删除 ' + label + ' 片'}
+                          data-hint={'删除 ' + takeLabel(s, a!.id)}
+                          onClick={() => {
+                            stop()
+                            remove.request([a!.id])
+                          }}
+                        >
+                          <Trash2 />
+                        </button>
+                      )}
                     </div>
                     <video
                       key={a!.id}
@@ -232,6 +248,7 @@ export function Compare({ pause }: { pause: () => void }) {
           </div>
         </Overlay>
       )}
+      {remove.confirm}
     </>
   )
 }

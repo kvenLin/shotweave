@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createRequire } from 'node:module'
+import { build } from 'esbuild'
+
+// Exercise actual action contracts and queue assembly without a server or inference.
+export async function actionFixture(t, saved = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'shotweave-action-'))
+  t.after(() => {
+    assert.equal(path.dirname(home), path.resolve(os.tmpdir()))
+    assert(path.basename(home).startsWith('shotweave-action-'))
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 })
+  })
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ ...saved, paused: true }))
+  const outfile = path.join(home, 'fixture.cjs')
+  for (const script of ['enhance.py', 'repair.py', 'pose.py'])
+    fs.copyFileSync(path.join('studio', script), path.join(home, script))
+  await build({
+    stdin: {
+      contents: `
+        export {invoke} from './studio/actions'
+        export {cfg, switchData, findProject, dirOf, commit, jobs, audit, home, reserveData, save} from './studio/base'
+        export {takeNumber} from './studio/types'
+        export {projectSummaries} from './studio/project-manager'
+        export {addMedia, choose} from './studio/queue'
+        export {defaultQuality} from './studio/video'
+        export {shotLook} from './studio/prompts'
+      `,
+      resolveDir: process.cwd(),
+    },
+    platform: 'node',
+    format: 'cjs',
+    bundle: true,
+    loader: { '.md': 'text' },
+    outfile,
+    define: { 'process.env.SHOTWEAVE_HOME': JSON.stringify(home) },
+  })
+  const api = createRequire(import.meta.url)(outfile)
+  api.switchData()
+  return api
+}

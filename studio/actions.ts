@@ -4,8 +4,9 @@ import { spawn } from 'node:child_process'
 import { z } from 'zod'
 import { assessmentPlan, filmAssessment, pendingAssessment } from './assessment-requests'
 import { linkedQueue } from './linked-queue'
+import { deleteTakes } from './take-removal'
 import {
-  deleteProject,
+  deleteProjects,
   projectHistory,
   projectSummaries,
   renameProject,
@@ -393,12 +394,16 @@ export async function invoke(
   const a: any = parsed.data
   if (agent && tool) auth(tool.scope)
   switch (name) {
+    case 'delete_takes':
+      return deleteTakes(a)
     case 'project_history':
       return projectHistory(a.project)
     case 'rename_project':
       return renameProject(a)
     case 'delete_project':
-      return deleteProject(a)
+      return deleteProjects([a], a.deleteExports)
+    case 'delete_projects':
+      return deleteProjects(a.projects, a.deleteExports)
     case 'list_films': {
       const list = a.project ? [findProject(a.project)] : summaries(agent).map((x) => findProject(x.id))
       if (agent) list.forEach((p) => auth('read', p))

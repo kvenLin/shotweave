@@ -112,7 +112,7 @@ export function projectHistory(pid?: string): ProjectHistory {
 }
 
 type Selection = { project: string; revision: number; storage: string }
-function checkedSelection(a: Selection) {
+export function checkedSelection(a: Selection) {
   const p = findProject(a.project)
   checkDataRoot()
   guard(a.storage === storage && p.rev === a.revision, '项目或工作目录已更新，请重新核对')
@@ -141,29 +141,38 @@ export function renameProject(a: Selection & { title: string }) {
   return { revision: next.rev }
 }
 
-// Compare real paths. Do not trust an absolute export path stored in project.json.
-function contains(dir: string, file: string) {
-  const rel = path.relative(dir, file)
-  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)
-}
-function managedFiles(p: Project, deleteExports: boolean) {
-  const folders = [dirOf(p.id)]
-  const cache = path.join(cfg.cache, 'jobs')
-  if (fs.existsSync(cache)) {
-    guard(fs.lstatSync(cache).isDirectory(), '任务缓存目录已重定向，无法安全清理')
-    const shared = new Set(jobs.filter((j) => j.project !== p.id).map((j) => j.id))
-    for (const j of jobs) {
-      if (j.project !== p.id || shared.has(j.id) || !/^[0-9a-f-]{36}$/i.test(j.id)) continue
-      const folder = path.join(cache, j.id)
-      if (!fs.existsSync(folder)) continue
-      guard(
-        fs.lstatSync(folder).isDirectory() && path.dirname(directoryKey(folder)) === directoryKey(cache),
-        '任务缓存路径异常，无法安全清理',
-      )
-      folders.push(folder)
-    }
+// Walk parents once per real path, rather than comparing every pair of job directories.
+function inside(roots: Set<string>, file: string) {
+  while (!roots.has(file)) {
+    const parent = path.dirname(file)
+    if (parent === file) return false
+    file = parent
   }
-  const other = [...projects.values(), shelf].filter((v) => v.id !== p.id)
+  return true
+}
+function jobDirectories(selected: Job[]) {
+  const cache = path.join(cfg.cache, 'jobs')
+  if (!selected.length || !fs.existsSync(cache)) return []
+  guard(fs.lstatSync(cache).isDirectory(), '任务缓存目录已重定向，无法安全清理')
+  const base = directoryKey(cache)
+  const batch = new Set(selected)
+  const shared = new Set(jobs.filter((j) => !batch.has(j)).map((j) => j.id.toLowerCase()))
+  const folders = new Set<string>()
+  for (const j of selected) {
+    guard(!pending(j), '任务进行中，无法清理缓存')
+    if (!/^[0-9a-f-]{36}$/i.test(j.id) || shared.has(j.id.toLowerCase())) continue
+    const folder = path.join(cache, j.id)
+    if (!fs.existsSync(folder)) continue
+    guard(
+      fs.lstatSync(folder).isDirectory() && path.dirname(directoryKey(folder)) === base,
+      '任务缓存路径异常，无法安全清理',
+    )
+    folders.add(folder)
+  }
+  return [...folders]
+}
+function checkRoots(folders: string[], ids: Set<string>) {
+  const other = [...projects.values(), shelf].filter((v) => !ids.has(v.id))
   const retained = new Set(
     other
       .flatMap((v) => v.exports.map((f) => f.path))
@@ -183,77 +192,73 @@ function managedFiles(p: Project, deleteExports: boolean) {
   ]
     .filter((v) => v && fs.existsSync(v))
     .map(directoryKey)
-  const roots = folders.map(directoryKey)
-  for (const root of roots) {
-    guard(
-      ![...protectedPaths, ...retained].some((v) => contains(root, v)) &&
-        !roots.some((v) => root !== v && contains(root, v)),
-      '项目或缓存目录与其他工作目录或作品重叠，已停止删除',
-    )
-  }
+  const roots = new Set(folders.map(directoryKey))
+  guard(
+    roots.size === folders.length &&
+      ![...protectedPaths, ...retained].some((v) => inside(roots, v)) &&
+      ![...roots].some((v) => inside(roots, path.dirname(v))),
+    '项目或缓存目录与其他工作目录或作品重叠，已停止删除',
+  )
+  return { roots, retained }
+}
+export function checkedJobCaches(selected: Job[]) {
+  const folders = jobDirectories(selected)
+  if (folders.length) checkRoots(folders, new Set())
+  return folders
+}
+function managedFiles(selected: Project[], ids: Set<string>, deleteExports: boolean) {
+  const targets = [
+    ...selected.map((p) => dirOf(p.id)),
+    ...jobDirectories(jobs.filter((j) => ids.has(j.project))),
+  ]
+  const { roots, retained } = checkRoots(targets, ids)
+  // A shared movie may appear in several selected projects. Delete it only once,
+  // and only if no project outside the selection still uses it.
+  const exports = new Set<string>()
   const films = new Map<string, string>()
-  for (const f of p.exports) {
-    if (!fs.existsSync(f.path)) continue
-    const real = directoryKey(f.path)
-    guard(!roots.some((root) => contains(root, real)), '独立作品位于待删目录内，请先将作品移出')
-    if (!deleteExports || retained.has(real)) continue
-    try {
-      const file = filmFile(p, f.id)
-      if (
-        file === f.path &&
-        path.dirname(real) === directoryKey(cfg.exports) &&
-        fs.lstatSync(file).nlink === 1 &&
-        (f.imported
-          ? f.name.endsWith('-import-' + f.id.slice(0, 8) + '.mp4')
-          : /-(1080P|720P)-[0-9a-f]{8}\.mp4$/i.test(f.name))
-      )
-        films.set(real, file)
-    } catch {
-      // Legacy, missing and untrusted paths stay on disk.
+  for (const p of selected) {
+    const linked = path.join(home, 'linked-queue-' + p.id + '.json')
+    if (fs.existsSync(linked) && fs.lstatSync(linked).isFile()) targets.push(linked)
+    for (const f of p.exports) {
+      if (!fs.existsSync(f.path)) {
+        exports.add(f.path)
+        continue
+      }
+      const real = directoryKey(f.path)
+      exports.add(real)
+      guard(!inside(roots, real), '独立作品位于待删目录内，请先将作品移出')
+      if (!deleteExports || retained.has(real)) continue
+      try {
+        const file = filmFile(p, f.id)
+        if (
+          file === f.path &&
+          path.dirname(real) === directoryKey(cfg.exports) &&
+          fs.lstatSync(file).nlink === 1 &&
+          (f.imported
+            ? f.name.endsWith('-import-' + f.id.slice(0, 8) + '.mp4')
+            : /-(1080P|720P)-[0-9a-f]{8}\.mp4$/i.test(f.name))
+        )
+          films.set(real, file)
+      } catch {
+        // Legacy, missing and untrusted paths stay on disk.
+      }
     }
   }
-  const linked = path.join(home, 'linked-queue-' + p.id + '.json')
-  const targets = [...new Set(folders), ...films.values()]
-  if (fs.existsSync(linked) && fs.lstatSync(linked).isFile()) targets.push(linked)
-  return { targets, films }
+  return {
+    targets: [...targets, ...films.values()],
+    deletedExports: films.size,
+    keptExports: exports.size - films.size,
+  }
 }
 
-export function deleteProject(a: Selection & { confirmTitle: string; deleteExports: boolean }) {
-  const p = checkedSelection(a)
-  guard(p.title === a.confirmTitle, '请输入完整的项目名称')
-  const linked = linkedQueue(home, p.id)
-  guard(
-    !jobs.some((j) => j.project === p.id && pending(j)) &&
-      !p.imageTasks?.some(claimed) &&
-      !(linked && !linked.stale && linked.jobs.some((j) => j.state === 'running' || j.state === 'queued')),
-    '项目仍有任务进行中，请先等待完成或取消任务',
-  )
-  const { targets, films } = managedFiles(p, a.deleteExports)
-  const active =
-    prefs.active !== p.id
-      ? prefs.active
-      : [...projects.values()]
-          .filter((v) => v.id !== p.id)
-          .sort((x, y) => y.updated.localeCompare(x.updated))[0]?.id || ''
-  const keptJobs = jobs.filter((j) => j.project !== p.id)
-  const keptAudit = audit.filter((e) => e.project !== p.id)
-  keptAudit.unshift({
-    actor: 'human',
-    action: '删除项目',
-    detail: '已清理项目和关联记录',
-    project: '',
-    at: now(),
-  })
-
-  // Stage on each target's own volume. A locked file or failed index write
-  // must leave the project available instead of partially removing its media.
+// Targets must be validated by the caller. Stage on each target's own volume
+// before changing any index. Register an undo after each successful write.
+export function stageRemoval(
+  targets: string[],
+  write: (undo: (restore: () => void) => void) => void,
+): string[] {
   const undo: (() => void)[] = []
   const staged: string[] = []
-  const index = (name: string, before: unknown, after: unknown) => {
-    const file = path.join(home, name)
-    save(file, after)
-    undo.push(() => save(file, before))
-  }
   try {
     for (const src of targets) {
       const tmp = path.join(path.dirname(src), '.deleting-' + id())
@@ -261,9 +266,7 @@ export function deleteProject(a: Selection & { confirmTitle: string; deleteExpor
       staged.push(tmp)
       undo.push(() => fs.renameSync(tmp, src))
     }
-    index('jobs.json', jobs, keptJobs)
-    index('activity.json', audit, keptAudit)
-    if (active !== prefs.active) index('active.json', prefs.active, active)
+    write((restore) => undo.push(restore))
   } catch (error) {
     const errors = []
     for (const restore of undo.reverse()) {
@@ -273,15 +276,9 @@ export function deleteProject(a: Selection & { confirmTitle: string; deleteExpor
         errors.push(String(rollback))
       }
     }
-    if (errors.length) throw Error('项目清理中断，请检查未还原的目录或索引 ' + errors.join('、'))
-    throw Error('项目未删除，请检查文件占用和目录权限。' + String(error))
+    if (errors.length) throw Error('清理中断，请检查未还原的文件、目录或索引 ' + errors.join('、'))
+    throw Error('未删除，请检查文件占用和目录权限。' + String(error))
   }
-  projects.delete(p.id)
-  prefs.active = active
-  jobs.length = audit.length = 0
-  for (const j of keptJobs) jobs.push(j)
-  for (const e of keptAudit) audit.push(e)
-  listeners.forEach((send) => send())
   const cleanupPending: string[] = []
   for (const tmp of staged) {
     try {
@@ -290,5 +287,53 @@ export function deleteProject(a: Selection & { confirmTitle: string; deleteExpor
       cleanupPending.push(tmp)
     }
   }
-  return { active, deletedExports: films.size, keptExports: p.exports.length - films.size, cleanupPending }
+  return cleanupPending
+}
+
+export function deleteProjects(selection: Selection[], deleteExports: boolean) {
+  const ids = new Set(selection.map((v) => v.project))
+  guard(ids.size > 0 && ids.size === selection.length, '请选择项目，不要重复选择同一个项目')
+  const selected = selection.map(checkedSelection)
+  const busy = new Set(jobs.filter(pending).map((j) => j.project))
+  for (const p of selected) {
+    const linked = linkedQueue(home, p.id)
+    guard(
+      !busy.has(p.id) &&
+        !p.imageTasks?.some(claimed) &&
+        !(linked && !linked.stale && linked.jobs.some((j) => j.state === 'running' || j.state === 'queued')),
+      '「' + p.title + '」仍有任务进行中，请先等待完成或取消任务',
+    )
+  }
+  const { targets, deletedExports, keptExports } = managedFiles(selected, ids, deleteExports)
+  const active = !ids.has(prefs.active)
+    ? prefs.active
+    : [...projects.values()]
+        .filter((v) => !ids.has(v.id))
+        .sort((x, y) => y.updated.localeCompare(x.updated))[0]?.id || ''
+  const keptJobs = jobs.filter((j) => !ids.has(j.project))
+  const keptAudit = audit.filter((e) => !ids.has(e.project))
+  keptAudit.unshift({
+    actor: 'human',
+    action: '删除项目',
+    detail: '已清理 ' + ids.size + ' 个项目和关联记录',
+    project: '',
+    at: now(),
+  })
+  const cleanupPending = stageRemoval(targets, (undo) => {
+    const index = (name: string, before: unknown, after: unknown) => {
+      const file = path.join(home, name)
+      save(file, after)
+      undo(() => save(file, before))
+    }
+    index('jobs.json', jobs, keptJobs)
+    index('activity.json', audit, keptAudit)
+    if (active !== prefs.active) index('active.json', prefs.active, active)
+  })
+  for (const pid of ids) projects.delete(pid)
+  prefs.active = active
+  jobs.length = audit.length = 0
+  for (const j of keptJobs) jobs.push(j)
+  for (const e of keptAudit) audit.push(e)
+  listeners.forEach((send) => send())
+  return { active, deletedExports, keptExports, cleanupPending }
 }
