@@ -741,6 +741,46 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     },
   )
   await t.test(
+    'Performance and continuity guides are independent, read-only and preserve shot timing',
+    async () => {
+      const dialogue = '姐姐：这张票你还留着，你是想跟我一起去吗？'
+      const goals = [5, 6.25, 7, 8]
+      const { project, shots } = await ai('create_project', {
+        title: '同句试演',
+        shots: goals.map((seconds, i) => ({
+          title: ['打趣', '惊疑', '犹豫', '失望'][i],
+          seconds,
+          dialogue,
+          tuning: { timing: 'cover' },
+        })),
+      })
+      const plain = await ai('get_direction', { project })
+      assert.equal(plain.performance, undefined)
+      assert.equal(plain.continuity, undefined)
+      const full = await ai('get_direction', { project, performance: true, continuity: true })
+      assert.deepEqual(full.shots, plain.shots)
+      assert.deepEqual(
+        full.shots.map((s) => s.timing.requestedSeconds),
+        goals,
+      )
+      assert.deepEqual(
+        full.shots.map((s) => s.timing.frames),
+        [124, 158, 175, 192],
+      )
+      for (const name of ['performance', 'continuity']) {
+        const file = 'skills/shotweave-director/references/' + name + '.md'
+        assert.equal(full[name].trim(), fs.readFileSync(file, 'utf8').trim())
+      }
+      const one = await ai('get_direction', { project, shot: shots[2], performance: true })
+      assert.deepEqual(one.shots, [plain.shots[2]])
+      assert.equal(one.performance, full.performance)
+      assert.equal(one.continuity, undefined)
+      const current = await ai('get_project', { project })
+      assert.equal(current.rev, plain.revision)
+      assert(current.shots.every((s) => s.dialogue === dialogue && !s.takes.length))
+    },
+  )
+  await t.test(
     'Per-take observations never approve or recut. Switching takes restores each cut and gain',
     async (t) => {
       const { spawnSync } = await import('node:child_process')

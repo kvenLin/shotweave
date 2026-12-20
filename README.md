@@ -4,6 +4,12 @@
 
 [下载 Windows 便携版](https://github.com/kvenLin/shotweave/releases/latest/download/ShotWeave-Windows-x64.zip) · [接入 Codex](#安装-codex-插件) · [导演手册](skills/shotweave-director/SKILL.md)
 
+## 0.18.0 · 按情绪拆镜和安排对白
+
+让导演按每镜的实际念法、犹豫和反应分别定时。可以试着说“同一句话拍成打趣、动怒和失望三种念法，分别给我转折词、面部动作和时长，先看分镜”。有固定总长或一镜到底要求时直接写明。
+
+[情绪表演与拆镜](skills/shotweave-director/references/performance.md)给出七种短问句演法、同一句话的两种节奏和一场 15 秒戏的分镜。示例秒数按新台词重算。打开 `get_direction` 的 `performance` 选项可读取同版指南，也可同时传 `continuity=true` 查接戏。时长由导演按剧本安排，读取指南不会改动项目或触发生成。
+
 ## 0.17.0 · 批量清理项目和分镜视频版本
 
 - **清理项目**　在「项目管理」里单独删除，或跨页勾选多个项目。也可以搜索后点「全选筛选结果」。更改筛选条件会保留已选项。点删除后核对弹窗里的项目和范围，再点一次确认即可，无需输入项目名。

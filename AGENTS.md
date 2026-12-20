@@ -1,6 +1,6 @@
 # 镜织
 
-短片创作、评片与补拍同时使用[短片导演手册](skills/shotweave-director/SKILL.md)。通过 MCP 调用 get_direction 也能拿到同版手册。
+短片创作、评片与补拍同时使用[短片导演手册](skills/shotweave-director/SKILL.md)。情绪戏按[表演与拆镜指南](skills/shotweave-director/references/performance.md)逐镜安排念法、动作和时长。通过 MCP 调用 get_direction 也能拿到同版手册，传 performance=true 附带情绪指南。
 
 协作制作短片时先读 [镜织操作指南](skills/shotweave/SKILL.md)。已接入的 MCP 名为 shotweave。默认用 open_studio 打开界面。剧本、素材、生成结果与人工意见以工作台中的最新版本为准。
 

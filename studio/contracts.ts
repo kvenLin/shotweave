@@ -326,8 +326,13 @@ export const tools = {
   get_project: tool('read', '读取剧本、镜头、资产 ID、人工意见和导出阻碍。', z.object(pid)),
   get_direction: tool(
     'read',
-    '对照导演手册，读实际剪点、接戏参考、实发音色和候选观察。续拍、修剪和补声时传 continuity 读取接戏指南。',
-    z.object({ ...pid, shot: key.optional(), continuity: z.boolean().optional() }),
+    '读导演手册、实际剪点、试读估算、实发音色和候选观察。按情绪拆镜、调念法与表情时传 performance=true，接戏时传 continuity=true。两份指南可一起读取。',
+    z.object({
+      ...pid,
+      shot: key.optional(),
+      continuity: z.boolean().optional(),
+      performance: z.boolean().optional(),
+    }),
   ),
   record_take_review: tool(
     'write',

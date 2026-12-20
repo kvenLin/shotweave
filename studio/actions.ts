@@ -44,6 +44,7 @@ import { effectiveShot, takePrompt } from './continuity'
 import { direction } from './director'
 import directorGuide from '../skills/shotweave-director/SKILL.md'
 import continuityGuide from '../skills/shotweave-director/references/continuity.md'
+import performanceGuide from '../skills/shotweave-director/references/performance.md'
 import {
   bindingOf,
   ordered,
@@ -662,6 +663,7 @@ export async function invoke(
       revision: current.rev,
       manual: directorGuide,
       continuity: a.continuity ? continuityGuide : undefined,
+      performance: a.performance ? performanceGuide : undefined,
       casting: casting(current, a.shot ? shots[0] : undefined),
       shots: shots.map((s) => direction(current, s)),
     }

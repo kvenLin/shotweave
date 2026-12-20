@@ -68,7 +68,7 @@ export function direction(p: Project, s: Shot) {
         (s.motion.end - s.motion.start) +
         ' 帧核对节奏，检查每人的出招和反应。',
     )
-  if (s.seconds >= 7)
+  if (s.seconds > 15 || (s.seconds >= 7 && !plan.beats.length))
     advice.push(
       '长镜头先 inspect_prompt 传 continuity.mode=long，按预估窗口安排动作阶段。保持同机位、人物与运动方向，后段承接已完成的动作。',
     )
@@ -87,7 +87,8 @@ export function direction(p: Project, s: Shot) {
     if (!v.sent) advice.push(v.role + ' 没有随镜头发送音色，先试听单人参考。')
     else if (v.confirmed && v.sent !== v.confirmed) advice.push(v.role + ' 单镜覆盖了已确认音色，请核对。')
   }
-  if (plan.spare > 1.5) advice.push('对白后余量较长，安排有动机的反应或缩短剪辑，避免等台词。')
+  if (plan.spare > 1.5)
+    advice.push('比普通试读多出时间。核对犹豫发生在哪个字，给转折和收势留时间，避免把余量全留在两句之间。')
   if (plan.spare < -0.35) advice.push('对白偏密，试读后考虑留长或拆镜。')
   if (voices.length > 1) advice.push('双人同框时先交代左右位置，核对听者没有抢话，动作发生在触发它的词之后。')
   const takes = s.takes.map((id) => ({

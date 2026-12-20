@@ -167,6 +167,12 @@ try {
   const direction = await call('get_direction', { project })
   assert.equal(direction.shots[0].title, '递信')
   assert.equal(direction.manual.trim(), fs.readFileSync('skills/shotweave-director/SKILL.md', 'utf8').trim())
+  const guide = 'skills/shotweave-director/references/performance.md'
+  const installedGuide = fs.readFileSync(path.join(result.installedPath, guide), 'utf8')
+  assert.equal(installedGuide.trim(), fs.readFileSync(guide, 'utf8').trim())
+  const acting = await call('get_direction', { project, shot, performance: true })
+  assert.equal(acting.performance.trim(), installedGuide.trim())
+  assert.equal(acting.revision, direction.revision)
   const p = await call('get_project', { project })
   assert(p.blockers.length && !p.exports.length)
   assert.equal(p.casting.globalAvailable, false)

@@ -111,7 +111,7 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 
 1. 用 `open_studio` 打开可见界面，需要后台调用时传 `show: false`。先看 `list_projects`。读取用户指定的项目，遵守当前范围和权限。遇到被拒绝的动作，说明需在哪个面板授权。只用工作台对外的 MCP 工具。
 2. 若用户要求准备环境，先用 `inspect_environment` 核对 NVIDIA 显存、驱动、FFmpeg 和独立引擎版本。用 `setup_plan` 告知增量空间。用户要求安装、工作台已开启安装权限时，用 `install_profile` 和 `confirm: true` 装指定版本。优先复用已有文件。仅做图片准备时只需 ffmpeg，视频按实际模式和精度选方案，例如 NVFP4 人物多参考用 ref_nv。检查 `list_jobs` 完成状态，再复检环境。不要自动更新驱动。
-3. 创作时先看 `get_project` 和 `pending_work`。只给一句想法时，由你担任编剧、导演，明确人物目标、阻力和结尾的可见变化。每镜 3 至 8 秒，只推进一个动作。交代机位、人物左右、视线、光源和上镜结束姿态。用 `create_project` 的 shots 写入完整方案，已有项目用 `edit_project`、`add_shot`、`edit_shot`。传 revision 防止覆盖人工修改。保留原素材。
+3. 创作时先看 `get_project` 和 `pending_work`。只给一句想法时，由你担任编剧、导演，明确人物目标、阻力和结尾的可见变化。普通短镜可从 3 至 8 秒试排。情绪戏先读[情绪表演与拆镜](../shotweave-director/references/performance.md)，也可给 `get_direction` 传 `performance=true`。按实际念法、触发点和反应逐镜定 `seconds`，保留指定片长与连续镜头要求。交代机位、人物左右、视线、光源和上镜结束姿态。用 `create_project` 的 shots 写入完整方案，已有项目用 `edit_project`、`add_shot`、`edit_shot`。传 revision 防止覆盖人工修改。保留原素材。
 4. `description` 写中文，`english` 忠实翻译场景和动作顺序，不要翻译中文台词。每行一句“角色名：台词”。全片稳定的发型、五官、妆造、肤色用英文写在 look。每镜写清时段与光线。让听者在有动机的词句处反应，避免抢话。手写 prompt 会覆盖自动视频提示词。修改画面时同步核对原文。
 5. 把获准的参考图、音色片段、既有视频或配乐放进项目 inbox，用 `attach_media` 登记文件名。多参考选 reference，首尾帧选 frames，纯文字选 text。新人物镜头用 `binding.extras` 依次放定妆、神态、场景。双人六图按 `roles` 顺序各放定妆与神态，最后放站位道具、环境光。按首次说话顺序用 `binding.voices` 逐人指定角色和音色。不要为了排序调换演员左右位置。特殊图片、接戏和旧版 refs 按原绑定，使用 `inspect_prompt` 复核实际顺序与警告。原声随 H3 生成，配乐留到剪辑。
 6. `generate_shot` 的 kind 选 video 或 enhance。人物试拍优先缩短片段并保留目标尺寸，需要低清草稿时再选 draft。按预览的 quality 和原文提交，`list_jobs` 成功且 `get_project` 有真实资产后再报告。看退回意见，按需重拍，保留原有选片。用 `inspect_frame` 传入原片秒数，分别查看入点、动作前后和末帧。检查暗瞳、皮肤细节、角色视线、遮挡、语速、口型以及动作先后。必要时轻量 x2plus，再比较原片。

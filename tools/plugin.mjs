@@ -29,6 +29,7 @@ for (const f of [
   'shotweave/SKILL.md',
   'shotweave-director/SKILL.md',
   'shotweave-director/references/continuity.md',
+  'shotweave-director/references/performance.md',
   'shotweave-director/agents/openai.yaml',
 ]) {
   pairs.push(['skills/' + f, 'skills/' + f])
