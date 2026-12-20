@@ -1,5 +1,5 @@
 import { asset, cutInfo, cutReferences, type Project, type Shot, type Target } from './types'
-import { compose } from './prompts'
+import { compose, shotLook } from './prompts'
 import { motionLinked } from './motion'
 import { actionAdvice } from './action-timing'
 import { grids } from './continuity'
@@ -21,7 +21,7 @@ export function stillPlan(p: Project, s: Shot, target: Target = 'reference') {
   }[target]
   const prompt = [
     p.ratio + ' · ' + s.style + ' · ' + purpose,
-    p.look,
+    shotLook(p.look),
     s.description || s.english,
     s.notes,
     ...cast.map(
@@ -104,7 +104,7 @@ export function assess(p: Project, s: Shot) {
   if (!action.trim()) issues.push('补充人物位置、动作和机位，便于判断首尾姿态。')
   if (s.mode === 'text' && s.refs.length) errors.push('纯文本模式不能提交素材，请切换生成模式。')
   if (s.mode === 'reference' && !s.refs.length && !s.tuning?.pins?.length)
-    errors.push('多参考模式至少需要一份素材。')
+    errors.push('多参考模式至少需要一份素材。请在素材准备里套用定妆或添加参考，也可手动选择纯文字。')
   if (
     s.mode === 'frames' &&
     (!b.first || s.refs.length > 2 || s.refs.some((id) => asset(p, id)?.kind !== 'image'))

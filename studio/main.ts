@@ -31,6 +31,7 @@ import {
   reserveData,
 } from './base'
 import { invoke, state, importMedia, returnPicture } from './actions'
+import { holdProject } from './project-manager'
 import { collection } from './base'
 import { imageInstructions } from './images'
 import { tools } from './contracts'
@@ -173,12 +174,14 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
       '文件过大',
     )
     const tmp = path.join(ensure(path.join(cfg.cache, 'uploads')), id() + ext)
+    const release = holdProject(p.id)
     try {
       await pipeline(req, fs.createWriteStream(tmp, { flags: 'wx' }))
       if (q.has('task')) return json(res, await returnPicture(p, q.get('task')!, {}, tmp))
       if (q.has('film')) return json(res, await importFilm(p, tmp, name))
       return json(res, await importMedia(p, tmp, name, shot))
     } finally {
+      release()
       if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
     }
   }
@@ -194,7 +197,16 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
   }
   const { name, args, client } = JSON.parse(Buffer.concat(chunks).toString())
   guard(typeof name === 'string', '操作名称无效')
-  json(res, await invoke(ai ? 'agent' : 'human', name, args, client))
+  const release =
+    typeof args?.project === 'string' &&
+    !['delete_project', 'rename_project', 'list_image_tasks'].includes(name)
+      ? holdProject(args.project)
+      : undefined
+  try {
+    json(res, await invoke(ai ? 'agent' : 'human', name, args, client))
+  } finally {
+    release?.()
+  }
 }
 async function serve() {
   guard(await lease(home, 'service'), '这个镜织工作区已有服务')
@@ -254,6 +266,7 @@ async function mcp() {
       instructions:
         '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
+        ' 新人物表演镜头优先多参考、Pika 六步单采、quality=large。沿用用户指定精度、预算和已有镜头设置。分别指定造型、神态、场景参考，单镜保持光线一致，写清动作起因、视线落点和收势。' +
         ' 拍前按模式检查三段或六段提示词与实际帧数。用 edit_shot 合并原 tuning 设置采样、对白留量、落点与骨架。单采 split=single，双采先查 selflift，Turbo 用 7+1 或 6+2，Pika 用 5+1 或 4+2。quality 指最终尺寸。按同种子逐档对照，指定多候选才传 seeds，保留现有选片。' +
         ' 有原片的动作镜头用 analyze_motion 看切点和造型，prepare_motion 逐镜绑定，生成后用 inspect_motion 看接触前后和远人。单人局部错位用 inspect_pose 看骨架和遮罩，有拍摄授权时以相同 pose 和 quality 预览原文再入队，复核后记录意见。' +
         ' 默认独立引擎由镜织安装和升级，无需外部桌面程序或服务。核对 inspect_environment 的 runtime 和预算，安装前须单独确认，保留模型目录。所有视频（包括多参考 NVFP4）与超分用 generate_shot 入队，禁止用外部 CLI 或 Tela 绕过队列。list_jobs 跟踪，open_studio(page=queue) 查看进度。回复意见用 respond_to_note。不得自行审核。\n' +

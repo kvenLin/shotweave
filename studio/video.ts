@@ -1,4 +1,4 @@
-import type { Config, Shot } from './types'
+import { asset, type Config, type Project, type Shot } from './types'
 import type { ContinuityPlan, Seam } from './continuity'
 
 // Persist the precision separately from the family. "fl" is the original INT4 setting.
@@ -30,6 +30,22 @@ const sizes: Record<string, string[]> = {
   '2.39:1': ['608x256', '1280x544', '1920x800'],
 }
 export const qualities = ['draft', 'standard', 'large', 'wide'] as const
+export function hasPerformers(s: Shot) {
+  return !!(s.roles?.length || s.dialogue.trim() || s.binding?.voices.some((v) => v.audio))
+}
+// Resolve only new, uncommitted shots. Selecting text/frames explicitly always wins.
+export function preferReferences(s: Shot) {
+  if (s.modeSource !== 'auto' || s.mode !== 'text' || s.takes.length) return
+  if (s.binding?.extras.length || s.refs.length || hasPerformers(s)) s.mode = 'reference'
+  else if (s.binding?.first || s.binding?.last) s.mode = 'frames'
+}
+// Production, inspect_prompt and generate_shot share this fallback. A selected take
+// remembers its render size independently of the current workstation's precision.
+export function defaultQuality(p: Project, s: Shot): string {
+  const prior = s.take && asset(p, s.take)?.generation?.quality
+  if (prior && sizes[p.ratio]?.[qualities.findIndex((q) => q === prior)]) return prior
+  return s.modeSource && s.mode === 'reference' && hasPerformers(s) ? 'large' : 'standard'
+}
 export function videoSize(ratio: string, quality: string) {
   const size = sizes[ratio]?.[qualities.findIndex((k) => k === quality)]
   if (!size) throw Error('当前画幅不支持该尺寸，864 级仅用于 16:9 或 9:16')

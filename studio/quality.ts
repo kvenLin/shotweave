@@ -1,4 +1,4 @@
-import type { Project, Shot } from './types'
+import type { Config, Project, Shot } from './types'
 import { asset } from './types'
 import type { Tuning } from './contracts'
 
@@ -30,7 +30,7 @@ export function adapterFor(mode: Shot['mode'], selected: string, steps: number) 
       ? 'turbo'
       : undefined
 }
-export function sampling(s: Shot, selected: string) {
+export function sampling(s: Shot, selected: string, engine?: Config['engine']) {
   const ref = s.mode === 'reference'
   const tuning: Tuning = s.tuning ?? {}
   const chosen = tuning.preset ?? 'auto'
@@ -38,7 +38,7 @@ export function sampling(s: Shot, selected: string) {
   const preset =
     chosen !== 'auto'
       ? chosen
-      : s.steps !== 8
+      : engine === 'mcp' || s.steps !== 8
         ? 'legacy'
         : ref
           ? 'pika'

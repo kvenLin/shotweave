@@ -7,6 +7,7 @@ import { ingest } from './media'
 import { asset, type ImageTask, type Project, type Shot, type Asset } from './types'
 import { activeImageTasks, availableImageTask, castFor, bindingOf } from './prep'
 import { stillPlan } from './assessment'
+import { shotLook } from './prompts'
 
 const ttl = 20 * 60 * 1000
 const digest = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -102,7 +103,7 @@ function brief(p: Project, t: ImageTask) {
     ? '为「' + t.role + '」绘制清晰的单人定妆照，保留身份、发型、服饰和真实细节。'
     : '单张参考图'
   const prompt = [
-    plan?.prompt || [p.ratio, p.look, subject, cast[0]?.description].filter(Boolean).join('\n'),
+    plan?.prompt || [p.ratio, shotLook(p.look), subject, cast[0]?.description].filter(Boolean).join('\n'),
     '本次要求\n' + t.note,
   ].join('\n')
   return {
@@ -112,7 +113,7 @@ function brief(p: Project, t: ImageTask) {
     note: t.note,
     prompt,
     ratio: p.ratio,
-    look: p.look,
+    look: shotLook(p.look),
     refs,
     cast,
     context,

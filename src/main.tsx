@@ -19,7 +19,7 @@ import {
   ChevronDown,
   Plus,
   PlugZap,
-  Film,
+  Folders,
   Layers,
   FileText,
   Images,
@@ -34,11 +34,14 @@ import { Studio, request, api, Empty, Add, type Page, type State, type Panel } f
 import { Editor } from './Editor'
 import { AssetInfo, Create, Script, Welcome, Music } from './Pages'
 import { Prompt } from './Generator'
-import { Settings, Export, Queue } from './Settings'
+import { Settings, Export } from './Settings'
+import { QuickProjects, Projects } from './Projects'
+import { Queue } from './Queue'
 import './style.css'
 import './pages.css'
 import './workflow.css'
 import './assets.css'
+import './projects.css'
 function Logo() {
   return (
     <div className="logo">
@@ -128,11 +131,15 @@ function App() {
       cast: '角色音色',
       global_cast: '全局角色',
       queue: '任务队列',
+      projects: '项目管理',
       environment: '环境中心',
     } as const
     const target = Object.hasOwn(library, key) ? library[key as keyof typeof library] : undefined
     if (!p) {
-      if (state && target) show(target)
+      if (state && target) {
+        show(target)
+        entry.current = new URLSearchParams()
+      }
       return
     }
     const routes: Record<string, Page> = {
@@ -145,7 +152,7 @@ function App() {
     }
     select(entry.current.get('shot') || '')
     entry.current = new URLSearchParams()
-    show(target || (key === 'images' ? '生图任务' : ''))
+    show((prev) => (!key && prev === '项目管理' ? prev : target || (key === 'images' ? '生图任务' : '')))
     if (Object.hasOwn(routes, key)) go(routes[key])
     else if (!p.shots.some((s) => s.take)) go('剧本')
     else go('剪辑')
@@ -196,7 +203,7 @@ function App() {
           <div className="left row">
             <Logo />
             <span className="divider" />
-            <button className="switcher" onClick={() => toggle(!menu)}>
+            <button className="switcher" aria-expanded={menu} onClick={() => toggle(!menu)}>
               <span className="ell">{p?.title || '项目'}</span>
               <ChevronDown />
             </button>
@@ -204,23 +211,19 @@ function App() {
           {menu && (
             <>
               <div className="dismiss" onClick={() => toggle(false)} />
-              <div className="menu" onClick={() => toggle(false)}>
-                <button onClick={() => show('新建项目')}>
-                  <Plus />
-                  新建项目
-                </button>
-                <div className="line" />
-                {state.projects.map((v) => (
-                  <button
-                    className={v.id === p?.id ? 'current' : ''}
-                    key={v.id}
-                    onClick={() => act('switch_project', { project: v.id })}
-                  >
-                    <Film />
-                    <span className="ell grow">{v.title}</span>
-                    <small>{v.ratio}</small>
+              <div className="menu project-menu" onClick={() => toggle(false)}>
+                <div className="row">
+                  <button onClick={() => show('项目管理')}>
+                    <Folders />
+                    项目管理
+                    <small>{state.projects.length}</small>
                   </button>
-                ))}
+                  <button onClick={() => show('新建项目')}>
+                    <Plus />
+                    新建项目
+                  </button>
+                </div>
+                <QuickProjects close={() => toggle(false)} />
                 <div className="line" />
                 <button onClick={() => show('工作目录')}>
                   <FolderOpen />
@@ -320,6 +323,7 @@ function App() {
         {panel === '全局角色' && <Library key="global" owner={state.shelf} characters />}
         {panel === '生图任务' && p && <ImageDesk />}
         {panel === '新建项目' && <Create />}
+        {panel === '项目管理' && <Projects />}
         {panel === '任务队列' && <Queue />}
         {panel === '导出成片' && p && <Export />}
         {['提示词', '经验库', '创作请求'].includes(panel) && p && <Prompt />}

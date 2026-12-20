@@ -111,6 +111,8 @@ export type Shot = {
   notes: string
   seconds: number
   mode: Mode
+  // Absent for legacy shots. Keep their saved mode and historical output defaults.
+  modeSource?: 'auto' | 'manual'
   model: string
   seed: number
   steps: number
@@ -238,6 +240,7 @@ export const newShot: Omit<Shot, 'id'> = {
   notes: '',
   seconds: 5,
   mode: 'text',
+  modeSource: 'auto',
   model: 'auto',
   seed: 42,
   steps: 8,

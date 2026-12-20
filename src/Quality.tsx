@@ -73,7 +73,7 @@ export function Quality({
   const next = Math.max(Math.floor(frames / 2), 1 + (cues.at(-1)?.frame ?? -1))
   const profile = (() => {
     try {
-      return sampling(shot, selected)
+      return sampling(shot, selected, state.config.engine)
     } catch {
       return null
     }
@@ -174,7 +174,15 @@ export function Quality({
         <strong>
           {frames} 帧 · {secondsOf(frames)} 秒
         </strong>
-        <span>{profile ? profile.sampler.toUpperCase() + ' · ' + profile.steps + ' 步' : '切换预设'}</span>
+        <span>
+          {profile
+            ? (profile.preset === 'pika' ? 'Pika ' : '') +
+              profile.sampler.toUpperCase() +
+              ' · ' +
+              profile.steps +
+              ' 步'
+            : '切换预设'}
+        </span>
       </div>
       {count > 1 && (
         <small>

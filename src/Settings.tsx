@@ -8,19 +8,12 @@ import {
   RefreshCw,
   Shield,
   Check,
-  Pause,
-  Play,
-  ChevronRight,
-  Clock3,
   ArrowUpRight,
-  X,
 } from 'lucide-react'
-import { useStudio, Field, Modal, Empty } from './ui'
+import { useStudio, Field, Modal } from './ui'
 import { CopyText } from './Generator'
 import { EngineManager } from './EngineManager'
-import { ImageLink } from './ImageDesk'
 import { precisions, videoModel } from '../studio/video'
-import { activeImageTasks, availableImageTask } from '../studio/prep'
 import { blocks, type Config, type Scope, type Job } from '../studio/types'
 import type { diagnostics } from '../studio/environment'
 import type { bridgeInfo } from '../studio/tela'
@@ -458,7 +451,11 @@ function duration(seconds: number) {
 function bytes(n: number) {
   return n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'
 }
-function TaskStatus({ j }: { j: Omit<Job, 'recipe' | 'actor' | 'updated' | 'project' | 'shot' | 'action'> }) {
+export function TaskStatus({
+  j,
+}: {
+  j: Omit<Job, 'recipe' | 'actor' | 'updated' | 'project' | 'shot' | 'action'>
+}) {
   const { video: v, gpu, download: d } = j
   const live = j.state === 'running'
   return (
@@ -611,7 +608,7 @@ function TaskStatus({ j }: { j: Omit<Job, 'recipe' | 'actor' | 'updated' | 'proj
     </>
   )
 }
-function LinkedQueue() {
+export function LinkedQueue() {
   const { state } = useStudio()
   const link = state.linkedQueue
   if (!link) return null
@@ -661,139 +658,6 @@ function LinkedQueue() {
         </details>
       )}
     </section>
-  )
-}
-export function Queue() {
-  const { state, act, show, go, p, select } = useStudio()
-  const [logs, tab] = useState(false)
-  const paused = state.config.paused
-  const images = p ? activeImageTasks(p) : []
-  const queued = state.jobs.filter((j) => j.state === 'queued').length
-  return (
-    <Modal title="任务队列">
-      {p && (
-        <div className="row">
-          <ImageLink />
-          <small>
-            本机队列{paused ? '已暂停取新任务' : '串行执行'} · {queued} 项等待
-          </small>
-        </div>
-      )}
-      <div className="row">
-        <button className={!logs ? 'primary' : ''} onClick={() => tab(false)}>
-          任务
-        </button>
-        <button className={logs ? 'primary' : ''} onClick={() => tab(true)}>
-          操作记录
-        </button>
-        <button className="link" onClick={() => act('config', { paused: !paused })}>
-          {paused ? <Play /> : <Pause />}
-          {paused ? '继续排队' : '暂停取新任务'}
-        </button>
-      </div>
-      {!logs && <LinkedQueue />}
-      {!logs && images.length > 0 && (
-        <details className="image-queue">
-          <summary>当前项目 · {images.length} 项图片任务</summary>
-          {images.map((t) => (
-            <button className="job-line" key={t.id} onClick={() => show('生图任务')}>
-              <span>
-                {t.role || p.shots.find((s) => s.id === t.shot)?.title || '素材'} ·{' '}
-                {{ first: '首帧', last: '尾帧', portrait: '定妆照', reference: '参考图' }[t.target]}
-              </span>
-              <small>{availableImageTask(t) ? '待 AI 领取' : 'AI 制作中'}</small>
-            </button>
-          ))}
-        </details>
-      )}
-      {logs ? (
-        state.audit.map((e, i) => (
-          <article key={i}>
-            <span>
-              {{ agent: 'AI', human: '用户', worker: '工作台' }[e.actor]} · {e.action}
-            </span>
-            <p>{e.detail}</p>
-            <small>{new Date(e.at).toLocaleString()}</small>
-          </article>
-        ))
-      ) : state.jobs.length ? (
-        state.jobs.map((j) => (
-          <article key={j.id} className={'queue-job ' + j.state}>
-            <div className="row">
-              <strong className="grow">{j.title}</strong>
-              <small className={j.state === 'failed' ? 'danger' : ''}>
-                {
-                  {
-                    done: '已完成',
-                    failed: '失败',
-                    cancelled: '已取消',
-                    running: '执行中',
-                    queued: '排队第 ' + j.position + ' 位',
-                  }[j.state]
-                }
-              </small>
-              {['running', 'queued'].includes(j.state) && (
-                <button
-                  className="icon"
-                  data-hint="取消"
-                  aria-label="取消"
-                  onClick={() => act('cancel_job', { job: j.id })}
-                >
-                  <X />
-                </button>
-              )}
-            </div>
-            <TaskStatus j={j} />
-            {(j.state === 'failed' || j.state === 'cancelled') && (j.action === 'enhance' || j.video) && (
-              <button className="link" onClick={() => act('retry_job', { job: j.id }, '已重新加入队列')}>
-                <RefreshCw />
-                按当前预算重试
-              </button>
-            )}
-            {j.action === 'export' && j.state === 'done' && (
-              <div className="row">
-                <button
-                  className="primary"
-                  onClick={() => {
-                    show('')
-                    go('作品库')
-                  }}
-                >
-                  查看作品
-                </button>
-                <button onClick={() => act('reveal', { project: j.project, export: j.result })}>
-                  定位文件
-                </button>
-              </div>
-            )}
-            {j.shot && j.state === 'done' && p?.id === j.project && p.shots.some((s) => s.id === j.shot) && (
-              <button
-                className="link"
-                onClick={() => {
-                  select(j.shot)
-                  show('')
-                  go(j.action === 'image' ? '素材准备' : '剪辑')
-                }}
-              >
-                {j.action === 'image' ? '查看候选图' : '查看镜头版本'}
-                <ChevronRight />
-              </button>
-            )}
-            {j.action === 'install' && (
-              <button className="link" onClick={() => show('环境中心')}>
-                检查环境
-                <ChevronRight />
-              </button>
-            )}
-          </article>
-        ))
-      ) : (
-        <Empty>
-          <Clock3 />
-          {images.length ? '没有本机渲染任务' : '还没有任务'}
-        </Empty>
-      )}
-    </Modal>
   )
 }
 export function Export() {

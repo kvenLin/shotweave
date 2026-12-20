@@ -19,7 +19,7 @@ import { presets, type Shot } from '../studio/types'
 import { useStudio, Field } from './ui'
 import { SentRefs, ShotRail, ShotHeader, NoteLink, Assessment } from './Board'
 import { MotionStatus } from './Motion'
-import { videoModel, videoSize, precisions, splitPlan, splitBlock } from '../studio/video'
+import { defaultQuality, videoModel, videoSize, precisions, splitPlan, splitBlock } from '../studio/video'
 import { ModeHint } from './Prepare'
 import { Quality } from './Quality'
 import { sampling } from '../studio/quality'
@@ -43,10 +43,10 @@ function readDraft(s: Shot, rev: number): Draft {
 export function Production() {
   const { s, p, act, show, go, notify, ask, state } = useStudio()
   const [editing, set] = useState(() => drafts.get(s.id))
-  const [chosen, select] = useState('standard'),
+  const [chosen, select] = useState<string>(),
     [posting, busy] = useState(false)
   const wide = p.ratio === '16:9' || p.ratio === '9:16'
-  const quality = chosen === 'wide' && !wide ? 'standard' : chosen
+  const quality = chosen && (chosen !== 'wide' || wide) ? chosen : defaultQuality(p, s)
   const params = editing || readDraft(s, p.rev)
   const { revision, ...values } = params
   const v = { ...s, ...values }
@@ -62,7 +62,7 @@ export function Production() {
   const blocked = splitBlock(state.config.engine, !!continuity)
   let split: ReturnType<typeof splitPlan>
   try {
-    resolved = sampling(v, selected).steps
+    resolved = sampling(v, selected, state.config.engine).steps
     split = splitPlan(v.tuning?.split, resolved, size)
     if (split) samplingError = blocked || (state.selfliftReady ? '' : '生成前请在环境中心安装双采权重')
     if (v.tuning?.control && selected !== 'ref_int8') samplingError = '结构控制需切换本镜至 Ref2VA INT8'

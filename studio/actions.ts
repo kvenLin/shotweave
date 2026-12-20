@@ -5,6 +5,13 @@ import { z } from 'zod'
 import { assessmentPlan, filmAssessment, pendingAssessment } from './assessment-requests'
 import { linkedQueue } from './linked-queue'
 import {
+  deleteProject,
+  projectHistory,
+  projectSummaries,
+  renameProject,
+  storageChanged,
+} from './project-manager'
+import {
   cfg,
   home,
   collection,
@@ -31,7 +38,7 @@ import {
 } from './base'
 import { inputs, tools, uiOnly, type ToolName } from './contracts'
 import { asset, blocks, newShot, type Project, type Shot, type Actor, type Scope } from './types'
-import { compose, guide, draft, authorBrief } from './prompts'
+import { compose, guide, draft, authorBrief, shotLook } from './prompts'
 import { effectiveShot, takePrompt } from './continuity'
 import { direction } from './director'
 import directorGuide from '../skills/shotweave-director/SKILL.md'
@@ -65,7 +72,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { assess, context, stillPlan } from './assessment'
 import { resolveEngine } from './engine'
 import { diagnostics, plan, valid } from './environment'
-import { videoModel } from './video'
+import { preferReferences, videoModel } from './video'
 import { bridgeInfo, videoInfo } from './tela'
 import { ingest, still, listen } from './media'
 import { reference, selected, transition } from './transition'
@@ -104,7 +111,7 @@ const summaries = (agent = false) =>
     }))
 export function state() {
   return {
-    projects: summaries(),
+    projects: projectSummaries(),
     shelf,
     films: library([...projects.values()]),
     project: projects.get(prefs.active) || null,
@@ -156,7 +163,13 @@ function refCheck(p: Project, s: Shot) {
     '参考素材不存在、已归档或有重复',
   )
 }
-const mkShot = (v: any): Shot => ({ ...structuredClone(newShot), ...inputs.parse(v), id: id() }) as Shot
+function mkShot(v: unknown): Shot {
+  const values = inputs.parse(v)
+  const s = { ...structuredClone(newShot), ...values, id: id() } as Shot
+  if (values.mode) s.modeSource = 'manual'
+  preferReferences(s)
+  return s
+}
 function newProject(a: any) {
   const p: Project = {
     id: id(),
@@ -222,7 +235,7 @@ async function author(p: Project, shot?: Shot) {
   )
   const key = process.env[cfg.keyEnv]
   const system = shot
-    ? 'Return a JSON object with a single "english" field, describing this shot faithfully in cinematic English. Omit spoken lines, retain staging and timing.'
+    ? 'Return a JSON object with a single "english" field, describing this shot faithfully in cinematic English. Omit spoken lines, retain staging and timing. Give each reaction a visible cause. Keep lighting consistent unless this shot calls for a change.'
     : authorBrief
   const res = await fetch(api, {
     method: 'POST',
@@ -236,7 +249,7 @@ async function author(p: Project, shot?: Shot) {
         {
           role: 'user',
           content: shot
-            ? [p.look, shot.description, shot.notes, shot.feedback].join('\n')
+            ? [shotLook(p.look), shot.description, shot.notes, shot.feedback].join('\n')
             : p.idea || p.script,
         },
       ],
@@ -380,6 +393,12 @@ export async function invoke(
   const a: any = parsed.data
   if (agent && tool) auth(tool.scope)
   switch (name) {
+    case 'project_history':
+      return projectHistory(a.project)
+    case 'rename_project':
+      return renameProject(a)
+    case 'delete_project':
+      return deleteProject(a)
     case 'list_films': {
       const list = a.project ? [findProject(a.project)] : summaries(agent).map((x) => findProject(x.id))
       if (agent) list.forEach((p) => auth('read', p))
@@ -501,6 +520,7 @@ export async function invoke(
         }
         save(configFile, cfg)
         reservation?.commit()
+        if (cfg.data !== old.data || cfg.cache !== old.cache || cfg.exports !== old.exports) storageChanged()
       } catch (e) {
         reservation?.cancel()
         Object.assign(cfg, old)
@@ -933,7 +953,7 @@ export async function invoke(
           }))
           if (voices.some((v, i) => v.audio !== b.voices[i].audio)) {
             item.binding = { ...b, voices }
-            if (item.mode === 'text') item.mode = 'reference'
+            if (item.mode === 'text' && item.modeSource !== 'manual') item.mode = 'reference'
             refCheck(p, item)
             item.review = 'pending'
           }
@@ -1174,11 +1194,14 @@ export async function invoke(
       else if (!a.values.binding && a.values.dialogue !== undefined && !s.binding && s.refs.length)
         s.binding = bindingOf(p, s)
       Object.assign(s, a.values)
+      if (a.values.mode && s.modeSource) s.modeSource = 'manual'
+      if (a.values.roles || a.values.dialogue !== undefined || a.values.binding || a.values.refs)
+        preferReferences(s)
       if (!s.binding && a.values.dialogue !== undefined && !a.values.refs && p.cast?.length) {
         const b = ordered(s, { first: '', last: '', extras: [], voices: [] }, confirmedVoices(p))
         if (b.voices.some((v) => v.audio)) {
           s.binding = b
-          if (!a.values.mode && s.mode === 'text') s.mode = 'reference'
+          if (!a.values.mode && s.mode === 'text' && s.modeSource !== 'manual') s.mode = 'reference'
         }
       }
       if (s.binding && !a.values.binding && a.values.dialogue !== undefined)

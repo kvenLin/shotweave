@@ -196,6 +196,13 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       shot,
       values: { dialogue: '甲：在哪里？\n乙：这里。', description: '对视，听完才抬手竖起一根手指' },
     })
+    const automatic = await ai('inspect_prompt', { project, shot })
+    assert.equal(automatic.video.mode, 'reference')
+    assert.match(automatic.prompt, /^subject_definitions:/)
+    assert.ok(automatic.checks.errors.some((e) => e.includes('多参考')))
+    // There are no reference assets in this fixture. Explicit text mode must still
+    // allow the entire text-only generation and queue flow exercised below.
+    await ai('edit_shot', { project, shot, values: { mode: 'text' } })
     const { prompt } = await ai('inspect_prompt', { project, shot })
     assert.match(prompt, /^integrated_multimodal_description:/)
     assert.doesNotMatch(prompt, /subject_definitions:/)

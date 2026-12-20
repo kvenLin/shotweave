@@ -16,7 +16,7 @@ import {
 } from './continuity'
 import { captureHistory, finishTake } from './continuation'
 
-import { videoModel, videoSize, splitPlan, splitBlock, type VideoInfo } from './video'
+import { defaultQuality, videoModel, videoSize, splitPlan, splitBlock, type VideoInfo } from './video'
 import { inspect } from './media'
 import { version } from './lifecycle'
 import { telaProgress } from './progress'
@@ -26,18 +26,15 @@ import { controlPlan, framesFor, sampling, adapterFor } from './quality'
 export function videoInfo(
   p: Project,
   s: Shot,
-  quality = 'standard',
+  quality?: string,
   requested?: Continuity,
   pose?: Pose,
 ): VideoInfo {
+  quality ??= pose ? 'standard' : defaultQuality(p, s)
   const modelInfo = videoModel(s.mode, s.model, cfg)
   const c = strategy(s, requested)
   if (pose) guard(!c && cfg.engine !== 'mcp', '姿态重绘请使用本机引擎，不能与续拍或长镜头合用')
-  const tuned =
-    cfg.engine === 'mcp' && (!s.tuning?.preset || s.tuning.preset === 'auto')
-      ? { ...s, tuning: { ...s.tuning, preset: 'legacy' as const } }
-      : s
-  const sampler = sampling(tuned, modelInfo.selected)
+  const sampler = sampling(s, modelInfo.selected, cfg.engine)
   const size = videoSize(p.ratio, quality)
   const split = splitPlan(s.tuning?.split, sampler.steps, size)
   const blocked = splitBlock(cfg.engine, !!c, !!pose)
@@ -150,7 +147,7 @@ export async function bridgeInfo() {
 export function recipe(
   p: Project,
   original: Shot,
-  quality: string,
+  quality: string | undefined,
   opts: { expectedPrompt?: string; continuity?: Continuity; revision?: number; pose?: Pose } = {},
 ) {
   const c = strategy(original, opts.continuity)

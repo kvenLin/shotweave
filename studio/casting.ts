@@ -247,6 +247,7 @@ export async function reuseCast(p: Project, bind: boolean, copied: string[]) {
     for (const s of p.shots) {
       if (
         s.mode === 'frames' ||
+        (s.mode === 'text' && s.modeSource === 'manual') ||
         s.take ||
         s.takes.length ||
         s.review !== 'pending' ||

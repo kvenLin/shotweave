@@ -3,7 +3,12 @@ import { bindingOf, linesOf, castFor } from './prep'
 import { delivery } from './director'
 import { cueText, pinText, framesFor } from './quality'
 import { actionPrompt, fightBlocking } from './action-timing'
+import { hasPerformers, preferReferences } from './video'
 export const guide = [
+  [
+    '真人表演',
+    '单人三图依次给造型、神态、环境。双人六图按出镜角色顺序各放一组造型和神态，末两张给站位和环境。把起点、触发反应的事件和视线落点写进本镜，留出收势。全片的日夜变化放在对应镜头。',
+  ],
   [
     '动作节拍',
     '先辨认发力、接触或闪避、承重、收势。前景遮满可拆拍，核对进出方向，按原片节拍复查抢拍和漏招。',
@@ -92,6 +97,28 @@ const rules: [RegExp, string][] = [
   [/拉远|后退/, 'Ease the camera backwards slowly.'],
 ]
 const cjk = /[\u3400-\u9fff]/
+// A project's day-to-night arc should not replay inside each short take.
+// Keep the source look intact and allow explicit lighting changes in the shot itself.
+function changesTime(text: string) {
+  const times = text.match(
+    /\b(?:day(?:light|time)?|night(?:fall|time)?|midnight|sunrise|sunset|morning|evening|dawn|dusk|noon|twilight)\b|天亮|黎明|清晨|早晨|日出|日落|黄昏|白天|白昼|夜晚|夜色|黑夜|深夜|夜|昼/gi,
+  )
+  return !!(
+    times &&
+    times.length > 1 &&
+    /\b(?:to|into|until|through|becomes?|gives? way)\b|[→至到转]|渐变|过渡|变为/i.test(text)
+  )
+}
+export function shotLook(look: string) {
+  const clauses = look.split(/[,，;；。\n]|[.!?](?=\s|$)/)
+  const stable = clauses.filter((part) => !changesTime(part))
+  return stable.length === clauses.length
+    ? look
+    : stable
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join('. ')
+}
 const headings = [
   'subject_definitions',
   'summary',
@@ -108,7 +135,7 @@ export function draft(text: string) {
     const role = line.match(/^([\u4e00-\u9fa5a-zA-Z]{1,7})[：:](.*)/)
     const dialogue = role ? role[1] + '：' + role[2].replace(/[“”]/g, '') : speech.join('\n')
     const description = line.replace(/“.+?”|「.+?」|".+?"/g, '').trim() || line
-    return {
+    const shot: Shot = {
       ...structuredClone(newShot),
       id: crypto.randomUUID(),
       title: description.slice(0, 14),
@@ -117,6 +144,8 @@ export function draft(text: string) {
       seconds: Math.min(12, Math.max(4, Math.ceil(dialogue.length / 4) + 2)),
       seed: 12904 + i,
     }
+    preferReferences(shot)
+    return shot
   })
 }
 const baseHeadings = ['integrated_multimodal_description', ...headings.slice(4)]
@@ -150,7 +179,11 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
   const roles = [...new Set([...(motion?.people.map((p) => p.role) ?? []), ...speaking, ...(s.roles || [])])]
   const visual =
     (motion?.beats?.length ? s.english.replaceAll('||', ' ') : s.english).trim() || s.description.trim()
-  const hints = rules.filter(([k]) => k.test(visual + ' ' + p.look)).map(([, a]) => a)
+  // Legacy retries compare the exact automatically composed text to the queued recipe.
+  const projectLook = s.modeSource ? shotLook(p.look) : p.look
+  if (!s.prompt.trim() && projectLook !== p.look)
+    warn.push('已从自动原文中略去全片的日夜过渡。需要天色变化时，请写入本镜英文动作。')
+  const hints = rules.filter(([k]) => k.test(visual + ' ' + projectLook)).map(([, a]) => a)
   const describe = cjk.test(visual) ? hints.join(' ') : visual
   if (cjk.test(visual)) warn.push('本地规则只提取已识别的动作与场景，建议交给接入的 AI 补齐英文画面。')
   if (!describe) warn.push('画面缺少具体动作，请在英文画面栏补充，或让 AI 扩写。')
@@ -185,6 +218,22 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
     const id = person ? person.portrait : cast.find((c) => c.role === role)?.portrait?.id
     return pics.findIndex((a) => (motion || !a.cutSource) && a.id === id)
   })
+  const performance = s.modeSource && s.mode === 'reference' && hasPerformers(s) && !motion
+  // V3 stills are ordered by role. Dialogue may put the second actor first in
+  // the subject list. A confirmed portrait or a special-purpose slot takes priority.
+  const imageOrder = [...new Set([...(s.roles || []), ...roles])]
+  const portraits = roles.map((role) => imageOrder.indexOf(role) * 2)
+  const paired =
+    performance &&
+    !bind.first &&
+    !bind.last &&
+    !s.tuning?.pins?.length &&
+    [1, 2].includes(roles.length) &&
+    pics.length === roles.length * 3 &&
+    pics.length === bind.extras.length &&
+    !pics.some((a) => a.cutSource) &&
+    match.every((pic, i) => pic < 0 || pic === portraits[i])
+  if (paired) match.splice(0, match.length, ...portraits)
   const available = pics
     .map((_, i) => i)
     .filter(
@@ -235,6 +284,19 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
   if (s.mode === 'frames') definitions.splice(Math.max(roles.length, 1))
   if (motion && bind.first)
     definitions.push('Use <Picture 1> for the opening composition and initial positions only.')
+  if (paired) {
+    portraits.forEach((pic, i) =>
+      definitions.push(
+        `For <Subject ${i + 1}> keep the face, hair and wardrobe of <Picture ${pic + 1}>. Take only the gaze and natural bearing from <Picture ${pic + 2}>.`,
+      ),
+    )
+    definitions.push(
+      roles.length === 1
+        ? 'Use <Picture 3> for the setting, props and light.'
+        : 'Use <Picture 5> for positions and props and <Picture 6> for the setting and light.',
+    )
+    available.length = 0
+  }
   if (s.mode === 'reference')
     pics.forEach((pic, i) => {
       if (!pic.cutSource || pic.id === bind.last) return
@@ -274,7 +336,7 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
     definitions.push(
       'Keep distant figures distinct, at their original scale with readable silhouettes and continuous limbs.',
     )
-  const look = styles[s.style] + (p.look && !cjk.test(p.look) ? ' ' + p.look : '')
+  const look = styles[s.style] + (projectLook && !cjk.test(projectLook) ? ' ' + projectLook : '')
   const summary = describe || 'A quiet moment with one clear intention and a single natural action.'
   const blocking = motion ? actionPrompt(motion) : fightBlocking(visual)
   const plan = delivery({ ...s, seconds: frames / 24 })
@@ -317,13 +379,21 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
   const body = [
     definitions.join('\n'),
     summary,
-    'Preserve exact identity, age, face, dark irises, hair, real skin texture, wardrobe, screen direction and light. ' +
-      look,
+    (s.modeSource
+      ? 'Preserve exact identity, age, face, eye color, hair, real skin texture, wardrobe and screen direction. '
+      : 'Preserve exact identity, age, face, dark irises, hair, real skin texture, wardrobe, screen direction and light. ') +
+      look +
+      (performance && !changesTime(visual)
+        ? ' Keep one consistent time of day and exposure throughout.'
+        : ''),
     '[Shot 1] 0.0-' +
       (frames / 24).toFixed(2) +
       's. One continuous take. ' +
       summary +
       ' ' +
+      (performance
+        ? 'Let the gaze respond to the action. Keep weight shifts grounded and let movement settle naturally. '
+        : '') +
       (blocking ? blocking + ' ' : '') +
       [cueText(s), pinText(p, s)]
         .filter(Boolean)
@@ -344,7 +414,8 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
         : '') +
       (motion
         ? ' Match each initiation, contact, reaction and recovery in order, with continuous weight transfer. No added freeze, reverse, cut or overlay.'
-        : ' Follow the physical action through the end of the line. Leave a short editing handle without holding a pose. Keep the image free of overlays and writing.'),
+        : (acts.length || !s.modeSource ? ' Follow the physical action through the end of the line.' : '') +
+          ' Leave a short editing handle without holding a pose. Keep the image free of overlays and writing.'),
     (acts.length ? 'Intimate synchronized natural Mandarin, unforced pacing and distinct voices. ' : '') +
       'Quiet location ambience, subtle wind and cloth.',
     'N/A',
@@ -384,5 +455,5 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
   return { prompt, warn }
 }
 export const authorBrief =
-  'Write an original short film from the user idea. Output a single JSON object {title,script,look,shots:[{title,description,english,dialogue,seconds}]}. Use Chinese for title, script, description and one dialogue line per speaker with name：words. Use cinematic English only for look and english. Describe exact blocking and time ordering, maintain identities and light. 3 to 8 shots of 3 to 10 seconds. One action per shot. No music. ' +
+  'Write an original short film from the user idea. Output a single JSON object {title,script,look,shots:[{title,description,english,roles,dialogue,seconds}]}. Include a roles array of visible character names per shot. Use Chinese for title, script, description and one dialogue line per speaker with name：words. Use cinematic English only for look and english. Keep look limited to shared visual style. Describe time of day, exact blocking and natural cause and effect within each shot. 3 to 8 shots of 3 to 10 seconds. One action per shot. No music. ' +
   guide.map((g) => g.join(' ')).join(' ')

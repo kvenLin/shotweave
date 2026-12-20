@@ -2,11 +2,12 @@ import { Overlay, type Ask } from './Overlay'
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
 import { Check, RefreshCw, Upload, Music2, Plus } from 'lucide-react'
 import type { Project, Asset, LibraryItem, Config, Entry, Job, Review, Shot } from '../studio/types'
+import type { ProjectSummary } from '../studio/project-manager'
 export type State = {
   release?: string
   shelf: Project
   films: LibraryItem[]
-  projects: Pick<Project, 'id' | 'title' | 'ratio'>[]
+  projects: ProjectSummary[]
   project: Project | null
   config: Config
   selfliftReady: boolean
@@ -25,6 +26,7 @@ export type Panel =
   | '全局角色'
   | '生图任务'
   | '新建项目'
+  | '项目管理'
   | '环境中心'
   | '双采权重'
   | '工作目录'

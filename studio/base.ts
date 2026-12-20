@@ -21,8 +21,14 @@ export function read<T>(file: string, empty: T): T {
 export function save(file: string, value: any) {
   ensure(path.dirname(file))
   const tmp = file + '.' + id() + '.tmp'
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600, flush: true })
-  fs.renameSync(tmp, file)
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600, flush: true })
+    fs.renameSync(tmp, file)
+  } catch (error) {
+    // A failed index replacement must not leave an extra copy of private project data.
+    fs.rmSync(tmp, { force: true })
+    throw error
+  }
 }
 export function guard(test: unknown, msg: string): asserts test {
   if (!test) throw Error(msg)
@@ -47,7 +53,7 @@ function defaults(): Config {
     engineVersion: '',
     budget: '12gb',
     version: 'cuda128',
-    profile: 'fl',
+    profile: 'nv',
     mirror: false,
     agent: true,
     activeOnly: true,
@@ -140,11 +146,13 @@ export const jobs: Job[] = read(path.join(home, 'jobs.json'), [])
 export const audit: Entry[] = read(path.join(home, 'activity.json'), [])
 export function log(actor: Actor, action: string, detail: string, project = '') {
   audit.unshift({ actor, action, detail: detail.slice(0, 360), project, at: now() })
-  audit.splice(400)
   save(path.join(home, 'activity.json'), audit)
 }
 let unlockData: Lease | undefined
 let dataKey = ''
+export function checkDataRoot() {
+  guard(dataKey === directoryKey(cfg.data), '项目目录已变化，请重新打开工作台')
+}
 export async function reserveData(dir: string) {
   const key = directoryKey(ensure(dir))
   if (dataKey === key) return

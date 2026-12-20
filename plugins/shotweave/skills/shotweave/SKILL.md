@@ -5,9 +5,14 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 
 # 镜织协作
 
+用户要找项目或清理项目时，`open_studio` 传 `page=projects` 打开项目管理。工作台可搜索、筛选、重命名，删除须由用户在界面核对范围并确认。查任务与操作记录用 `page=queue`，可选单个项目或全部。查看历史无需切换创作项目。AI 查询仍受当前项目授权限制。
+
 创作或重拍时读取[镜织短片导演](../shotweave-director/SKILL.md)，或调用 get_direction 获取同版手册、每镜实际音色和候选观察。用 inspect_voice 直接试听已生成视频，再用 record_take_review 记录每条视频的取舍。人工审核与这些建议独立。
 
 ## 质量、动作与候选
+
+- 新的人物镜头先看[真人表演的默认拍法](../shotweave-director/SKILL.md#真人表演的默认拍法)。对白和无台词演员都要登记角色。默认多参考、Pika 六步单采、`quality=large`，按原比例生成。全新工作区默认 NVFP4，已有工作区沿用所选精度和预算。保留用户指定模式、精度、尺寸、帧数、原文和旧片配置。首尾图强约束、空镜、姿态控制与续拍按各自流程选择。
+- 造型图、神态参考和环境图分别说明用途。核对 `sentRefs` 实际顺序，避免把结果表情带进起幅。把角色动作写成起因、视线和受力、收势，双人给出相继反应。把跨场时间变化留给转场，核对单镜光向与曝光。试拍发现问题先查图片和动作，再单独改一个采样因素比较。
 
 - 文生和首尾帧用三段，带图先写对齐。多参考用六段。先看 inspect_prompt 返回的 video.sampling、frames、framePlan 和 sentRefs。手写版本保留原文。编辑 values.tuning 时合并已有值，传空对象恢复自动。实际时间用推理帧数除以 24。对白可用 timing=cover。
 - 多参考可设 pins，例如 [{"frame":36,"image":"项目图片 ID"}]。整段姿态控制选 model=int8，control 示例为 {"asset":"本项目视频 ID","kind":"pose","extract":"pair","strength":1,"start":0,"end":0.75}。固定帧与姿态局部重绘的 pins 用途不同。先确认已有权重和预算。
@@ -103,10 +108,10 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 ## 常用流程
 
 1. 用 `open_studio` 打开可见界面，需要后台调用时传 `show: false`。先看 `list_projects`。读取用户指定的项目，遵守当前范围和权限。遇到被拒绝的动作，说明需在哪个面板授权。只用工作台对外的 MCP 工具。
-2. 若用户要求准备环境，先用 `inspect_environment` 核对 NVIDIA 显存、驱动、FFmpeg 和独立引擎版本。用 `setup_plan` 告知增量空间。用户要求安装、工作台已开启安装权限时，用 `install_profile` 和 `confirm: true` 装指定版本。优先复用已有文件。仅做图片准备时只需 ffmpeg，视频按实际需求选 fl、ref 或 sr。检查 `list_jobs` 完成状态，再复检环境。不要自动更新驱动。
+2. 若用户要求准备环境，先用 `inspect_environment` 核对 NVIDIA 显存、驱动、FFmpeg 和独立引擎版本。用 `setup_plan` 告知增量空间。用户要求安装、工作台已开启安装权限时，用 `install_profile` 和 `confirm: true` 装指定版本。优先复用已有文件。仅做图片准备时只需 ffmpeg，视频按实际模式和精度选方案，例如 NVFP4 人物多参考用 ref_nv。检查 `list_jobs` 完成状态，再复检环境。不要自动更新驱动。
 3. 创作时先看 `get_project` 和 `pending_work`。只给一句想法时，由你担任编剧、导演，明确人物目标、阻力和结尾的可见变化。每镜 3 至 8 秒，只推进一个动作。交代机位、人物左右、视线、光源和上镜结束姿态。用 `create_project` 的 shots 写入完整方案，已有项目用 `edit_project`、`add_shot`、`edit_shot`。传 revision 防止覆盖人工修改。保留原素材。
-4. `description` 写中文，`english` 忠实翻译场景和动作顺序，不要翻译中文台词。每行一句“角色名：台词”。全片相同的发型、五官、妆造、肤色与光线用英文写在 look。台词结束后，听者才抬手或移开视线，先停顿、对视再接近。同一镜头避免多次动作和抢话。手写 prompt 会覆盖自动视频提示词。修改画面时同步修订或清空它。
-5. 把获准的参考图、音色片段、既有视频或配乐放进项目 inbox，用 `attach_media` 登记文件名。人物图和干净的音色各自按首次说话顺序传入 refs。角色互换台词时同步调整音色顺序。多参考选 reference，首尾帧选 frames，纯文字选 text。用 `inspect_prompt` 检查当前模式的提示词及警告。原声随 H3 生成，配乐留到剪辑。
-6. `generate_shot` 的 kind 选 video 或 enhance。先用 draft 试拍，`list_jobs` 成功且 `get_project` 有真实资产后再报告。不要仅凭入队宣称成功。看退回意见，按需重拍，候选版本不会自动替换已选原片。用 `inspect_frame` 传入原片秒数，分别查看入点、动作前后和末帧。检查暗瞳、皮肤细节、角色视线、遮挡、语速、口型以及动作先后。必要时轻量 x2plus，再比较原片。
+4. `description` 写中文，`english` 忠实翻译场景和动作顺序，不要翻译中文台词。每行一句“角色名：台词”。全片稳定的发型、五官、妆造、肤色用英文写在 look。每镜写清时段与光线。让听者在有动机的词句处反应，避免抢话。手写 prompt 会覆盖自动视频提示词。修改画面时同步核对原文。
+5. 把获准的参考图、音色片段、既有视频或配乐放进项目 inbox，用 `attach_media` 登记文件名。多参考选 reference，首尾帧选 frames，纯文字选 text。新人物镜头用 `binding.extras` 依次放定妆、神态、场景。双人六图按 `roles` 顺序各放定妆与神态，最后放站位道具、环境光。按首次说话顺序用 `binding.voices` 逐人指定角色和音色。不要为了排序调换演员左右位置。特殊图片、接戏和旧版 refs 按原绑定，使用 `inspect_prompt` 复核实际顺序与警告。原声随 H3 生成，配乐留到剪辑。
+6. `generate_shot` 的 kind 选 video 或 enhance。人物试拍优先缩短片段并保留目标尺寸，需要低清草稿时再选 draft。按预览的 quality 和原文提交，`list_jobs` 成功且 `get_project` 有真实资产后再报告。看退回意见，按需重拍，保留原有选片。用 `inspect_frame` 传入原片秒数，分别查看入点、动作前后和末帧。检查暗瞳、皮肤细节、角色视线、遮挡、语速、口型以及动作先后。必要时轻量 x2plus，再比较原片。
 7. 通过 `edit_cut` 选择版本、设置秒数和音量，`arrange_shots` 使用完整顺序，配乐音量从 0.10 到 0.18 试听。用户在界面审核剧本、所用配乐和当前视频。禁止代审或绕过权限。若有 blockers，逐条说明。
 8. 只有用户明确要求导出时，核对当前版本、尺寸与审核结果，调用 `export_film` 并传 `confirm: true` 和最新 revision。跟踪任务，回读项目 exports 的实际路径和时长。区分 H3 原始画幅、超分和最终编码尺寸。

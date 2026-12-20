@@ -249,7 +249,9 @@ export const inputs = z
     style: set(presets),
     seed: z.number().int().min(0).max(4294967295),
     steps: z.number().int().min(1).max(50),
-    mode: set(['text', 'frames', 'reference']),
+    mode: set(['text', 'frames', 'reference']).describe(
+      '新人物镜头默认多参考。指定 text 仅发送文字，frames 固定首尾画面，reference 按顺序送入参考和音色。',
+    ),
     model: set(['auto', 'fl', 'nv', 'int8']).describe(
       '按镜头模式选择权重家族。auto 跟随工作台，fl 为 INT4，nv 为 NVFP4，int8 为 INT8。多参考使用 Ref2VA。',
     ),
@@ -277,7 +279,7 @@ const tool = <T extends z.ZodRawShape>(scope: Scope, desc: string, shape: z.ZodO
 export const tools = {
   open_studio: tool(
     'read',
-    '启动镜织并返回地址。用户查看独立引擎、安装或升级时用 page=environment，查看进度用 page=queue。',
+    '启动镜织并返回地址。项目管理用 page=projects，按项目或全部查看任务与操作记录用 page=queue，独立引擎、安装或升级用 page=environment。',
     z.object({
       show: z.boolean().default(true),
       page: z
@@ -292,6 +294,7 @@ export const tools = {
           'cast',
           'global_cast',
           'images',
+          'projects',
           'queue',
           'environment',
         ])
@@ -542,7 +545,9 @@ export const tools = {
       ...sid,
       image: z.boolean().default(false),
       target: target.optional(),
-      quality: set(qualities).optional(),
+      quality: set(qualities)
+        .optional()
+        .describe('与 generate_shot 相同。新人物多参考默认 large，按项目画幅输出。'),
       pose: pose.optional(),
       continuity,
     }),
@@ -689,7 +694,11 @@ export const tools = {
         .describe('超分仅用于 enhance，默认 sr。refvsr 需参考图和高清细节提示'),
       referenceImages: z.array(key).min(1).max(4).optional(),
       detailPrompt: z.string().trim().min(1).max(4000).optional(),
-      quality: set(qualities).default('standard').describe('wide 为横版 1536×864 或竖版 864×1536。'),
+      quality: set(qualities)
+        .optional()
+        .describe(
+          '新人物多参考默认 large，2.39:1 为 1920×800。已有选片优先沿用原生成尺寸，其他默认 standard。wide 为横版 1536×864 或竖版 864×1536。',
+        ),
       strength: z.number().min(0.05).max(1).default(0.45),
     }),
   ),
@@ -780,6 +789,15 @@ export const uiOnly = {
     z.strictObject({ ...pid, revision: z.number().int(), shot: key, request: key }),
   ]),
   switch_project: z.object(pid),
+  project_history: z.strictObject({ project: key.optional() }),
+  rename_project: z.strictObject({ ...pid, revision: z.number().int(), storage: key, title }),
+  delete_project: z.strictObject({
+    ...pid,
+    revision: z.number().int(),
+    storage: key,
+    confirmTitle: title,
+    deleteExports: z.boolean().default(false),
+  }),
   config: configSchema,
   rights: z.object({ ...pid, rights: rightsSchema, shareGlobal: z.boolean().nullable().optional() }),
   review: z.object({
