@@ -14,7 +14,10 @@ const write = (file, value) => {
   fs.writeFileSync(dest, JSON.stringify(value))
 }
 const at = (index) => new Date(Date.now() - index * 60000).toISOString()
-const ids = Array.from({ length: 15 }, () => randomUUID())
+// Search matches each word across both titles and IDs. A random UUID could
+// contain "14" or "124" and add unrelated rows to the search below.
+const fixtureId = (i) => 'f00df00d-0000-4000-8000-' + i.toString(16).padStart(12, '0')
+const ids = Array.from({ length: 15 }, (_, i) => fixtureId(i))
 const [active, target, busy] = ids
 const filmName = '海岸-1080P-1234abcd.mp4'
 const filmPath = path.join(home, 'exports', filmName)
@@ -59,7 +62,7 @@ write('active.json', active)
 write(
   'jobs.json',
   Array.from({ length: 126 }, (_, i) => ({
-    id: randomUUID(),
+    id: fixtureId(0x1000 + i),
     project: i === 125 ? target : active,
     title: i === 125 ? '旧任务 · 夏潮' : '普通任务 ' + i,
     shot: '',
