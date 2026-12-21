@@ -20,7 +20,10 @@ export async function actionFixture(t, saved = {}) {
   await build({
     stdin: {
       contents: `
-        export {invoke} from './studio/actions'
+        export {invoke,imageWorker} from './studio/actions'
+        export {recoverImages} from './studio/image-worker'
+        export {imageTurn} from './studio/codex-image'
+        export {finish} from './studio/images'
         export {cfg, switchData, findProject, dirOf, commit, jobs, audit, home, reserveData, save} from './studio/base'
         export {takeNumber} from './studio/types'
         export {projectSummaries} from './studio/project-manager'

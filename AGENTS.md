@@ -14,6 +14,8 @@
 
 生图先查 pending_work 与 get_cast。使用 claim_image_task 领取，Codex 优先用会话内置 image_gen，完成后 complete_image_task 回填并 inspect_frame 核对。图片任务由 studio/images.ts 管理，禁止交给 Tela / H3 或私自切换付费接口。角色草稿和人工确认分开处理。跨库仅限用户选定的资料及授权后与剧本明确匹配的已确认项。不得改写用户的定稿或代替用户关闭意见。
 
+仅工作台的「立即生成」走 studio/image-worker.ts 和 studio/codex-image.ts。MCP 处理已授权的可领取任务，勿重复执行工作台正在生成的图片。调试使用隔离数据目录，默认测试不得消耗生图额度。
+
 角色复用以 studio/casting.ts 和 casting 返回值为准。先查有效项目权限和最新索引，再用 import_global 的 matchScript 补空位。只给真正缺少的定妆或音色准备候选，不替用户确认。授权或目录变更后重读项目，不缓存全局库权限。
 
 素材绑定以 studio/prep.ts 为准，保留旧版 refs 的读取能力。拍前规则写入 studio/assessment.ts，生成前请保持前端预览与服务端原文一致。作品重命名和归档只更新记录。原始媒体、已选素材与人工意见不得被自动覆盖。

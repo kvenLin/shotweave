@@ -38,6 +38,7 @@ import {
   switchData,
 } from './base'
 import { inputs, tools, uiOnly, type ToolName } from './contracts'
+import { ImageWorker } from './image-worker'
 import { asset, blocks, newShot, type Project, type Shot, type Actor, type Scope } from './types'
 import { compose, guide, draft, authorBrief, shotLook } from './prompts'
 import { effectiveShot, takePrompt } from './continuity'
@@ -119,6 +120,7 @@ export function state() {
     project: projects.get(prefs.active) || null,
     config: cfg,
     selfliftReady: valid('selflift'),
+    imageRuns: imageWorker.status(prefs.active),
     guide,
     jobs: queueView(),
     linkedQueue: linkedQueue(home, prefs.active),
@@ -339,11 +341,16 @@ export async function importMedia(p: Project, file: string, name: string, sid?: 
   return a
 }
 const receiving = new Set<string>()
+export const imageWorker = new ImageWorker((p) => auth('generate', p), returnPicture)
 export async function returnPicture(current: Project, task: string, args: any, upload?: string) {
   const check = () => {
     checkRev(current)
     const t = imageTask(current, task)
-    if (upload) guard(t.state === 'pending' || t.state === 'failed' || t.state === 'claimed', '任务已结束')
+    if (upload)
+      guard(
+        t.state === 'pending' || t.state === 'failed' || (t.state === 'claimed' && !t.direct),
+        '请先取消生成或重新登记',
+      )
     else {
       auth('generate', current)
       verify(t, args.lease)
@@ -371,7 +378,12 @@ export async function returnPicture(current: Project, task: string, args: any, u
       throw error
     }
     commit(current)
-    log(upload ? 'human' : 'agent', '图片回填', picture.name, current.id)
+    log(
+      upload ? 'human' : imageTask(current, task).direct ? 'worker' : 'agent',
+      '图片回填',
+      picture.name,
+      current.id,
+    )
     return { ...result, revision: current.rev }
   } finally {
     receiving.delete(task)
@@ -505,7 +517,7 @@ export async function invoke(
           (k) => !['agent', 'allowSetup', 'paused', 'activeOnly', 'shareGlobalByDefault'].includes(k),
         )
       )
-        guard(!jobs.some(pending), '请先等待队列完成再更换运行配置')
+        guard(!jobs.some(pending) && !imageWorker.busy, '请先等待队列完成再更换运行配置')
       for (const field of ['data', 'models', 'cache', 'exports'])
         if (a[field]) guard(path.isAbsolute(a[field]), '请使用绝对路径')
       const old = { ...cfg }
@@ -513,7 +525,7 @@ export async function invoke(
       if (
         a.data &&
         a.data !== old.data &&
-        (JSON.stringify(cfg) !== JSON.stringify(old) || jobs.some(pending))
+        (JSON.stringify(cfg) !== JSON.stringify(old) || jobs.some(pending) || imageWorker.busy)
       ) {
         reservation?.cancel()
         throw Error('项目目录或任务有更新，请重试')
@@ -533,6 +545,7 @@ export async function invoke(
         switchData()
         throw e
       }
+      imageWorker.recheck()
       log(actor, '修改设置', Object.keys(a).join(' / '))
       setImmediate(pump)
       return { ok: true }
@@ -544,6 +557,7 @@ export async function invoke(
         : undefined
       if (!matched) commit(p)
       activate(p.id)
+      imageWorker.recheck()
       log(actor, '创建项目', p.title, p.id)
       return {
         project: p.id,
@@ -575,7 +589,7 @@ export async function invoke(
       return dir
     }
     case 'shutdown':
-      guard(!jobs.some(pending), '任务进行中')
+      guard(!jobs.some(pending) && !imageWorker.busy, '任务进行中')
       setTimeout(() => process.exit(), 300)
       return true
   }
@@ -652,6 +666,7 @@ export async function invoke(
   }
   if (name === 'switch_project') {
     activate(current.id)
+    imageWorker.recheck()
     return true
   }
   if (name === 'get_project')
@@ -861,7 +876,32 @@ export async function invoke(
   if (a.shot) guard(s, '镜头不存在')
   let result = s?.id
   let extra: object = {}
+  let direct: ReturnType<typeof claim> | undefined
   switch (name) {
+    case 'start_imagegen': {
+      auth('generate', current)
+      guard(current.id === prefs.active, '请在当前项目内生成图片')
+      let task = a.task
+      if (!task) {
+        let request: string | undefined
+        if (s) {
+          const notes = (s.requests ??= [])
+          const existing = notes.find(
+            (n) => !n.closed && !n.answer && n.area === a.target && n.body === a.note,
+          )
+          request = existing?.id ?? id()
+          if (!existing) notes.unshift({ id: request, area: a.target, body: a.note, at: now() })
+        }
+        task = requestImage(p, { ...a, request })
+      }
+      const t = imageTask(p, task)
+      guard(!receiving.has(t.id), '该任务正在回填')
+      if (t.state === 'failed') manage(t, 'retry')
+      direct = claim(p, t, 'codex_imagegen')
+      t.direct = true
+      extra = { task: t.id }
+      break
+    }
     case 'manage_asset': {
       const item = asset(p, a.asset)
       guard(item, '素材不存在')
@@ -1283,6 +1323,9 @@ export async function invoke(
   checkRev(current, rev)
   Object.assign(current, p)
   commit(current)
+  if (direct) void imageWorker.enqueue(direct)
+  if (name === 'rights') imageWorker.recheck()
+  if (name === 'manage_image_task' && a.action === 'cancel') imageWorker.cancel(a.task)
   log(actor, name, (s ? s.title : p.title) + (a.decision ? ' · ' + a.decision : ''), p.id)
   const report = [
     'edit_project',

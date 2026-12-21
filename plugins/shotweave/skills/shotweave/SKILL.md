@@ -82,6 +82,8 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 
 ## 生图与回填
 
+用户在工作台点「立即生成」时，镜织会单独启动临时只读 Codex 会话，使用内置 ImageGen 并自动回填候选。`direct` 为真且处于认领中的任务由工作台处理，勿重复领取或生成。失败或中断时先核对已有图片，未经用户同意不要再次消耗额度。「交给 MCP」及普通生图备注仍按下面的协作流程处理。MCP 不提供代点「立即生成」的工具。
+
 用户请你处理生图待办时，先调用 `list_projects`、`pending_work` 和 `get_cast`。按指定项目和镜头工作。只有普通文字意见的事项先解释或调整，不自动消耗生图额度。需要新图时按以下步骤操作。
 
 1. 用 `list_image_tasks` 查看任务。用户要求等候时可用 `waitSeconds` 单次等待最多 40 秒。只处理用户指定范围内 `available` 为真的任务。界面已登记的任务不要重复创建。若用户直接在聊天中要求生图，可用 `request_image` 传 project、target、note。首尾帧使用 first / last 和 shot，场景及道具使用 reference，单人定妆照使用 portrait 和已登记的 role。修改原图时传 source 素材 ID。

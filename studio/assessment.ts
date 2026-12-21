@@ -1,4 +1,4 @@
-import { asset, cutInfo, cutReferences, type Project, type Shot, type Target } from './types'
+import { asset, cutInfo, cutReferences, type Project, type Shot, type Target, type ImageTask } from './types'
 import { compose, shotLook } from './prompts'
 import { motionLinked } from './motion'
 import { actionAdvice } from './action-timing'
@@ -33,6 +33,22 @@ export function stillPlan(p: Project, s: Shot, target: Target = 'reference') {
     .filter(Boolean)
     .join('\n')
   return { refs, cast, prompt, warn: [] as string[], engine: 'client_image_tool' }
+}
+
+// The preview and the actual submission must agree on which images leave the machine.
+export function picturePlan(p: Project, t: Pick<ImageTask, 'shot' | 'role' | 'target' | 'source' | 'note'>) {
+  const s = p.shots.find((v) => v.id === t.shot)
+  const plan = s && t.target !== 'portrait' ? stillPlan(p, s, t.target) : undefined
+  const cast = plan?.cast ?? castFor(p).filter((c) => c.role === t.role)
+  const refs = [...new Set([t.source, ...(plan?.refs ?? []), ...cast.map((c) => c.portrait?.id)])].filter(
+    (id): id is string => !!id,
+  )
+  const subject = t.role
+    ? '为「' + t.role + '」绘制清晰的单人定妆照，保留身份、发型、服饰和真实细节。'
+    : '单张参考图'
+  const base =
+    plan?.prompt || [p.ratio, shotLook(p.look), subject, cast[0]?.description].filter(Boolean).join('\n')
+  return { cast, refs, prompt: [base, t.note && '本次要求\n' + t.note].filter(Boolean).join('\n') }
 }
 
 function fingerprint(input: unknown) {

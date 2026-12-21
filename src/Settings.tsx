@@ -399,8 +399,8 @@ export function Settings() {
                 </select>
               </Field>
               <small>
-                生图由接入的 AI 领取。Codex 默认用内置 ImageGen，其他客户端使用你已授权的生图
-                API。工作台不会自动启动对话。
+                「立即生成」会调用本机 Codex 内置 ImageGen，使用 ChatGPT 账号额度。选择「交给
+                MCP」只登记待办，等待接入的 AI 认领。
               </small>
             </>
           )}

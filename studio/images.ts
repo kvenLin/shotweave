@@ -5,8 +5,8 @@ import { createHash } from 'node:crypto'
 import { dirOf, ensure, guard, id, mediaPath, now, under } from './base'
 import { ingest } from './media'
 import { asset, type ImageTask, type Project, type Shot, type Asset } from './types'
-import { activeImageTasks, availableImageTask, castFor, bindingOf } from './prep'
-import { stillPlan } from './assessment'
+import { activeImageTasks, availableImageTask, bindingOf } from './prep'
+import { picturePlan } from './assessment'
 import { shotLook } from './prompts'
 
 const ttl = 20 * 60 * 1000
@@ -46,7 +46,10 @@ export function requestImage(
     (t) =>
       t.shot === shot && t.source === source && t.role === role && t.target === target && t.note === note,
   )
-  if (previous) return previous.id
+  if (previous) {
+    if (request && !previous.request) previous.request = request
+    return previous.id
+  }
   const t: ImageTask = {
     id: id(),
     state: 'pending',
@@ -70,23 +73,19 @@ export function imageTask(p: Project, uid: string) {
 function brief(p: Project, t: ImageTask) {
   const s = p.shots.find((v) => v.id === t.shot)
   guard(!t.shot || s, '原镜头已移除')
-  const plan = s ? stillPlan(p, s, t.target === 'portrait' ? 'reference' : t.target) : undefined
-  const cast = plan?.cast ?? castFor(p).filter((c) => c.role === t.role)
+  const { cast, refs: sources, prompt } = picturePlan(p, t)
   const binding = s && bindingOf(p, s)
-  const sources = [...new Set([t.source, ...(plan?.refs || []), ...cast.map((c) => c.portrait?.id)])]
-  const refs = sources
-    .filter((uid): uid is string => !!uid)
-    .map((uid) => {
-      const a = asset(p, uid)
-      guard(a?.kind === 'image' && !a.archived, '关联参考图已失效')
-      return {
-        id: uid,
-        name: a.name,
-        source: t.source === uid,
-        slot: binding?.first === uid ? 'first' : binding?.last === uid ? 'last' : undefined,
-        role: cast.find((c) => c.portrait?.id === uid)?.role,
-      }
-    })
+  const refs = sources.map((uid) => {
+    const a = asset(p, uid)
+    guard(a?.kind === 'image' && !a.archived, '关联参考图已失效')
+    return {
+      id: uid,
+      name: a.name,
+      source: t.source === uid,
+      slot: binding?.first === uid ? 'first' : binding?.last === uid ? 'last' : undefined,
+      role: cast.find((c) => c.portrait?.id === uid)?.role,
+    }
+  })
   const idx = s ? p.shots.indexOf(s) : -1
   const adjacent = (v?: Shot) => v && { title: v.title, description: v.description, dialogue: v.dialogue }
   const context = s
@@ -99,13 +98,6 @@ function brief(p: Project, t: ImageTask) {
         next: adjacent(p.shots[idx + 1]),
       }
     : undefined
-  const subject = t.role
-    ? '为「' + t.role + '」绘制清晰的单人定妆照，保留身份、发型、服饰和真实细节。'
-    : '单张参考图'
-  const prompt = [
-    plan?.prompt || [p.ratio, shotLook(p.look), subject, cast[0]?.description].filter(Boolean).join('\n'),
-    '本次要求\n' + t.note,
-  ].join('\n')
   return {
     shot: t.shot,
     target: t.target,
@@ -124,7 +116,7 @@ function release(t: ImageTask) {
   delete t.expires
   t.updated = now()
 }
-function hashContext(p: Project, t: ImageTask) {
+export function hashContext(p: Project, t: ImageTask) {
   return digest(JSON.stringify(brief(p, t)))
 }
 export function claim(p: Project, t: ImageTask, provider: 'codex_imagegen' | 'client_api') {
@@ -132,6 +124,8 @@ export function claim(p: Project, t: ImageTask, provider: 'codex_imagegen' | 'cl
   const plan = brief(p, t)
   const refs = plan.refs.map((a) => ({ ...a, path: mediaPath(p, a.id) }))
   const lease = id()
+  delete t.direct
+  delete t.message
   Object.assign(t, {
     state: 'claimed',
     leaseHash: digest(lease),
@@ -173,6 +167,7 @@ export function manage(t: ImageTask, action: 'cancel' | 'retry' | 'fail' | 'exte
     )
     t.state = 'pending'
     delete t.provider
+    delete t.direct
   } else t.state = action === 'fail' ? 'failed' : 'cancelled'
   t.message = message
   release(t)

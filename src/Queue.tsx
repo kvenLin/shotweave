@@ -106,7 +106,7 @@ function JobRow({ j, owner }: { j: LocalJob; owner: string }) {
 }
 
 function PictureRow({ t, owner }: { t: Picture; owner: string }) {
-  const { p, show } = useStudio()
+  const { p, show, state } = useStudio()
   return (
     <article className={'queue-job ' + phase(t)}>
       <small>
@@ -118,7 +118,7 @@ function PictureRow({ t, owner }: { t: Picture; owner: string }) {
           {t.available
             ? '待 AI 领取'
             : t.state === 'claimed'
-              ? 'AI 制作中'
+              ? state.imageRuns?.[t.id] || 'AI 制作中'
               : t.state === 'returned'
                 ? '已回填'
                 : progress[phase(t)]}

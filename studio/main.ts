@@ -30,7 +30,8 @@ import {
   jobs,
   reserveData,
 } from './base'
-import { invoke, state, importMedia, returnPicture } from './actions'
+import { invoke, state, importMedia, returnPicture, imageWorker } from './actions'
+import { recoverImages } from './image-worker'
 import { holdProject } from './project-manager'
 import { collection } from './base'
 import { imageInstructions } from './images'
@@ -44,7 +45,7 @@ import { levels } from './levels'
 
 let inFlight = 0
 let retiring = false
-const busy = () => inFlight > 0 || jobs.some(pending)
+const busy = () => inFlight > 0 || jobs.some(pending) || imageWorker.busy
 const staticFiles = new Map<string, Buffer>()
 const files: Record<string, string> = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css' }
 function json(res: ServerResponse, data: unknown, status = 200) {
@@ -196,6 +197,7 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
     chunks.push(b)
   }
   const { name, args, client } = JSON.parse(Buffer.concat(chunks).toString())
+  if (name === 'start_imagegen') guard(!ai && req.headers.origin === url, '请从本机镜织工作台发起生图')
   guard(typeof name === 'string', '操作名称无效')
   const release =
     typeof args?.project === 'string' &&
@@ -237,6 +239,7 @@ async function serve() {
   })
   try {
     switchData()
+    recoverImages()
     recover()
     save(ticket, { pid: process.pid, token, url, version })
     console.log('ShotWeave ' + url)

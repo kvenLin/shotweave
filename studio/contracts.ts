@@ -765,6 +765,18 @@ export type ToolName = keyof typeof tools
 const projectSelection = { ...pid, revision: z.number().int(), storage: key }
 const deletionOptions = { confirm: z.literal(true), deleteExports: z.boolean().default(false) }
 export const uiOnly = {
+  start_imagegen: z.union([
+    z.strictObject({ ...pid, revision: z.number().int(), task: key }),
+    z.strictObject({
+      ...pid,
+      revision: z.number().int(),
+      shot: key.optional(),
+      target: z.enum(['first', 'last', 'reference', 'portrait']),
+      role: role.optional(),
+      note: message,
+      source: key.optional(),
+    }),
+  ]),
   delete_takes: z.strictObject({
     ...projectSelection,
     shot: key,

@@ -11,6 +11,7 @@ export type State = {
   project: Project | null
   config: Config
   selfliftReady: boolean
+  imageRuns?: Record<string, string>
   guide: string[][]
   audit: Entry[]
   jobs: Job[]

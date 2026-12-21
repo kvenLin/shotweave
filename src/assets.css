@@ -40,6 +40,57 @@
 .image-path > svg {
   color: var(--green);
 }
+.draw-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.draw-brief {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 4px 0;
+}
+.draw-brief summary {
+  color: var(--green);
+  cursor: pointer;
+}
+.draw-brief pre {
+  max-height: 158px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.draw-brief .ref-strip {
+  margin: 8px 0;
+}
+.draw-actions button:first-child {
+  margin-right: auto;
+}
+.image-job .task-state.claimed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.image-job .task-state.claimed::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.image-job .row.wrap {
+  row-gap: 8px;
+}
+.image-job button.primary {
+  min-height: 32px;
+  font-size: 13px;
+}
+.image-job small {
+  overflow-wrap: anywhere;
+}
+.desk-banner .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .image-path div {
   flex: 1;
 }

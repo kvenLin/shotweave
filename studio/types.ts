@@ -26,6 +26,7 @@ export type ImageTask = {
   created: string
   updated: string
   provider?: 'codex_imagegen' | 'client_api' | 'manual'
+  direct?: boolean
   expires?: number
   leaseHash?: string
   result?: string

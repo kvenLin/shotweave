@@ -3,7 +3,7 @@ import { ArrowRight, CircleCheck, Copy, ImagePlus, Images, Sparkles, Workflow } 
 import { useStudio, media, Field, Modal, UploadButton, Empty, pad } from './ui'
 import { Overlay } from './Overlay'
 import { activeImageTasks, availableImageTask } from '../studio/prep'
-import { stillPlan } from '../studio/assessment'
+import { picturePlan } from '../studio/assessment'
 import { asset, type Shot, type ImageTask } from '../studio/types'
 
 export const names = { first: '首帧', last: '尾帧', reference: '参考图', portrait: '定妆照' }
@@ -24,6 +24,26 @@ export function ImageLink({ shot }: { shot?: Shot }) {
     </button>
   )
 }
+function Brief({ input }: { input: Pick<ImageTask, 'target' | 'shot' | 'role' | 'source' | 'note'> }) {
+  const { p } = useStudio()
+  const { prompt, refs } = picturePlan(p, input)
+  return (
+    <details className="draw-brief">
+      <summary>查看发送内容{refs.length ? ' · ' + refs.length + ' 张参考图' : ''}</summary>
+      {refs.length > 0 && (
+        <div className="ref-strip">
+          {refs.map((id) => (
+            <span key={id}>
+              <img src={media(p, id, true)} />
+              {asset(p, id)?.name || '原图不可用'}
+            </span>
+          ))}
+        </div>
+      )}
+      <pre>{prompt}</pre>
+    </details>
+  )
+}
 export function RequestPicture({
   target,
   shot,
@@ -38,27 +58,37 @@ export function RequestPicture({
   close: () => void
 }) {
   const { p, act, show, state } = useStudio()
-  const plan = shot && target !== 'portrait' ? stillPlan(p, shot, target) : undefined
   const [text, edit] = useState(''),
     [busy, set] = useState(false)
-  const refs = [...new Set([...(source ? [source] : []), ...(plan?.refs || [])])]
+  const enabled = state.config.agent && p.rights.includes('read') && p.rights.includes('generate')
   const hint = {
     first: '例如，双手自然放下，等她问完再抬手。保持原来的构图。',
     last: '例如，动作落在回眸的一瞬，保持光线与首帧一致。',
     portrait: '写明角色年龄、五官、服饰与气质，或指定需要保留和调整的细节。',
     reference: '描述要画的主体，或写下你想调整的细节。',
   }[target]
-  const send = async () => {
+  const send = async (direct: boolean) => {
+    if (busy || !text.trim()) return
     set(true)
-    const r = shot
-      ? await act('request_changes', {
+    const r = direct
+      ? await act('start_imagegen', {
           project: p.id,
-          shot: shot.id,
-          area: target,
-          body: text.trim(),
-          image: true,
+          revision: p.rev,
+          shot: shot?.id,
+          target,
+          note: text.trim(),
+          role,
+          source,
         })
-      : await act('request_image', { project: p.id, target, note: text.trim(), role, source })
+      : shot
+        ? await act('request_changes', {
+            project: p.id,
+            shot: shot.id,
+            area: target,
+            body: text.trim(),
+            image: true,
+          })
+        : await act('request_image', { project: p.id, target, note: text.trim(), role, source })
     set(false)
     if (r) {
       close()
@@ -67,14 +97,14 @@ export function RequestPicture({
   }
   return (
     <Overlay
-      title={'交给 AI 画' + names[target] + (shot || role ? ' · ' + (shot?.title || role) : '')}
+      title={'生成' + names[target] + (shot || role ? ' · ' + (shot?.title || role) : '')}
       onClose={close}
     >
       <div className="image-path">
         <Sparkles />
         <div>
           <b>Codex 内置 ImageGen</b>
-          <small>其他客户端可调用已授权的生图 API</small>
+          <small>本机 Codex · 使用 ChatGPT 登录</small>
         </div>
         <ArrowRight />
         <Images />
@@ -93,38 +123,43 @@ export function RequestPicture({
           placeholder={hint}
         />
       </Field>
-      {refs.length > 0 && (
-        <div className="ref-strip">
-          {refs.map((id) => (
-            <span key={id}>
-              <img src={media(p, id, true)} />
-              {asset(p, id)?.name}
-            </span>
-          ))}
-        </div>
-      )}
-      {plan && (
-        <details>
-          <summary>查看随附的画面要求</summary>
-          <pre>{plan.prompt}</pre>
-        </details>
-      )}
-      <small>提交后，请在接入镜织的 AI 对话里让它处理待办。新图单独保存，原图和已选版本都会保留。</small>
-      {(!state.config.agent || !p.rights.includes('read') || !p.rights.includes('generate')) && (
+      <Brief input={{ target, shot: shot?.id, role, source, note: text.trim() }} />
+      <small>
+        立即生成会将本次画面要求和所示参考图发送给 Codex，使用账号额度。新图自动回填为候选。交给 MCP
+        仅登记待办。
+      </small>
+      {!enabled && (
         <small className="amber">本项目尚未开放 AI 读取或生成权限。可先登记，再到 MCP 设置中开启。</small>
       )}
-      <div className="end">
-        <button onClick={close}>取消</button>
-        <button className="primary" disabled={!text.trim() || busy} onClick={send}>
+      <div className="end draw-actions">
+        <button onClick={close} disabled={busy}>
+          取消
+        </button>
+        <button disabled={!text.trim() || busy} onClick={() => send(false)}>
           <ImagePlus />
-          提交生图备注
+          交给 MCP
+        </button>
+        <button className="primary" disabled={!enabled || !text.trim() || busy} onClick={() => send(true)}>
+          <Sparkles />
+          立即生成
         </button>
       </div>
     </Overlay>
   )
 }
 export function ImageDesk() {
-  const { p, act, show, select, go, notify, inspect, ask } = useStudio()
+  const { p, act, show, select, go, notify, inspect, ask, state } = useStudio()
+  const [pending, submit] = useState('')
+  const enabled = state.config.agent && p.rights.includes('read') && p.rights.includes('generate')
+  async function generate(task: string) {
+    if (pending) return
+    submit(task)
+    try {
+      await act('start_imagegen', { project: p.id, task, revision: p.rev })
+    } finally {
+      submit('')
+    }
+  }
   const [view, set] = useState('all')
   const tasks = p.imageTasks || []
   const displayed = tasks.filter(
@@ -155,14 +190,18 @@ export function ImageDesk() {
         <div className="row">
           <h3>
             <Sparkles />
-            交给接入的 AI
+            Codex ImageGen
           </h3>
-          <button className="primary" onClick={() => send()}>
+          <button onClick={() => send()}>
             <Copy />
-            复制全部待办给 Codex
+            复制 MCP 待办
           </button>
         </div>
-        <p>Codex 默认用内置 ImageGen。提交不会唤醒空闲对话。让 AI 处理待办后，生成的图片会回到这里。</p>
+        <p>
+          点击「立即生成」将本项要求和关联图片发送给本机已登录的 Codex，使用账号额度。也可以复制指令交给 MCP
+          客户端。图片回填后点击缩略图查看。
+        </p>
+        {!enabled && <small className="amber">请先在「AI 接入」开启项目读取和生成权限。</small>}
         <details open={copy} onToggle={(e) => expand(e.currentTarget.open)}>
           <summary>查看指令</summary>
           <pre>{instruction(selected)}</pre>
@@ -185,11 +224,18 @@ export function ImageDesk() {
           const item = t.result && asset(p, t.result)
           const open = t.state === 'claimed' || t.state === 'pending'
           const expired = t.state === 'claimed' && availableImageTask(t)
+          const stage = t.direct && t.state === 'claimed' && state.imageRuns?.[t.id]
           const manage = async (action: 'cancel' | 'retry') => {
             if (
               action === 'cancel' &&
               t.state === 'claimed' &&
-              !(await ask('取消这次回填？', '接入的 AI 可能仍在生成，取消后这次认领会失效。', '取消任务'))
+              !(await ask(
+                '取消这次回填？',
+                t.direct
+                  ? '将中断本次请求，已提交的生成可能已使用额度。'
+                  : '接入的 AI 可能仍在生成，取消后这次认领会失效。',
+                '取消任务',
+              ))
             )
               return
             await act('manage_image_task', { project: p.id, task: t.id, action })
@@ -206,10 +252,11 @@ export function ImageDesk() {
                   </strong>
                   <span className={'task-state ' + t.state}>
                     {t.state === 'returned' && <CircleCheck />}
-                    {expired ? '可重新领取' : stages[t.state]}
+                    {expired ? '可重新领取' : stage || stages[t.state]}
                   </span>
                 </div>
                 <p>{t.note}</p>
+                {(availableImageTask(t) || t.state === 'failed') && (!t.shot || shot) && <Brief input={t} />}
                 {t.message && <small>{t.message}</small>}
                 <div className="row wrap">
                   <small>
@@ -220,14 +267,26 @@ export function ImageDesk() {
                         t.provider
                       ]}
                   </small>
-                  <div className="row">
+                  <div className="row wrap">
+                    {(availableImageTask(t) || t.state === 'failed') && (!t.shot || shot) && (
+                      <button
+                        className="primary"
+                        disabled={!enabled || !!pending}
+                        onClick={() => generate(t.id)}
+                      >
+                        <Sparkles />
+                        {t.state === 'failed' ? '重新生成' : '立即生成'}
+                      </button>
+                    )}
                     {availableImageTask(t) && (
                       <button className="link" onClick={() => send(t.id)}>
                         <Copy />
                         只复制这张
                       </button>
                     )}
-                    {(open || t.state === 'failed') && <UploadButton task={t.id} label="手动回填" />}
+                    {(open || t.state === 'failed') && !(t.direct && t.state === 'claimed') && (
+                      <UploadButton task={t.id} label="手动回填" />
+                    )}
                     {open && (
                       <button className="link" onClick={() => manage('cancel')}>
                         取消任务
