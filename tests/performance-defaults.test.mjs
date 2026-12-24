@@ -143,3 +143,120 @@ test('Existing precision, budget, selected take, explicit size, custom sampling 
   assert.match(sunrise.prompt, /Night turns into dawn/)
   assert.doesNotMatch(sunrise.prompt, /one consistent time/)
 })
+test('Acting plan binds the silent listener after reordered speakers and keeps preview identical to the queued text', async (t) => {
+  const { api, ids, call, at, inspect, edit, read } = await fixture(t)
+  const binding = { first: '', last: '', extras: ids.slice(0, 6), voices: [{ role: '乙', audio: ids[6] }] }
+  await edit(1, { binding })
+  const before = await inspect(1)
+  const acting = {
+    intent: '挽留',
+    scene: '车站',
+    scale: 'close',
+    skin: 'rain',
+    light: 'Cool side light.',
+    move: 'still',
+    blocking: 'S2 stands on the left.',
+    beats: [
+      {
+        role: '甲',
+        line: 1,
+        word: '吧',
+        gaze: 'At his sleeve.',
+        action: 'Fingers let go.',
+        au: ['AU4', 'AU7'],
+        exit: 'Still looking down.',
+      },
+    ],
+  }
+  await edit(1, { acting })
+  const { prompt, video, sentRefs, revision, direction } = await inspect(1)
+  assert.deepEqual(direction.acting, acting)
+  assert.deepEqual(sentRefs, ids)
+  assert.equal(video.revision, before.video.revision + 1)
+  assert.deepEqual(video, { ...before.video, revision })
+  assert.match(
+    prompt,
+    /Around [0-9.]+s, <Subject 2> \(S2\) Gaze: At his sleeve.*Fingers let go.*eyelids narrow/,
+  )
+  assert.match(prompt, /rain beads.*anchored/)
+  assert.doesNotMatch(prompt, /挽留|AU4|AU7/)
+  assert.equal(prompt.split('走吧。').length, 2)
+  assert.deepEqual(read().shots[1].binding, binding)
+  const image = await inspect(1, { target: 'first' })
+  assert.match(image.prompt, /rain beads/)
+  assert.doesNotMatch(image.prompt, /Still looking down/)
+  assert.match((await inspect(1, { target: 'last' })).prompt, /Still looking down/)
+  const { job } = await call('generate_shot', { ...at(1), kind: 'video', revision, expectedPrompt: prompt })
+  assert.equal(api.jobs.find((j) => j.id === job).recipe.prompt, prompt)
+})
+test('Acting checks flag conflicts and invalidate stale advice without rewriting a locked prompt', async (t) => {
+  const { edit, inspect, at, call } = await fixture(t)
+  const original = await inspect(0)
+  const check = async () => (await call('assess_shots', at(0))).shots[0]
+  await call('write_assessment', {
+    ...at(0),
+    fingerprint: (await check()).fingerprint,
+    first: 'keep',
+    last: 'optional',
+    reason: '核对过起幅',
+  })
+  await edit(0, {
+    acting: {
+      scene: '甲',
+      propOut: '右手杯子',
+      scale: 'wide',
+      skin: 'sweat',
+      beats: [{ role: '甲', at: 0.1, action: 'He nods.', au: ['AU4'] }],
+    },
+  })
+  assert.ok((await check()).stale)
+  const wide = await inspect(0)
+  assert.match(wide.warn.join(' '), /远景略去/)
+  assert.doesNotMatch(wide.prompt, /brows draw|hairline/)
+  await edit(1, {
+    acting: {
+      scene: '甲',
+      propIn: '左手杯子',
+      beats: [
+        { role: '乙', word: '明天', line: 1, action: 'Wrong cue.' },
+        { role: '丙', at: 28, action: 'Phantom.' },
+      ],
+    },
+  })
+  const bad = await inspect(1)
+  assert.doesNotMatch(bad.prompt, /Wrong cue|Phantom/)
+  for (const pattern of [/持物记录不同/, /触发词/, /未登记/, /超出本镜/])
+    assert.match(bad.checks.issues.join(' '), pattern)
+  await edit(0, { prompt: original.prompt })
+  assert.equal((await inspect(0)).prompt, original.prompt)
+  await edit(0, { acting: null, prompt: '' })
+  assert.equal((await inspect(0)).prompt, original.prompt)
+})
+test('Short interruptions are opt-in and invalid cues cannot inject H3 tags or replay in windows', async (t) => {
+  const { edit, inspect } = await fixture(t)
+  await edit(1, { dialogue: '甲：你听我说。\n乙：够了。', seconds: 7 })
+  const normal = await inspect(1)
+  await edit(1, { acting: { interrupt: 2 } })
+  const cross = await inspect(1)
+  assert.match(cross.prompt, /cuts in briefly/)
+  assert.doesNotMatch(cross.prompt, /No overlap/)
+  assert.equal(
+    (normal.direction.estimate.beats[1].at - cross.direction.estimate.beats[1].at).toFixed(1),
+    '0.5',
+  )
+  for (const b of [
+    { action: '<d>bad</d>' },
+    { event: 'A || B' },
+    { au: ['AU88'] },
+    { au: ['AU4', 'AU4'] },
+    { action: '不写中文' },
+  ])
+    await assert.rejects(edit(1, { acting: { beats: [{ role: '甲', ...b }] } }))
+  await edit(2, {
+    english: 'He pauses.||He leaves.',
+    acting: { beats: [{ role: '乙', action: 'Repeat me.' }] },
+  })
+  const long = await inspect(2)
+  assert.doesNotMatch(long.prompt, /Repeat me/)
+  assert.match(long.warn.join(' '), /分窗/)
+})

@@ -30,6 +30,13 @@ for (const f of [
   'shotweave-director/SKILL.md',
   'shotweave-director/references/continuity.md',
   'shotweave-director/references/performance.md',
+  'shotweave-director/references/microacting.md',
+  'shotweave-director/references/facial-actions.md',
+  'shotweave-director/references/skin-realism.md',
+  'shotweave-director/references/dialogue-performance.md',
+  'shotweave-director/references/spatial-direction.md',
+  'shotweave-director/references/cinematography.md',
+  'shotweave-director/references/performance-review.md',
   'shotweave-director/agents/openai.yaml',
 ]) {
   pairs.push(['skills/' + f, 'skills/' + f])

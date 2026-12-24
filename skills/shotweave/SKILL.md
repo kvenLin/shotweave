@@ -5,11 +5,17 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 
 # 镜织协作
 
+拍摄、评片与补拍自动使用[导演手册](../shotweave-director/SKILL.md)。跨会话接手时读 pending_work 的 unreviewedTakes、retakeQueue 和 directorBudget。查 get_direction 的 coach 复用适合本镜的经验，核对实发参考和前镜出点。生成后在当前委托范围内主动逐条用 get_direction 的 shot、screen.take 看画面并听原声，record_take_review 记录 lesson。先选已有候选或建议裁剪。只有获准且预算已开，才按[补拍步骤](../shotweave-director/references/performance-review.md)提交单一变量。不得代用户开启、刷新预算、发布全局经验、审核或导出。
+
 用户要找项目或清理项目时，`open_studio` 传 `page=projects` 打开项目管理。可搜索、筛选、重命名、跨页多选或全选筛选结果。删除前由用户核对范围并点击确认，无需输入项目名。独立导出目录的受管成片默认保留，可在弹窗内勾选一并清理。查任务与操作记录用 `page=queue`，可选单个项目或全部。查看历史无需切换创作项目。AI 查询仍受当前项目授权限制。
 
 用户要整理某个分镜的视频时，打开 `page=edit`，引导在该镜的「管理版本」预览和勾选。全选未选用版本会保留当前选片。手动删除当前选片后需重新选片或拍摄。其余版本编号不变，仍有引用的媒体保留。项目和版本删除都只在工作台确认，MCP 不提供删除工具。
 
 创作或重拍时读取[镜织短片导演](../shotweave-director/SKILL.md)，或调用 get_direction 获取同版手册、每镜实际音色和候选观察。用 inspect_voice 直接试听已生成视频，再用 record_take_review 记录每条视频的取舍。人工审核与这些建议独立。
+
+## 真人分镜
+
+新写实人物镜头按[真人表演设计与检查](../shotweave-director/SKILL.md#真人表演设计与检查)填写可选 acting，按需给 get_direction 传 topics。原有画面和手写原文优先保留。拍前看 inspect_prompt 的 checks 和实发参考，评片时可给 record_take_review 附加 observations。
 
 ## 质量、动作与候选
 

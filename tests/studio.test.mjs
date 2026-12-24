@@ -848,11 +848,14 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       await assert.rejects(ai('record_take_review', { ...note, shot: other }), /本镜/)
       await assert.rejects(ai('record_take_review', note), /区间/)
       await assert.rejects(ai('record_take_review', { ...note, range: { start: 0.2, end: 1.5 } }), /区间/)
+      const observations = { trigger: '0.3 秒收手', sync: '尾音和收口同步', retry: '只改起手时间' }
+      await ai('record_take_review', { ...note, observations, range: { start: 0.25, end: 0.75 } })
       await ai('record_take_review', { ...note, range: { start: 0.25, end: 0.75 } })
       const cut = (s) => [s.take, s.trimIn, s.trimOut, s.volume, s.review]
       assert.deepEqual(cut(await get()), [take, 0.125, 0.875, 0.73, 'pending'])
       const d = (await ai('get_direction', ref)).shots[0]
       assert.equal(d.takes.find((x) => x.selected).observation.sound, note.sound)
+      assert.deepEqual(d.takes.find((x) => x.selected).observation.observations, observations)
       assert.deepEqual((await ai('pending_work', { project })).unreviewedTakes, [{ shot, take: alt }])
       await ai('edit_cut', { ...ref, take: alt, trimIn: 0.25, trimOut: 0.75, volume: 0.59 })
       await ai('edit_cut', { ...ref, take })

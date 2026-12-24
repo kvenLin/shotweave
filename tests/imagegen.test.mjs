@@ -45,6 +45,8 @@ test('portrait edit sends only the requested source and confirmed portrait, keep
       description: '青灰色蓑衣',
     },
   ]
+  p.shots[0].roles = [role]
+  p.shots[0].acting = { skin: 'rain', scale: 'close' }
   const before = structuredClone(p.cast)
   let received
   worker.render = async (plan) => {
@@ -66,6 +68,8 @@ test('portrait edit sends only the requested source and confirmed portrait, keep
   )
   assert.equal(received.refs[1].path, path.join(root, 'media', 'portrait.png'))
   assert.match(received.prompt, /青灰色蓑衣/)
+  assert.match(received.prompt, /鼻翼与眼下/)
+  assert.doesNotMatch(received.prompt, /rain beads/)
   assert.match(received.prompt, /保留发型/)
   assert.deepEqual(p.cast, before)
   assert.equal(p.assets[0].parent, source)

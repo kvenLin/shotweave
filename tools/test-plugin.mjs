@@ -172,6 +172,24 @@ try {
   assert.equal(installedGuide.trim(), fs.readFileSync(guide, 'utf8').trim())
   const acting = await call('get_direction', { project, shot, performance: true })
   assert.equal(acting.performance.trim(), installedGuide.trim())
+  const topics = [
+    'microacting',
+    'facial-actions',
+    'skin-realism',
+    'dialogue-performance',
+    'spatial-direction',
+    'cinematography',
+    'performance-review',
+  ]
+  const reading = await call('get_direction', { project, shot, topics })
+  for (const topic of topics) {
+    const f = 'skills/shotweave-director/references/' + topic + '.md'
+    assert.equal(reading.topics[topic].trim(), fs.readFileSync(f, 'utf8').trim())
+    assert.equal(
+      reading.topics[topic].trim(),
+      fs.readFileSync(path.join(result.installedPath, f), 'utf8').trim(),
+    )
+  }
   assert.equal(acting.revision, direction.revision)
   const p = await call('get_project', { project })
   assert(p.blockers.length && !p.exports.length)

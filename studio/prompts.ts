@@ -1,6 +1,8 @@
 import { asset, cutReferences, newShot, type Project, type Shot } from './types'
 import { bindingOf, linesOf, castFor } from './prep'
+import { directionNotes, handoff, stage } from './acting'
 import { delivery } from './director'
+import { readTime } from './practice'
 import { cueText, pinText, framesFor } from './quality'
 import { actionPrompt, fightBlocking } from './action-timing'
 import { hasPerformers, preferReferences } from './video'
@@ -43,7 +45,10 @@ export const guide = [
     '先定人，再定景',
     '每位角色绑定一张清晰定妆图和一段干净音色。写明位置、视线、光向和服装，换景仍保留五官与肤色。',
   ],
-  ['听到哪句才有反应', '听者听到关键词后可以停下手上的事，或等话说完才移开目光。让前一种神态自然留到下一镜。'],
+  [
+    '听到哪句才有反应',
+    '听者听到关键词后可以停下手上的事，或等话说完才移开目光。让前一种神态自然留到下一镜。',
+  ],
   [
     '用上一镜接动作',
     '首帧选动作发生之前。接续时先对视，再靠近，避免跳过动机。接触时用稍远的机位检查侧脸、手和遮挡。',
@@ -160,16 +165,22 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
     const phases = parts.map((english, i) =>
       compose(
         p,
-        { ...s, english: english.trim(), seconds: s.seconds / parts.length },
+        { ...s, acting: undefined, english: english.trim(), seconds: s.seconds / parts.length },
         Math.round(((i + 1) * frames) / parts.length) - Math.round((i * frames) / parts.length),
       ),
     )
     return {
       prompt: phases.map((v) => v.prompt).join('\n||\n'),
-      warn: [...new Set(phases.flatMap((v) => v.warn))],
+      warn: [...new Set([...directionNotes(p, s), ...phases.flatMap((v) => v.warn)])],
     }
   }
-  const warn: string[] = []
+  const warn: string[] = directionNotes(p, s)
+  if (
+    !s.prompt.trim() &&
+    !s.motion &&
+    s.acting?.beats?.some((b) => !b.line && b.at != null && b.at >= frames / 24 && b.at < s.seconds)
+  )
+    warn.push('实际生成帧数不足，末尾触发点没有写入原文。请前移或向上留足。')
   const input = s.refs.map((id) => asset(p, id)).filter((a) => !!a)
   const pics = input.filter((a) => a?.kind === 'image'),
     audio = input.filter((a) => a?.kind === 'audio')
@@ -191,7 +202,7 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
   const describe = cjk.test(visual) ? hints.join(' ') : visual
   if (cjk.test(visual)) warn.push('本地规则只提取已识别的动作与场景，建议交给接入的 AI 补齐英文画面。')
   if (!describe) warn.push('画面缺少具体动作，请在英文画面栏补充，或让 AI 扩写。')
-  if (acts.join('').length > (4.8 * frames) / 24) warn.push('对白偏长，建议延长镜头或拆成两镜。')
+  if (readTime(acts.join(' ')) > frames / 24 + 0.35) warn.push('对白偏长，建议延长镜头或拆成两镜。')
   if (audio.length > 0 && speaking.size !== audio.length)
     warn.push('音色数量与说话人数量不同，请核对参考顺序。')
   if (/竖|举|抬/.test(s.description) && /指|手/.test(s.description) && acts.length > 1)
@@ -346,18 +357,22 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
   const plan = delivery({ ...s, seconds: frames / 24 })
   if (!s.prompt.trim() && plan.spare > 1.5)
     warn.push('台词短，余量较长。给停顿设计一个具体反应，或在剪辑时收紧。')
-  const timing = plan.beats.map(({ text, role, at, turn }) => {
+  const design = stage(s, roles, plan.beats, frames / 24)
+  const overlap = plan.beats.some((_, i) => handoff(s, i, plan.beats))
+  const timing = plan.beats.map(({ text, role, at, turn }, i) => {
     const person = roles.indexOf(role || bind.voices[0]?.role || 'S1') + 1
     const words = text.replace(/[<>]/g, '')
-    const deliveryNote = /[?？]$/.test(words)
-      ? 'asks, watching for the answer'
-      : turn
-        ? 'answers in response to the last speaker'
-        : 'speaks in a conversational register'
+    const deliveryNote = handoff(s, i, plan.beats)
+      ? 'cuts in briefly over the preceding final syllable'
+      : /[?？]$/.test(words)
+        ? 'asks, watching for the answer'
+        : turn
+          ? 'answers in response to the last speaker'
+          : 'speaks in a conversational register'
     return (
       'Around ' +
       at.toFixed(1) +
-      's only <Subject ' +
+      (overlap ? 's <Subject ' : 's only <Subject ') +
       person +
       '> (S' +
       person +
@@ -366,7 +381,7 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
       ' <d>[Chinese] ' +
       words +
       '</d>.' +
-      (words.length <= 10 && /[,，]/.test(words)
+      (!overlap && words.length <= 10 && /[,，]/.test(words)
         ? ' Carry the short address and its continuation in one breath.'
         : '')
     )
@@ -395,7 +410,8 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
       's. One continuous take. ' +
       summary +
       ' ' +
-      (performance
+      (design ? design + ' ' : '') +
+      (performance && !design
         ? 'Let the gaze respond to the action. Keep weight shifts grounded and let movement settle naturally. '
         : '') +
       (blocking ? blocking + ' ' : '') +
@@ -413,9 +429,11 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
         : smile
           ? ' Express the smile through the eyes and cheeks only, without audible laughter or added vocalizations.'
           : '') +
-      (speaking.size > 1
-        ? ' Only the speaker articulates. Let the listener register the words with a change in gaze before answering. No overlap.'
-        : '') +
+      (overlap
+        ? ' Overlap voices only at the marked interruption. Keep each mouth synced to its own line.'
+        : speaking.size > 1
+          ? ' Only the speaker articulates. Let the listener register the words with a change in gaze before answering. No overlap.'
+          : '') +
       (motion
         ? ' Match each initiation, contact, reaction and recovery in order, with continuous weight transfer. No added freeze, reverse, cut or overlay.'
         : (acts.length || !s.modeSource ? ' Follow the physical action through the end of the line.' : '') +
@@ -460,4 +478,5 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
 }
 export const authorBrief =
   'Write an original short film from the user idea. Output a single JSON object {title,script,look,shots:[{title,description,english,roles,dialogue,seconds}]}. Include a roles array of visible character names per shot. Use Chinese for title, script, description and one dialogue line per speaker with name：words. Use cinematic English only for look and english. Keep look limited to shared visual style. Describe time of day, exact blocking and natural cause and effect within each shot. 3 to 8 shots of 3 to 10 seconds. One action per shot. No music. ' +
+  'For realistic close-ups optionally add acting with intent in Chinese, scale (close/medium/wide), skin (natural/dry/sweat/rain), blocking and light in English, beats [{role,line,word,gaze,action,exit}]. Use the reacting role, one-based dialogue line, exact trigger word, and short English actions. Omit line and word for silent actions, use at in seconds. Never repeat dialogue in actions. ' +
   guide.map((g) => g.join(' ')).join(' ')

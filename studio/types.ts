@@ -37,6 +37,9 @@ export type Binding = { first: string; last: string; extras: string[]; voices: V
 export type Advice = 'keep' | 'redo' | 'optional'
 export type Assessment = { reason: string; first: Advice; last: Advice; fingerprint: string; at: string }
 export type TakeReview = {
+  by?: Actor
+  lesson?: import('./contracts').Lesson
+  observations?: import('./contracts').Observations
   recommendation: 'use' | 'trim' | 'retake' | 'check'
   performance: string
   sound: string
@@ -53,6 +56,8 @@ export type RequestNote = {
   closed?: boolean
 }
 export type Asset = {
+  screening?: import('./screening').Screening
+  retake?: RetakeRecord
   enhancement?: import('./video').EnhancementInfo
   motionSource?: import('./motion').Motion
   motionCheck?: import('./motion').MotionCheck
@@ -102,6 +107,7 @@ export type Asset = {
   seed?: number
 }
 export type Shot = {
+  acting?: import('./contracts').Acting | null
   tuning?: import('./contracts').Tuning
   motion?: import('./motion').Motion
   id: string
@@ -164,6 +170,8 @@ export type LibraryItem = Film & {
   bytes: number
 }
 export type Project = {
+  budgetPlan?: { id: string; limit: number; minutes: number; since: string }
+  playbook?: { id: string; lesson: import('./contracts').Lesson; at: string }[]
   id: string
   title: string
   idea: string
@@ -184,7 +192,15 @@ export type Project = {
   rights: Scope[]
   exports: Film[]
 }
+export type RetakeRecord = {
+  base: string
+  campaign: string
+  variable: 'prompt' | 'seed'
+  goal: string
+  estimated: number
+}
 export type Job = {
+  retake?: RetakeRecord
   id: string
   project: string
   shot: string

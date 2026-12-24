@@ -18,6 +18,9 @@ import {
 } from './base'
 import { generate, recipe, videoInfo } from './tela'
 import { assess } from './assessment'
+import { scan } from './screening'
+import { planRetake } from './retake'
+import { allowance } from './practice'
 import { install, probe } from './environment'
 import { ingest, render } from './media'
 import { upscale, enhancementPlan } from './upscale'
@@ -96,6 +99,21 @@ export function enqueue(
     '同一任务正在排队',
   )
   let spec: any = { ...opts }
+  const plan =
+    opts.retake && action === 'video' && p && s ? planRetake(p, s, opts.retake, opts.quality) : undefined
+  if (plan) {
+    guard(
+      p &&
+        opts.revision === p.rev &&
+        opts.expectedPrompt !== undefined &&
+        !opts.seeds &&
+        !opts.pose &&
+        !opts.continuity,
+      '请用相同补拍方案和最新 revision、expectedPrompt 单独提交',
+    )
+    s = plan.shot
+    opts = { ...opts, quality: plan.video.quality, lockedRefs: plan.hashes }
+  }
   const seeds: number[] | undefined = opts.seeds
   if (seeds) {
     guard(
@@ -126,7 +144,8 @@ export function enqueue(
         shotSeed: s.seed,
         shotSteps: s.steps,
         motionSource: opts.continuity?.mode === 'extend' ? undefined : s.motion,
-        fingerprint: assess(p, s).fingerprint,
+        fingerprint: plan?.source ?? assess(p, s).fingerprint,
+        retakeInput: opts.retake,
       }
     }
   }
@@ -152,7 +171,8 @@ export function enqueue(
     id: id(),
     project: pid,
     shot: sid,
-    title,
+    title: plan ? '智能补拍 · ' + s!.title : title,
+    retake: plan?.retake,
     action,
     actor,
     created: now(),
@@ -214,6 +234,7 @@ export function queueView(source: Job[] = jobs, history = 120) {
 export function retry(job: string) {
   const j = jobs.find((v) => v.id === job)
   guard(j && ['failed', 'cancelled'].includes(j.state), '仅可重试失败或取消的任务')
+  guard(!j.retake, '智能补拍请从原候选重新核对预算与修改项')
   guard(j.action === 'video' || j.action === 'enhance', '请从原入口重新确认')
   const p = findProject(j.project),
     s = p.shots.find((v) => v.id === j.shot)
@@ -322,6 +343,8 @@ export async function pump() {
   report(0.01, '准备中')
   persist()
   let work = ''
+  let deadline: ReturnType<typeof setTimeout> | undefined,
+    expired = false
   try {
     const checkedProject = () => {
       signal.throwIfAborted()
@@ -356,7 +379,28 @@ export async function pump() {
         const s = p.shots.find((s) => s.id === j.shot)
         guard(s, '镜头已移除')
         const initial = JSON.stringify(s)
+        if (j.retake) {
+          const cap = allowance(
+            p,
+            s,
+            jobs.filter((job) => job.state !== 'queued'),
+            j.id,
+          )
+          guard(cap.seconds >= j.retake.estimated, '本轮智能补拍剩余时间不足')
+          deadline = setTimeout(() => {
+            expired = true
+            active?.abort()
+          }, cap.seconds * 1000)
+        }
         const checkSource = (project: Project) => {
+          if (j.retake) {
+            const source = project.shots.find((v) => v.id === j.shot)
+            guard(
+              source && assess(project, source).fingerprint === j.recipe.fingerprint,
+              '补拍期间分镜或选片已变化',
+            )
+            planRetake(project, source, j.recipe.retakeInput, j.recipe.quality, j)
+          }
           if (j.enhancement) {
             const shot = project.shots.find((v) => v.id === j.shot)
             guard(shot && shot.take === j.enhancement.take, '超分来源已切换，请重新提交')
@@ -409,6 +453,25 @@ export async function pump() {
         p = verifyResult()
         const a = await ingest(p, file, path.basename(file), ctx)
         try {
+          if (j.action === 'video') {
+            a.retake = j.retake
+            report(0.98, '自动审片 · 核对画面与原声')
+            try {
+              a.screening = await scan({ ...p, assets: [a, ...p.assets] }, s, a, signal)
+            } catch {
+              a.screening = {
+                incomplete: true,
+                seconds: a.duration,
+                checked: 0,
+                sound: false,
+                black: [],
+                holds: [],
+                peaks: [],
+                quiet: [],
+                warnings: ['自动检查未完成，请重查原片'],
+              }
+            }
+          }
           if (j.action === 'video' && j.recipe.motionSource) {
             verifyResult()
             a.motionSource = j.recipe.motionSource
@@ -453,6 +516,7 @@ export async function pump() {
           a,
           latest,
           j.action !== 'repair' &&
+            !j.retake &&
             !j.batch &&
             !a.motionSource &&
             j.recipe.continuity?.mode !== 'extend' &&
@@ -481,8 +545,13 @@ export async function pump() {
             : '已回填，可审阅'
   } catch (e) {
     j.state = signal.aborted ? 'cancelled' : 'failed'
-    j.message = signal.aborted ? '已取消' : (e as Error).message.slice(-950)
+    j.message = expired
+      ? '本轮智能补拍已到时限'
+      : signal.aborted
+        ? '已取消'
+        : (e as Error).message.slice(-950)
   } finally {
+    clearTimeout(deadline)
     clearInterval(meter)
     active = undefined
     j.updated = now()

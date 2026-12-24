@@ -1,3 +1,4 @@
+import { DirectorPanel } from './DirectorPanel'
 import { MotionDesk } from './Motion'
 import { Films } from './Films'
 import { version } from '../package.json'
@@ -325,6 +326,7 @@ function App() {
         {panel === '新建项目' && <Create />}
         {panel === '项目管理' && <Projects />}
         {panel === '任务队列' && <Queue />}
+        {panel === '导演助手' && s && <DirectorPanel key={s.id} />}
         {panel === '导出成片' && p && <Export />}
         {['提示词', '经验库', '创作请求'].includes(panel) && p && <Prompt />}
         {panel === '素材详情' && target && <AssetInfo a={target} />}

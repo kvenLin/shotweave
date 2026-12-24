@@ -1,18 +1,18 @@
 import { asset, cutInfo, cutReferences, type Project, type Shot } from './types'
 import { bindingOf, linesOf, speakers } from './prep'
+import { directionNotes, handoff } from './acting'
 import { actionAdvice, beatPlan } from './action-timing'
+import { readTime } from './practice'
 
 // A pacing suggestion, not ASR. Long takes may need business after the line, not slower speech.
 export function delivery(s: Shot) {
   const lines = linesOf(s.dialogue).filter((x) => x.text)
   let cursor = 0.32
   const beats = lines.map(({ role, text }, i) => {
-    const syllables = (text.match(/[\u3400-\u9fff]|\d/g) || []).length
-    const words = (text.match(/[a-z]+/gi) || []).length
     const punctuation = (text.match(/[，,；;…]/g) || []).length
-    const length = Math.max(0.42, syllables / 4.35 + words / 2.6 + Math.min(0.5, punctuation * 0.12))
+    const length = Math.max(0.42, readTime(text) + Math.min(0.5, punctuation * 0.12))
     const turn = i > 0 && lines[i - 1].role !== role
-    if (i) cursor += turn ? 0.3 : 0.18
+    if (i) cursor += handoff(s, i, lines) ? -0.2 : turn ? 0.3 : 0.18
     const at = cursor
     cursor += length
     return { role, text, at, length, turn }
@@ -40,6 +40,7 @@ export function direction(p: Project, s: Shot) {
           title: x.title,
           dialogue: x.dialogue,
           action: x.description,
+          acting: x.acting,
           take: x.take,
           cut: cutInfo(x),
           review: x.review,
@@ -90,7 +91,8 @@ export function direction(p: Project, s: Shot) {
   if (plan.spare > 1.5)
     advice.push('比普通试读多出时间。核对犹豫发生在哪个字，给转折和收势留时间，避免把余量全留在两句之间。')
   if (plan.spare < -0.35) advice.push('对白偏密，试读后考虑留长或拆镜。')
-  if (voices.length > 1) advice.push('双人同框时先交代左右位置，核对听者没有抢话，动作发生在触发它的词之后。')
+  if (voices.length > 1 && !plan.beats.some((_, i) => handoff(s, i, plan.beats)))
+    advice.push('双人同框时先交代左右位置，核对听者没有抢话，动作发生在触发它的词之后。')
   const takes = s.takes.map((id) => ({
     id,
     name: asset(p, id)?.name,
@@ -132,6 +134,8 @@ export function direction(p: Project, s: Shot) {
     voices,
     estimate: plan,
     advice,
+    acting: s.acting,
+    actingChecks: directionNotes(p, s),
     takes,
   }
 }

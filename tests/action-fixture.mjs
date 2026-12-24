@@ -30,6 +30,9 @@ export async function actionFixture(t, saved = {}) {
         export {addMedia, choose} from './studio/queue'
         export {defaultQuality} from './studio/video'
         export {shotLook} from './studio/prompts'
+        export {shelf} from './studio/base'
+        export {allowance,coaching,retakeDraft,readTime,spokenText,nextRetake,takeDialogue,sameLines} from './studio/practice'
+        export {sampleLuma} from './studio/screening'
       `,
       resolveDir: process.cwd(),
     },

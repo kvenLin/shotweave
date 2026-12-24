@@ -1,0 +1,115 @@
+.director-launch {
+  width: 100%;
+  justify-content: flex-start;
+  color: var(--green);
+  background: #1d302e;
+  border: 1px solid #32504b;
+}
+.director-launch small {
+  margin-left: auto;
+  color: var(--dim);
+}
+.coach,
+.coach-split > div {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.coach nav,
+.coach-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.coach nav {
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+.coach nav button {
+  flex: 1;
+  min-width: 90px;
+  background: transparent;
+}
+.coach button.chosen {
+  color: var(--green);
+  background: #23403b;
+}
+.coach-row > select,
+.coach-row > .field {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.coach-row > small {
+  flex: 2 1 160px;
+}
+.coach-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+}
+.coach-card {
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 13px 16px;
+  overflow-wrap: anywhere;
+}
+.coach-card h3 {
+  color: var(--green);
+  margin: 5px 0;
+}
+.coach-card p,
+.coach p {
+  white-space: pre-wrap;
+  color: var(--dim);
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.coach details summary {
+  cursor: pointer;
+  color: var(--green);
+}
+.coach p.coach-risk {
+  padding-left: 10px;
+  border-left: 2px solid #e9b263;
+  color: #ebce9c;
+}
+.coach video {
+  display: block;
+  width: 100%;
+  max-height: 245px;
+  aspect-ratio: 16/9;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #08090a;
+}
+.coach-frames {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.coach-frames button {
+  display: block;
+  height: auto;
+  padding: 3px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.coach-frames img {
+  display: block;
+  width: 100%;
+  border-radius: 5px;
+}
+.coach .field textarea {
+  font: inherit;
+  min-height: 62px;
+  resize: vertical;
+}
+@media (max-width: 720px) {
+  .coach-split {
+    grid-template-columns: 1fr;
+  }
+}

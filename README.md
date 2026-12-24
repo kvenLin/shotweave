@@ -4,6 +4,27 @@
 
 [下载 Windows 便携版](https://github.com/kvenLin/shotweave/releases/latest/download/ShotWeave-Windows-x64.zip) · [接入 Codex](#安装-codex-插件) · [导演手册](skills/shotweave-director/SKILL.md)
 
+## 0.21.0 · 导演助手
+
+在「视频生成」或「剪辑」打开「导演助手」。旧项目直接可用。可以对接入的 AI 说「按上次的意见复看本次候选，能剪的先给剪点。获准的镜头只改一处补拍，再给我对照，保留当前选片」。
+
+- **导演记忆** 按本镜、同参考、场次和角色匹配已有观察。保留项和调整项写回项目。全局经验由用户逐条确认，可移除。禁用全局库的项目不读取共享经验。
+- **拍前检查与拍法推荐** 检查中英文台词、时长、实发音色、原文锁定与构图约束。推荐文生、首尾帧、多参考、动作引导或连续拍摄。保留指定参数。
+- **跨镜接戏** 追踪同场前镜和共用参考的前次出镜，回看真正的剪辑出点，检查道具、光向和收势。
+- **自动审片** 新拍片在本地抽样检查极暗、静止、变化和声音电平，最长 120 秒。旧片按需检查。点击时间点看原片。表演、音色与语义由当前接入的 AI 或人复看，不会静默另开模型或上传全片。
+- **保留有效部分** 对比候选改了什么，支持记录可用剪点。观察与人工审核分开。人工记录不会被 AI 覆盖。
+- **智能补拍** 默认关闭。在项目内设每镜 1–3 次和总分钟数。只有智能补拍计入这轮额度，失败占次数。选「建议补拍」版本，核对保留项，预览实发原文。一次只改提示词或种子，沿用原参考与生成条件。重复出现同类问题时停止。新片只进候选。
+
+MCP 继续使用已有工具。接手项目先查 `pending_work` 和 `get_direction`。使用 `screen` 可分窗获取候选抽帧和原声，`record_take_review` 写入 `lesson`，`inspect_prompt` 和 `generate_shot` 使用同一 `retake`。用户在工作台控制预算和全局收录，详见[逐条看片与受控补拍](skills/shotweave-director/references/performance-review.md)。
+
+### 真人表演与调度
+
+分镜 → 点击镜头标题 → 真人表演与调度。先登记出镜角色，含沉默的听者。给一个词、一声门响或一个动作安排反应，按景别选肤质、光向与摄影机。视频生成页核对实发参考、原文和提醒。自动原文根据试读时间定位反应，中文台词只填一次。手写与动作引导保留原文，续拍单独安排新动作。
+
+[导演设计示例](skills/shotweave-director/SKILL.md#真人表演设计与检查)适用于 Codex。用 `get_direction` 的 `topics` 按需读取七份专题，`edit_shot.values.acting` 整体写入或传 null 清除。`record_take_review.observations` 记录每条的反应时机、视线、肤质、声画同步、接戏与下一次调整。剪辑页展开 AI 评片查看已选版本。程序只检查结构、文本、引用和时长，真实表演与皮肤效果需要审片。
+
+方法参考 [Foyege 公开案例](https://www.bilibili.com/opus/1235578313475358724)、[Foyege Cinematic Studio](https://github.com/teateatea03/foyege-cinematic-studio)、[UtilPick](https://utilpick.com/skills/foyege-ai-cinema-direction) 与 [AI Acting Prompt Kit](https://github.com/dyz-ui/ai-acting-prompt-kit)。针对镜织原生分镜和 H3 独立实现，无需额外服务。运行 `node tools/acting-ui-test.mjs` 可用隔离项目在 Chrome 验证编辑与预览。
+
 ## 0.19.0 · 在镜织里直接用 Codex 生图
 
 打开「素材库 → 项目素材 → AI 生图」，写下画面要求，展开「查看发送内容」核对提示词和参考图，点 **立即生成**。也可以从角色定妆、分镜首尾帧、参考图或已登记的生图任务发起。进度在「生图任务」和「任务队列」里查看。点返回的缩略图预览，满意后再选用。原图、已确认的角色资料和已选镜头都会保留。

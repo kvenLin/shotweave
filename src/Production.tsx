@@ -1,3 +1,4 @@
+import { DirectorLink } from './DirectorPanel'
 import { useState, useRef } from 'react'
 import {
   WandSparkles,
@@ -137,6 +138,7 @@ export function Production() {
         <ShotHeader />
         <div className="scroll work-body">
           <NoteLink />
+          <DirectorLink disabled={changed} />
           <div className="row">
             <div className="row">
               <h3>MiniMax H3 原文</h3>

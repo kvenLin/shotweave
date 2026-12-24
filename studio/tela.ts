@@ -148,7 +148,13 @@ export function recipe(
   p: Project,
   original: Shot,
   quality: string | undefined,
-  opts: { expectedPrompt?: string; continuity?: Continuity; revision?: number; pose?: Pose } = {},
+  opts: {
+    expectedPrompt?: string
+    continuity?: Continuity
+    revision?: number
+    pose?: Pose
+    lockedRefs?: VideoInfo['references']
+  } = {},
 ) {
   const c = strategy(original, opts.continuity)
   const s = effectiveShot(original, c)
@@ -190,6 +196,7 @@ export function recipe(
   guard(!c || prompt.split('||').every((part) => part.trim()), '请补齐每个窗口的动作')
   return {
     ...info,
+    lockedRefs: opts.lockedRefs,
     controlFile: info.framePlan?.control && mediaPath(p, info.framePlan.control.asset),
     prompt,
     refs,
@@ -313,6 +320,8 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     })
   if (r.historyFile && r.take)
     references.push({ role: 'history', asset: r.take, sha256: await hash(r.historyFile, ctx.signal) })
+  if (r.lockedRefs)
+    guard(JSON.stringify(r.lockedRefs) === JSON.stringify(references), '原片参考文件内容已改变，停止补拍')
   ctx.video?.({ references })
   const local =
     r.split ||

@@ -95,7 +95,12 @@ export function run(
     const child = spawn(program, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env })
     let log = ''
     function output(s: string) {
-      log = (log + s).slice(-1800)
+      // Terminal thumbnails must not crowd diagnostic lines out of the failure message.
+      const clean = s
+        .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')
+        .replace(/[▀▄█▌▐]+/g, '')
+        .trim()
+      if (clean) log = (log + '\n' + clean).slice(-1800)
       line?.(s)
     }
     child.stdout.setEncoding('utf8').on('data', output)

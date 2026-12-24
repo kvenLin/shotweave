@@ -1,3 +1,4 @@
+import { topics, facialActions, scales, moves, skinStates, reviewLabels } from './acting'
 import { qualities } from './video'
 import { phases } from './action-timing'
 import { z } from 'zod'
@@ -19,6 +20,25 @@ const previewCut = {
 const link = z.union([key, z.literal('')])
 const voice = z.object({ role: z.string().trim().min(1).max(32), audio: link }).strict()
 const role = voice.shape.role
+const lesson = z
+  .object({
+    issue: z.enum(['expression', 'speaker', 'timing', 'identity', 'continuity', 'motion', 'other']),
+    keep: z.string().trim().min(1).max(280),
+    adjust: z.string().trim().min(1).max(420),
+    at: z.number().nonnegative().optional(),
+  })
+  .strict()
+export type Lesson = z.infer<typeof lesson>
+const retake = z
+  .object({
+    take: key,
+    goal: z.string().trim().min(1).max(240),
+    prompt: z.string().trim().min(1).max(12000).optional(),
+    seed: z.number().int().min(0).max(4294967295).optional(),
+  })
+  .strict()
+  .refine((v) => (v.prompt !== undefined) !== (v.seed !== undefined), '一次只能改提示词或种子中的一项')
+export type Retake = z.infer<typeof retake>
 const frame = z
   .number()
   .int()
@@ -235,8 +255,55 @@ const tuning = z
   })
   .strict()
 export type Tuning = z.infer<typeof tuning>
+const enumKeys = <T extends Record<string, unknown>>(obj: T) =>
+  z.enum(Object.keys(obj) as [keyof T & string, ...(keyof T & string)[]])
+const note = z.string().trim().max(180)
+const englishCue = note.regex(/^[^<>|\r\n\u3400-\u9fff]*$/u, '表演动作请用单行英文，勿加入标签、对白或分窗符')
+const beat = z
+  .object({
+    role,
+    line: z.number().int().min(1).max(120).optional(),
+    word: note.optional(),
+    at: z.number().min(0).max(30).optional(),
+    event: englishCue.optional(),
+    gaze: englishCue.optional(),
+    action: englishCue.optional(),
+    breath: englishCue.optional(),
+    exit: englishCue.optional(),
+    au: z
+      .array(enumKeys(facialActions))
+      .max(3)
+      .refine((x) => new Set(x).size === x.length, '同拍面部动作不能重复')
+      .optional(),
+  })
+  .strict()
+const acting = z
+  .object({
+    intent: note,
+    scene: note,
+    propIn: note,
+    propOut: note,
+    motive: note,
+    scale: enumKeys(scales),
+    skin: enumKeys(skinStates),
+    move: enumKeys(moves),
+    blocking: englishCue,
+    light: englishCue,
+    interrupt: z.number().int().min(2).max(120),
+    beats: z.array(beat).max(8),
+  })
+  .partial()
+  .strict()
+export type Acting = z.infer<typeof acting>
+const observations = z.partialRecord(enumKeys(reviewLabels), z.string().trim().min(1).max(600))
+export type Observations = z.infer<typeof observations>
 export const inputs = z
   .object({
+    acting: acting
+      .nullable()
+      .describe(
+        '可选表演设计，整体替换，null 清除。intent/motive/scene/propIn/propOut 留作中文导演记录。blocking/light 及各拍动作写英文。beat.role 是做反应的人，line 是从 1 起的触发对白行，word 为原词，或给 at 秒和 event。interrupt 是打断前句的行号。',
+      ),
     tuning: tuning.describe('单镜质量和动作设置。整体替换，传空对象恢复自动。'),
     title,
     description: text.describe('中文原始画面与动作'),
@@ -326,12 +393,22 @@ export const tools = {
   get_project: tool('read', '读取剧本、镜头、资产 ID、人工意见和导出阻碍。', z.object(pid)),
   get_direction: tool(
     'read',
-    '读导演手册、实际剪点、试读估算、实发音色和候选观察。按情绪拆镜、调念法与表情时传 performance=true，接戏时传 continuity=true。两份指南可一起读取。',
+    '读导演手册、coach 记忆与拍法、剪点、音色和补拍余额。评片用 shot 与 screen.take 获取候选画面、原声和时间点。情绪戏传 performance=true，接戏传 continuity=true。',
     z.object({
       ...pid,
       shot: key.optional(),
+      screen: z
+        .object({ take: key, start: z.number().nonnegative().optional() })
+        .strict()
+        .optional()
+        .describe('配合 shot，一次返回该候选最多 10 秒的时间点画面、原声、预检和相似经验。按 next 继续。'),
       continuity: z.boolean().optional(),
       performance: z.boolean().optional(),
+      topics: z
+        .array(z.enum(topics))
+        .max(topics.length)
+        .optional()
+        .describe('按需附带真人导演专题，如 microacting、skin-realism、performance-review。'),
     }),
   ),
   record_take_review: tool(
@@ -342,6 +419,13 @@ export const tools = {
       take: key,
       recommendation: z.enum(['use', 'trim', 'retake', 'check']),
       performance: message,
+      lesson: lesson
+        .nullable()
+        .optional()
+        .describe('原片问题和下一次只改的因素。at 为证据秒数。写入项目导演记忆，不代表人工认可。'),
+      observations: observations
+        .optional()
+        .describe('分项评片，记录原片秒数、可见或可听事实、建议。省略保留，空对象清除。'),
       sound: message,
       range: z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict().optional(),
     }),
@@ -548,6 +632,11 @@ export const tools = {
     '核对原文、实际素材、预算、video.pose 重绘及 video.continuity 接戏计划。quality、pose 或 continuity 与 generate_shot 保持一致。',
     z.object({
       ...sid,
+      retake: retake
+        .optional()
+        .describe(
+          '以已评为 retake 的原候选为基准，锁定参考、画幅、权重和时长，只改 prompt 或 seed。先核对预算及原文。',
+        ),
       image: z.boolean().default(false),
       target: target.optional(),
       quality: set(qualities)
@@ -662,7 +751,7 @@ export const tools = {
   ),
   pending_work: tool(
     'read',
-    '读取用户备注、待处理生图任务 imageTasks 和定稿角色。requestsOnly 可省略完整剧本。对可领取任务用 claim_image_task。',
+    '读取用户备注、待看样 unreviewedTakes、预算 directorBudget、补拍建议 retakeQueue、待处理生图任务 imageTasks 和定稿角色。requestsOnly 可省略完整剧本。对可领取任务用 claim_image_task。',
     z.object({ ...pid, requestsOnly: z.boolean().default(false) }),
   ),
   attach_media: tool(
@@ -683,6 +772,11 @@ export const tools = {
     '所有 H3 视频、多参考 NVFP4、姿态局部重绘和超分通过此工具入队。局部重绘先 inspect_pose。长镜头用 continuity.mode=long，多帧续拍用 extend。先 inspect_prompt，再带 revision、expectedPrompt 与相同参数提交。用 list_jobs 跟踪，禁止另起脚本代跑。',
     z.object({
       ...sid,
+      retake: retake
+        .optional()
+        .describe(
+          '智能补拍。需用户在项目开启预算，并与 inspect_prompt 同一 retake、revision、expectedPrompt。仅追加候选。',
+        ),
       kind: set(['video', 'enhance']),
       pose: pose.optional(),
       continuity,
@@ -765,6 +859,19 @@ export type ToolName = keyof typeof tools
 const projectSelection = { ...pid, revision: z.number().int(), storage: key }
 const deletionOptions = { confirm: z.literal(true), deleteExports: z.boolean().default(false) }
 export const uiOnly = {
+  director_budget: z.strictObject({
+    ...pid,
+    revision: z.number().int(),
+    limit: z.number().int().min(0).max(3),
+    minutes: z.number().int().min(1).max(180),
+  }),
+  director_memory: z.strictObject({
+    ...pid,
+    revision: z.number().int(),
+    libraryRevision: z.number().int(),
+    entry: lesson.optional(),
+    remove: key.optional(),
+  }),
   start_imagegen: z.union([
     z.strictObject({ ...pid, revision: z.number().int(), task: key }),
     z.strictObject({

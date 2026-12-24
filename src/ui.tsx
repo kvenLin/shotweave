@@ -39,6 +39,7 @@ export type Panel =
   | '素材详情'
   | '创作请求'
   | '经验库'
+  | '导演助手'
   | ''
 export type Context = {
   ask: Ask

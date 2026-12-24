@@ -269,6 +269,7 @@ async function mcp() {
       instructions:
         '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
+        ' 拍前查 get_direction 的 coach。回填后主动查 pending_work 的 unreviewedTakes，用 get_direction(shot,screen:{take}) 看画面、听原声，用 record_take_review 写 lesson。保留人工观察。先试剪，获准才按预算用同一个 retake 依次 inspect_prompt 和 generate_shot。重复问题停止。' +
         ' 新人物表演镜头优先多参考、Pika 六步单采、quality=large。沿用用户指定精度、预算和已有镜头设置。分别指定造型、神态、场景参考，单镜保持光线一致，写清动作起因、视线落点和收势。' +
         ' 拍前按模式检查三段或六段提示词与实际帧数。用 edit_shot 合并原 tuning 设置采样、对白留量、落点与骨架。单采 split=single，双采先查 selflift，Turbo 用 7+1 或 6+2，Pika 用 5+1 或 4+2。quality 指最终尺寸。按同种子逐档对照，指定多候选才传 seeds，保留现有选片。' +
         ' 有原片的动作镜头用 analyze_motion 看切点和造型，prepare_motion 逐镜绑定，生成后用 inspect_motion 看接触前后和远人。单人局部错位用 inspect_pose 看骨架和遮罩，有拍摄授权时以相同 pose 和 quality 预览原文再入队，复核后记录意见。' +
@@ -309,6 +310,20 @@ async function mcp() {
               { type: 'text' as const, text: JSON.stringify(result.report) },
               { type: 'image' as const, data: result.image, mimeType: 'image/png' },
               { type: 'audio' as const, data: result.audio, mimeType: 'audio/wav' },
+            ],
+          }
+        if (name === 'get_direction' && result.images && result.report)
+          return {
+            content: [
+              { type: 'text' as const, text: JSON.stringify(result.report) },
+              ...result.images.map((data: string) => ({
+                type: 'image' as const,
+                data,
+                mimeType: 'image/jpeg',
+              })),
+              ...(result.audio
+                ? [{ type: 'audio' as const, data: result.audio, mimeType: 'audio/wav' }]
+                : []),
             ],
           }
         if (name === 'inspect_frame')

@@ -19,6 +19,7 @@ import {
   BookOpenText,
   ScanLine,
 } from 'lucide-react'
+import { ActingEditor } from './ActingEditor'
 import { assess } from '../studio/assessment'
 import { assessmentPlan, filmAssessment, pendingAssessment } from '../studio/assessment-requests'
 import { bindingOf } from '../studio/prep'
@@ -316,10 +317,23 @@ export function EditShot() {
     seconds: s.seconds,
     description: s.description,
     english: s.english,
+    acting: s.acting,
     dialogue: s.dialogue,
     notes: s.notes,
   })
   const [revision] = useState(p.rev)
+  const [roleText, setRoles] = useState((s.roles || []).join('、'))
+  const roles =
+    roleText === (s.roles || []).join('、')
+      ? s.roles
+      : [
+          ...new Set(
+            roleText
+              .split(/[、,，\n]/)
+              .map((x) => x.trim())
+              .filter(Boolean),
+          ),
+        ]
   return (
     <Modal title={'编辑分镜 · ' + s.title} wide>
       <div className="row">
@@ -358,13 +372,23 @@ export function EditShot() {
           />
         </Field>
       ))}
+      <Field name="出镜角色 · 含无台词人物，按参考图顺序用顿号分隔">
+        <input value={roleText} onChange={(e) => setRoles(e.target.value)} />
+      </Field>
+      <ActingEditor shot={{ ...s, ...v, roles }} project={p} change={(acting) => set({ ...v, acting })} />
       {s.prompt && <small>本镜使用手写 H3 原文。修改画面或对白后请在视频生成页同步修改。</small>}
       <div className="end">
         <button onClick={() => show('')}>取消</button>
         <button
           className="primary"
           onClick={async () => {
-            if (await act('edit_shot', { project: p.id, shot: s.id, revision, values: v }, '已保存分镜'))
+            if (
+              await act(
+                'edit_shot',
+                { project: p.id, shot: s.id, revision, values: roles === s.roles ? v : { ...v, roles } },
+                '已保存分镜',
+              )
+            )
               show('')
           }}
         >

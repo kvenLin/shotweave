@@ -825,6 +825,11 @@ p,
   margin-top: 8px;
 }
 .direction-note b { color: #c4d9d6; }
+.acting-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;margin:12px 0; }
+.acting-grid .field, .acting-grid select, .acting-grid input { min-width:0;width:100%; }
+.acting-editor { flex-shrink:0; }
+.acting-beat { padding:12px 0;border-top:1px solid #2c4644; }
+.acting-beat summary { margin-bottom:8px; }
 .cut-preview {
   margin: auto;
   padding: 20px;

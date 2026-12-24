@@ -39,10 +39,14 @@ import {
 } from './base'
 import { inputs, tools, uiOnly, type ToolName } from './contracts'
 import { ImageWorker } from './image-worker'
+import { coaching, allowance, nextRetake, takeDialogue } from './practice'
+import { screen } from './screening'
+import { planRetake } from './retake'
 import { asset, blocks, newShot, type Project, type Shot, type Actor, type Scope } from './types'
 import { compose, guide, draft, authorBrief, shotLook } from './prompts'
 import { effectiveShot, takePrompt } from './continuity'
 import { direction } from './director'
+import { topicGuides } from './topic-guides'
 import directorGuide from '../skills/shotweave-director/SKILL.md'
 import continuityGuide from '../skills/shotweave-director/references/continuity.md'
 import performanceGuide from '../skills/shotweave-director/references/performance.md'
@@ -674,13 +678,28 @@ export async function invoke(
   if (name === 'get_direction') {
     const shots = current.shots.filter((s) => !a.shot || a.shot === s.id)
     guard(!a.shot || shots.length, '镜头不存在')
+    const library = globalAccess(current) ? shelf.playbook : undefined
+    if (a.screen) {
+      guard(a.shot, '自动审片需指定镜头')
+      const revision = current.rev
+      const result = await screen(current, shots[0], a.screen.take, a.screen.start, library)
+      checkRev(current, revision)
+      if (agent) auth('read', current)
+      return result
+    }
     return {
       revision: current.rev,
       manual: directorGuide,
       continuity: a.continuity ? continuityGuide : undefined,
       performance: a.performance ? performanceGuide : undefined,
+      topics:
+        a.topics && Object.fromEntries(a.topics.map((k: keyof typeof topicGuides) => [k, topicGuides[k]])),
       casting: casting(current, a.shot ? shots[0] : undefined),
-      shots: shots.map((s) => direction(current, s)),
+      shots: shots.map((s) => ({
+        ...direction(current, s),
+        coach: coaching(current, s, library),
+        allowance: allowance(current, s, jobs),
+      })),
     }
   }
   if (name === 'search_assets') {
@@ -813,6 +832,8 @@ export async function invoke(
       imageTasks: taskList(current),
       cast: castFor(current),
       imageInstructions,
+      directorBudget: current.budgetPlan,
+      retakeQueue: current.shots.flatMap((s) => nextRetake(current, s, jobs)),
       unreviewedTakes: current.shots.flatMap((s) =>
         s.takes
           .filter((id) => !s.takeReviews?.[id] && !asset(current, id)?.archived)
@@ -820,6 +841,9 @@ export async function invoke(
             shot: s.id,
             take,
             motion: asset(current, take)?.motionCheck,
+            screening: asset(current, take)?.screening,
+            listenFor: takeDialogue(s, asset(current, take)?.recipe)?.notes,
+            retake: asset(current, take)?.retake,
             pose: asset(current, take)?.generation?.poseReport,
             poseCheck: asset(current, take)?.generation?.poseCheck,
             poseCheckFailed: asset(current, take)?.generation?.poseCheckFailed,
@@ -878,6 +902,28 @@ export async function invoke(
   let extra: object = {}
   let direct: ReturnType<typeof claim> | undefined
   switch (name) {
+    case 'director_budget': {
+      guard(!jobs.some((j) => j.project === p.id && j.retake && pending(j)), '请先取消或等本轮补拍结束')
+      p.budgetPlan = a.limit ? { id: id(), limit: a.limit, minutes: a.minutes, since: now() } : undefined
+      break
+    }
+    case 'director_memory': {
+      guard(globalAccess(current), '请先启用全局库')
+      checkRev(shelf, a.libraryRevision)
+      guard(!!a.entry !== !!a.remove, '每次只管理一条经验')
+      const all = shelf.playbook || []
+      if (a.entry)
+        guard(
+          all.length < 100 && !all.some((v) => v.lesson.adjust === a.entry.adjust),
+          '已收录或全局经验已达 100 条',
+        )
+      shelf.playbook = a.entry
+        ? [{ id: id(), at: now(), lesson: a.entry }, ...all]
+        : all.filter((v) => v.id !== a.remove)
+      commit(shelf)
+      log(actor, '更新全局导演记忆', a.entry ? '收录' : '移除', current.id)
+      return { revision: shelf.rev }
+    }
     case 'start_imagegen': {
       auth('generate', current)
       guard(current.id === prefs.active, '请在当前项目内生成图片')
@@ -1066,6 +1112,7 @@ export async function invoke(
       break
     }
     case 'record_take_review': {
+      guard(!agent || s.takeReviews?.[a.take]?.by !== 'human', '本条已有人工观察，请保留原意见')
       const media = asset(p, a.take)
       guard(
         s.takes.includes(a.take) && media?.kind === 'video' && !media.archived,
@@ -1078,11 +1125,36 @@ export async function invoke(
           '建议区间超出原片或不足一帧',
         )
       guard(recommendation !== 'trim' || range, '请选择建议剪辑区间')
+      if (a.lesson?.at != null) guard(a.lesson.at < media.duration, '证据时间超出候选时长')
       s.takeReviews ??= {}
-      s.takeReviews[a.take] = { recommendation, performance, sound, range, at: now() }
+      s.takeReviews[a.take] = {
+        by: actor,
+        lesson: a.lesson === null ? undefined : (a.lesson ?? s.takeReviews[a.take]?.lesson),
+        recommendation,
+        performance,
+        sound,
+        range,
+        observations: a.observations ?? s.takeReviews[a.take]?.observations,
+        at: now(),
+      }
+      extra = { reviewedAt: s.takeReviews[a.take].at }
       break
     }
     case 'inspect_prompt': {
+      if (a.retake) {
+        guard(!a.target && !a.image && !a.continuity && !a.pose, '智能补拍仅支持普通视频')
+        const plan = planRetake(p, s, a.retake, a.quality)
+        return {
+          revision: p.rev,
+          video: plan.video,
+          ...takePrompt(p, plan.shot),
+          checks: assess(p, plan.shot),
+          sentRefs: plan.shot.refs,
+          retake: plan.retake,
+          allowance: plan.cap,
+          coach: coaching(p, s, globalAccess(p) ? shelf.playbook : undefined),
+        }
+      }
       guard(!a.pose || (!a.image && !a.target), '图片预览不支持视频姿态重绘')
       if (a.image || a.target) return { ...stillPlan(p, s, a.target), imageInstructions }
       const video = videoInfo(p, s, a.quality, a.continuity, a.pose)
@@ -1097,9 +1169,11 @@ export async function invoke(
         cast: castFor(p, effective),
         checks: assess(p, effective),
         direction: direction(p, effective),
+        coach: coaching(p, effective, globalAccess(p) ? shelf.playbook : undefined),
       }
     }
     case 'generate_shot': {
+      guard(!a.retake || a.kind === 'video', '智能补拍只用于普通视频')
       guard(
         a.kind === 'enhance' || !(a.upscaler || a.detailPrompt || a.referenceImages),
         '超分参数仅用于 enhance',

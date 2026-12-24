@@ -1,4 +1,5 @@
 import { asset, cutInfo, cutReferences, type Project, type Shot, type Target, type ImageTask } from './types'
+import { portraitSkin, skinCue, usesSkin, closingStates } from './acting'
 import { compose, shotLook } from './prompts'
 import { motionLinked } from './motion'
 import { actionAdvice } from './action-timing'
@@ -23,6 +24,10 @@ export function stillPlan(p: Project, s: Shot, target: Target = 'reference') {
     p.ratio + ' · ' + s.style + ' · ' + purpose,
     shotLook(p.look),
     s.description || s.english,
+    s.acting?.blocking,
+    s.acting?.light,
+    skinCue(s, true),
+    target === 'last' && closingStates(s),
     s.notes,
     ...cast.map(
       (c) =>
@@ -47,7 +52,16 @@ export function picturePlan(p: Project, t: Pick<ImageTask, 'shot' | 'role' | 'ta
     ? '为「' + t.role + '」绘制清晰的单人定妆照，保留身份、发型、服饰和真实细节。'
     : '单张参考图'
   const base =
-    plan?.prompt || [p.ratio, shotLook(p.look), subject, cast[0]?.description].filter(Boolean).join('\n')
+    plan?.prompt ||
+    [
+      p.ratio,
+      shotLook(p.look),
+      subject,
+      cast[0]?.description,
+      t.role && p.shots.some((x) => usesSkin(x, t.role!)) && portraitSkin,
+    ]
+      .filter(Boolean)
+      .join('\n')
   return { cast, refs, prompt: [base, t.note && '本次要求\n' + t.note].filter(Boolean).join('\n') }
 }
 
@@ -65,12 +79,14 @@ const snippet = (s?: Shot) =>
     dialogue: s.dialogue,
     description: s.description,
     english: s.english,
+    acting: s.acting ?? undefined,
     first: s.binding?.first,
     last: s.binding?.last,
     refs: s.refs,
     cut: cutInfo(s),
   }
 import { controlPlan, framesFor } from './quality'
+import { spokenText, normalizedWords } from './practice'
 export function assess(p: Project, s: Shot) {
   const index = p.shots.findIndex((v) => v.id === s.id),
     previous = p.shots[index - 1],
@@ -142,10 +158,7 @@ export function assess(p: Project, s: Shot) {
   if (/然后|接着|随后|紧接着|and then/gi.test(action) && s.seconds < 5)
     issues.push('短镜头连续动作偏多，建议延长或拆镜。')
   if (s.prompt) {
-    const text = compact(
-      [...s.prompt.matchAll(/<d>\s*\[Chinese\]([\s\S]*?)<\/d>/gi)].map((m) => m[1]).join(''),
-    )
-    if (text !== compact(lines.map((l) => l.text).join('')))
+    if (spokenText(s.prompt) !== normalizedWords(lines.map((l) => l.text).join('')))
       issues.push('H3 原文中的对白与分镜不一致，请核对手写版本。')
     for (const [tag, kind] of [
       ['Picture', 'image'],
@@ -166,6 +179,7 @@ export function assess(p: Project, s: Shot) {
         issues.push('手写原文未明确引用所有音色，请核对 <Audio n>。')
     }
   }
+  if (prompt.prompt.length > 12000) errors.push('原文超出提交上限 12000 字符，请精简重复动作再预览。')
   for (const msg of prompt.warn) {
     if (msg.includes('手写提示词') || (!s.prompt && msg.includes('缺少具体'))) errors.push(msg)
     else if (!s.prompt || !/(本地规则|缺少具体|音色数量)/.test(msg)) issues.push(msg)
@@ -249,6 +263,7 @@ export function context(p: Project, s: Shot) {
   const check = assess(p, s)
   return {
     ...check,
+    acting: s.acting,
     description: s.description,
     dialogue: s.dialogue,
     notes: s.notes,

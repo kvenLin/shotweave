@@ -1,3 +1,5 @@
+import { DirectorLink } from './DirectorPanel'
+import { reviewLabels } from '../studio/acting'
 import { MotionStatus } from './Motion'
 import {
   useState,
@@ -164,6 +166,7 @@ function Inspector({
               <h3 className="grow ell">{s.title}</h3>
               <Badge value={s.review} />
             </div>
+            <DirectorLink pause={() => video.current?.pause()} />
             {s.dialogue && <blockquote>{s.dialogue}</blockquote>}
             <details className="detail">
               <summary>
@@ -252,6 +255,15 @@ function Inspector({
                       <b>原声　</b>
                       {observation.sound}
                     </p>
+                    {Object.entries(reviewLabels).map(([key, label]) => {
+                      const text = observation.observations?.[key as keyof typeof reviewLabels]
+                      return text ? (
+                        <p key={key}>
+                          <b>{label}　</b>
+                          {text}
+                        </p>
+                      ) : null
+                    })}
                     {range && (
                       <div className="row">
                         <small className="grow">
