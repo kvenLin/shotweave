@@ -146,6 +146,9 @@ article,
   gap: 10px;
   align-items: center;
 }
+.path.directory-path {
+  grid-template-columns: 90px minmax(0, 1fr) 45px auto;
+}
 .switch {
   gap: 9px;
   justify-content: flex-start;

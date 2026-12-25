@@ -87,6 +87,10 @@ import { analyzeMotion, prepareMotion, inspectMotion, discard } from './motion-m
 import { motionLinked } from './motion'
 import { inspectPose } from './pose-media'
 import { library, filmFile } from './films'
+import { showInExplorer } from './explorer'
+import { deliverCovers, deliverFilm } from './film-delivery'
+import { publisher } from './publisher'
+import { CoverImages } from './cover-images'
 import { enqueue, choose, queueView, retry, pending, cancel, pump, addMedia } from './queue'
 import { studioAddress } from './lifecycle'
 
@@ -121,6 +125,7 @@ export function state() {
     projects: projectSummaries(),
     shelf,
     films: library([...projects.values()]),
+    publications: publisher.summary(),
     project: projects.get(prefs.active) || null,
     config: cfg,
     selfliftReady: valid('selflift'),
@@ -345,7 +350,9 @@ export async function importMedia(p: Project, file: string, name: string, sid?: 
   return a
 }
 const receiving = new Set<string>()
-export const imageWorker = new ImageWorker((p) => auth('generate', p), returnPicture)
+const authorizeImages = (p: Project) => auth('generate', p)
+export const imageWorker = new ImageWorker(authorizeImages, returnPicture)
+export const coverImages = new CoverImages(imageWorker, authorizeImages)
 export async function returnPicture(current: Project, task: string, args: any, upload?: string) {
   const check = () => {
     checkRev(current)
@@ -410,6 +417,12 @@ export async function invoke(
     throw Error(parsed.error.issues.map((i) => i.path.join('.') + ' ' + i.message).join(' · '))
   const a: any = parsed.data
   if (agent && tool) auth(tool.scope)
+  if (!agent && name.startsWith('publish_') && name !== 'publish_global') {
+    if (name === 'publish_draw_cover') return coverImages.start(a)
+    if (name === 'publish_cancel_cover') return coverImages.cancel(a)
+    const result = await publisher.invoke(name, a)
+    return name === 'publish_state' ? { ...result, designs: coverImages.list(a.project, a.film) } : result
+  }
   switch (name) {
     case 'delete_takes':
       return deleteTakes(a)
@@ -424,7 +437,9 @@ export async function invoke(
     case 'list_films': {
       const list = a.project ? [findProject(a.project)] : summaries(agent).map((x) => findProject(x.id))
       if (agent) list.forEach((p) => auth('read', p))
-      return library(list).filter((f) => a.archived || !f.archived)
+      return library(list)
+        .filter((f) => a.archived || !f.archived)
+        .map((f) => ({ ...f, ...publisher.coverInfo(f.project, f.id) }))
     }
     case 'open_studio': {
       const url = studioAddress.origin
@@ -521,7 +536,7 @@ export async function invoke(
           (k) => !['agent', 'allowSetup', 'paused', 'activeOnly', 'shareGlobalByDefault'].includes(k),
         )
       )
-        guard(!jobs.some(pending) && !imageWorker.busy, '请先等待队列完成再更换运行配置')
+        guard(!jobs.some(pending) && !imageWorker.busy && !publisher.busy, '请先等待队列完成再更换运行配置')
       for (const field of ['data', 'models', 'cache', 'exports'])
         if (a[field]) guard(path.isAbsolute(a[field]), '请使用绝对路径')
       const old = { ...cfg }
@@ -529,7 +544,10 @@ export async function invoke(
       if (
         a.data &&
         a.data !== old.data &&
-        (JSON.stringify(cfg) !== JSON.stringify(old) || jobs.some(pending) || imageWorker.busy)
+        (JSON.stringify(cfg) !== JSON.stringify(old) ||
+          jobs.some(pending) ||
+          imageWorker.busy ||
+          publisher.busy)
       ) {
         reservation?.cancel()
         throw Error('项目目录或任务有更新，请重试')
@@ -589,11 +607,12 @@ export async function invoke(
         a.place === 'inbox'
           ? inbox(findProject(a.project))
           : ensure(cfg[a.place as 'exports' | 'models' | 'data' | 'cache'])
-      desktop('explorer.exe', [dir])
+      await showInExplorer(dir)
       return dir
     }
     case 'shutdown':
-      guard(!jobs.some(pending) && !imageWorker.busy, '任务进行中')
+      guard(!jobs.some(pending) && !imageWorker.busy && !publisher.busy, '任务进行中')
+      guard(!publisher.hasWindow, '请先关闭镜织的投稿浏览器窗口，避免丢失草稿')
       setTimeout(() => process.exit(), 300)
       return true
   }
@@ -669,6 +688,8 @@ export async function invoke(
     return returnPicture(current, a.task, a)
   }
   if (name === 'switch_project') {
+    if (a.fromCover && cfg.activeOnly && current.id !== prefs.active)
+      guard(!imageWorker.busy, '当前项目正在生图，请完成后再切换，以免中断任务')
     activate(current.id)
     imageWorker.recheck()
     return true
@@ -873,6 +894,15 @@ export async function invoke(
         .map(({ id, kind, name, review, note }) => ({ id, kind, name, review, note })),
     }
   }
+  if (name === 'import_film' || name === 'set_film_covers') {
+    guard(agent && current.id !== 'global', '请通过项目 MCP 入口交付成片')
+    const recheck = () => {
+      auth('write', current)
+      checkRev(current, a.revision)
+    }
+    recheck()
+    return name === 'import_film' ? deliverFilm(current, a, recheck) : deliverCovers(current, a, recheck)
+  }
   if (name === 'attach_media') {
     if (a.voiceFrom) {
       guard(!a.filename && !a.shot, '提取音色时不能同时导入文件')
@@ -891,7 +921,7 @@ export async function invoke(
   }
   if (name === 'reveal') {
     const file = filmFile(current, a.export)
-    desktop('explorer.exe', ['/select,', file])
+    await showInExplorer(file, true)
     return true
   }
   const p = structuredClone(current),

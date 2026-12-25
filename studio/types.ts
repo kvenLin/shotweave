@@ -146,6 +146,8 @@ export type Shot = {
 }
 export type Film = {
   imported?: boolean
+  importedBy?: 'agent' | 'human'
+  sourceHash?: string
   id: string
   name: string
   path: string

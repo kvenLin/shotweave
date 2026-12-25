@@ -68,6 +68,8 @@ async function discover() {
     )
     assert(m && m.tools.get_direction && m.tools.open_studio)
     for (const name of [
+      'import_film',
+      'set_film_covers',
       'capture_reference',
       'inspect_transition',
       'repair_transition',
@@ -176,10 +178,12 @@ try {
     'microacting',
     'facial-actions',
     'skin-realism',
+    'image-realism',
     'dialogue-performance',
     'spatial-direction',
     'cinematography',
     'performance-review',
+    'film-production',
   ]
   const reading = await call('get_direction', { project, shot, topics })
   for (const topic of topics) {
@@ -215,6 +219,56 @@ try {
   await checkPrompts(env, profile, project, shot)
   assert.deepEqual(await call('list_jobs'), [])
   assert.equal((await call('get_project', { project })).shots[0].title, '窗边递信')
+  const updated = await call('get_project', { project })
+  const mp4 = '交付.mp4',
+    poster = '封面.jpg'
+  execFileSync(
+    'ffmpeg',
+    [
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=320x180:r=24:d=1',
+      '-c:v',
+      'libx264',
+      path.join(updated.inbox, mp4),
+    ],
+    { windowsHide: true },
+  )
+  execFileSync(
+    'ffmpeg',
+    [
+      '-loglevel',
+      'error',
+      '-i',
+      path.join(updated.inbox, mp4),
+      '-frames:v',
+      '1',
+      path.join(updated.inbox, poster),
+    ],
+    { windowsHide: true },
+  )
+  const upload = await call('import_film', {
+    project,
+    revision: updated.rev,
+    filename: mp4,
+    label: '演示成片',
+  })
+  const posters = await call('set_film_covers', {
+    project,
+    film: upload.id,
+    revision: upload.projectRevision,
+    coverRevision: upload.coverRevision,
+    covers: { bilibili: poster, bilibiliWide: poster, douyin: poster, xiaohongshu: poster },
+  })
+  const entry = (await call('list_films', { project })).find((f) => f.id === upload.id)
+  assert(entry.available && entry.importedBy === 'agent' && !entry.final)
+  assert.equal(Object.keys(entry.covers).length, 4)
+  assert.deepEqual(entry.covers, posters.covers)
+  assert(!tools.some((t) => t.name.startsWith('publish_') && t.name !== 'publish_global'))
+  console.log('Real MCP film and four covers across three platforms verified without publishing')
   console.log(
     'Installed ' +
       result.pluginId +

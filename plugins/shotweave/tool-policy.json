@@ -5,6 +5,8 @@
   "install_profile": "install",
   "list_projects": "read",
   "list_films": "read",
+  "import_film": "add",
+  "set_film_covers": "change",
   "get_project": "read",
   "get_direction": "read",
   "record_take_review": "change",

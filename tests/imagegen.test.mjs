@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { actionFixture } from './action-fixture.mjs'
 
+const realismGuide = fs.readFileSync('skills/shotweave-director/references/image-realism.md', 'utf8').trim()
+
 async function setup(t) {
   const api = await actionFixture(t, { agent: true })
   const {
@@ -23,6 +25,18 @@ async function setup(t) {
   const request = { shot, target: 'first', note: '雨刚停，船上留一盏灯。' }
   return { api, p, worker, start, project, shot, request }
 }
+
+test('only built-in image claims carry conditional realism guidance, separate from the brief', async (t) => {
+  const { api, project } = await setup(t)
+  for (const provider of ['codex_imagegen', 'client_api']) {
+    const note = '纯水彩插图，' + provider
+    const { task } = await api.invoke('agent', 'request_image', { project, target: 'reference', note })
+    const plan = await api.invoke('agent', 'claim_image_task', { project, task, provider })
+    assert.equal(plan.instructions.includes(realismGuide), provider === 'codex_imagegen')
+    assert.equal(plan.note, note)
+    assert(!plan.prompt.includes(realismGuide))
+  }
+})
 
 test('portrait edit sends only the requested source and confirmed portrait, keeps role and voice locked', async (t) => {
   const { api, worker, start, p } = await setup(t)
@@ -228,6 +242,7 @@ test('Codex bridge accepts only matching image events, attaches references, and 
         return { config: { mcp_servers: { other: {} }, features: { image_generation: mode !== 'off' } } }
       if (method === 'thread/start') {
         assert(a.ephemeral)
+        assert(a.developerInstructions.includes(realismGuide))
         assert.equal(a.sandbox, 'read-only')
         assert.equal(a.config.mcp_servers.other.enabled, false)
         if (mode === 'cancel') ctl.abort(Error('cancelled'))

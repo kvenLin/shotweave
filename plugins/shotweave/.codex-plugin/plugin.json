@@ -1,7 +1,7 @@
 {
   "name": "shotweave",
-  "version": "0.21.0",
-  "description": "在本地视频工作台编写剧本、生成分镜、导演 MiniMax H3 对白、逐条评片，并由创作者终审后导出。",
+  "version": "0.28.2",
+  "description": "在本地视频工作台编写剧本、生成分镜、导演 MiniMax H3 对白、逐条评片、导出和导入成片，准备各平台封面。投稿由本人发起。",
   "author": { "name": "kvenLin", "url": "https://github.com/kvenLin" },
   "homepage": "https://github.com/kvenLin/shotweave",
   "skills": "./skills/",

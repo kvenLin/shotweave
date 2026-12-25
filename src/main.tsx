@@ -125,6 +125,7 @@ function App() {
   }, [])
   const p = state?.project!
   const entry = useRef(new URLSearchParams(location.search))
+  const keepFilms = useRef('')
   useEffect(() => {
     const key = entry.current.get('page') || ''
     const library = {
@@ -154,6 +155,9 @@ function App() {
     select(entry.current.get('shot') || '')
     entry.current = new URLSearchParams()
     show((prev) => (!key && prev === '项目管理' ? prev : target || (key === 'images' ? '生图任务' : '')))
+    const stay = keepFilms.current === p.id
+    keepFilms.current = ''
+    if (stay) return
     if (Object.hasOwn(routes, key)) go(routes[key])
     else if (!p.shots.some((s) => s.take)) go('剧本')
     else go('剪辑')
@@ -169,8 +173,16 @@ function App() {
     }
   }
   const act = async (name: string, args: any = {}, msg?: string) => {
+    if (name === 'reveal' || name === 'open_folder') {
+      const result = await read(name, args)
+      if (result) notify(name === 'reveal' ? '已在资源管理器中选中成片' : '已在资源管理器中打开目录')
+      return result
+    }
     const version = args.project === p?.id && p ? { revision: p.rev } : {}
+    const fromCover = name === 'switch_project' && args.fromCover && page === '作品库'
+    if (fromCover) keepFilms.current = args.project
     const result = await read(name, { ...version, ...args })
+    if (fromCover && !result) keepFilms.current = ''
     await refresh()
     if (result && msg) notify(msg)
     return result

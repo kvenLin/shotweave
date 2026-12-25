@@ -20,7 +20,13 @@ export async function actionFixture(t, saved = {}) {
   await build({
     stdin: {
       contents: `
-        export {invoke,imageWorker} from './studio/actions'
+        export {invoke,imageWorker,coverImages} from './studio/actions'
+        export {readPlans,readOverview,recentIdeas} from './studio/cover-director'
+        export {coverCast} from './studio/cover-cast'
+        export {moments,neighbors} from './studio/cover-frames'
+        export {requestedFormats,requestedBiliRatio,coverPrompt} from './studio/publication'
+        export {Publisher} from './studio/publisher'
+        export {composePost,splitTags,newDraft} from './studio/publication'
         export {recoverImages} from './studio/image-worker'
         export {imageTurn} from './studio/codex-image'
         export {finish} from './studio/images'

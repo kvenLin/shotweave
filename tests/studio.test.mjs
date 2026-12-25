@@ -95,6 +95,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
         ![
           'open_studio',
           'create_project',
+          'import_film',
           'request_image',
           'generate_shot',
           'capture_reference',
@@ -757,6 +758,13 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       const plain = await ai('get_direction', { project })
       assert.equal(plain.performance, undefined)
       assert.equal(plain.continuity, undefined)
+      assert.equal(plain.topics, undefined)
+      const film = await ai('get_direction', { project, topics: ['film-production'] })
+      assert.deepEqual(film.topics, {
+        'film-production': fs.readFileSync('skills/shotweave-director/references/film-production.md', 'utf8'),
+      })
+      assert.deepEqual(film.shots, plain.shots)
+      assert.equal(film.revision, plain.revision)
       const full = await ai('get_direction', { project, performance: true, continuity: true })
       assert.deepEqual(full.shots, plain.shots)
       assert.deepEqual(

@@ -84,7 +84,7 @@ export async function listen(p: Project, aid: string, time: number, seconds: num
   guard(stdout.length > 80, '没有可播放的音频')
   return { data: stdout.toString('base64'), mimeType: 'audio/wav' }
 }
-export async function inspect(src: string) {
+export async function inspect(src: string, mp4Only = false) {
   const out = await exec(
     ffprobe(),
     [
@@ -94,6 +94,7 @@ export async function inspect(src: string) {
       'format=duration:stream=codec_type,codec_name,width,height,duration,sample_rate,avg_frame_rate,r_frame_rate,color_space,pix_fmt,nb_frames',
       '-of',
       'json',
+      ...(mp4Only ? ['-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0'] : []),
       src,
     ],
     { windowsHide: true, timeout: 15000 },

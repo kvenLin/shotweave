@@ -1,5 +1,7 @@
 import { useState, useRef } from 'react'
 import { Upload } from 'lucide-react'
+import { PublishDesk, PublishButton, PublicationDots } from './PublishDesk'
+import { held, ongoing } from '../studio/publication'
 import { request } from './ui'
 import {
   Archive,
@@ -26,6 +28,7 @@ const stamp = (v: LibraryItem) => new Date(v.when).toLocaleString('zh-CN', { hou
 export function Films() {
   const { p, state, show, act, go, ask, notify, refresh } = useStudio()
   const file = useRef<HTMLInputElement>(null)
+  const [publishing, publish] = useState<{ film: LibraryItem; records: boolean; coverFirst?: boolean }>()
   const [busy, load] = useState(false)
   async function add(files: File[]) {
     load(true)
@@ -55,13 +58,17 @@ export function Films() {
     [id, pick] = useState(''),
     [form, edit] = useState<{ label: string; note: string }>()
   const all = state.films
+  const reports = state.publications || []
+  const pending = reports.filter((t) => ongoing(t.step) || held(t.step))
   const items = all.filter(
     (f) =>
       (!scope || scope === f.project) &&
       [f.name, f.projectTitle, f.label, f.note].join(' ').toLowerCase().includes(q.toLowerCase().trim()) &&
-      (filter === '归档'
-        ? f.archived
-        : !f.archived && (filter === '定稿' ? f.final : filter === '文件缺失' ? !f.available : true)),
+      (filter === '发布中与待接手'
+        ? pending.some((t) => t.film === f.id && t.project === f.project)
+        : filter === '归档'
+          ? f.archived
+          : !f.archived && (filter === '定稿' ? f.final : filter === '文件缺失' ? !f.available : true)),
   )
   const film = items.find((f) => f.id === id) || items[0]
   function index(n: string) {
@@ -118,7 +125,13 @@ export function Films() {
         </div>
         <div className="row board-tools">
           <div className="row">
-            {['', '定稿', '归档', '文件缺失'].map((f) => (
+            {[
+              '',
+              '定稿',
+              '归档',
+              '文件缺失',
+              ...(pending.length || filter === '发布中与待接手' ? ['发布中与待接手'] : []),
+            ].map((f) => (
               <button className={'tag ' + (filter === f ? 'active' : '')} key={f} onClick={() => index(f)}>
                 {f || '全部作品'}
               </button>
@@ -164,9 +177,12 @@ export function Films() {
                       {f.available ? size(f) + ' · ' + f.duration.toFixed(2) + ' 秒' : '文件缺失'}
                     </small>
                     <small>
-                      {f.imported ? '导入 · ' : ''}
+                      {f.importedBy === 'agent' ? 'AI 入库 · ' : f.imported ? '导入 · ' : ''}
                       {stamp(f)}
                     </small>
+                    <PublicationDots
+                      rows={reports.filter((t) => t.film === f.id && t.project === f.project)}
+                    />
                   </div>
                 </button>
               ))}
@@ -199,6 +215,10 @@ export function Films() {
                 <small>{stamp(film)}</small>
               </div>
               <div className="row wrap">
+                <PublishButton
+                  film={film}
+                  open={(records, coverFirst) => publish({ film, records, coverFirst })}
+                />
                 <button onClick={() => edit({ label: title(film), note: film.note || '' })}>
                   <NotebookPen />
                   改名与备注
@@ -314,6 +334,18 @@ export function Films() {
           </Empty>
         )}
       </div>
+      {publishing && (
+        <PublishDesk
+          key={publishing.film.id}
+          film={
+            all.find((f) => f.id === publishing.film.id && f.project === publishing.film.project) ||
+            publishing.film
+          }
+          initialRecords={publishing.records}
+          coverFirst={publishing.coverFirst}
+          close={() => publish(undefined)}
+        />
+      )}
     </div>
   )
 }

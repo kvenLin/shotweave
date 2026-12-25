@@ -2,6 +2,7 @@ import { topics, facialActions, scales, moves, skinStates, reviewLabels } from '
 import { qualities } from './video'
 import { phases } from './action-timing'
 import { z } from 'zod'
+import { channels, coverSizes, coverSlots, biliRatios, type CoverRatio } from './publication'
 import { presets, ratios, scopes, type Scope } from './types'
 const set = (arr: readonly string[]) => z.enum(arr as [string, ...string[]])
 export const key = z.string().uuid()
@@ -343,6 +344,7 @@ const tool = <T extends z.ZodRawShape>(scope: Scope, desc: string, shape: z.ZodO
   desc,
   shape: shape.strict(),
 })
+const inboxName = z.string().trim().min(1).max(160)
 export const tools = {
   open_studio: tool(
     'read',
@@ -387,8 +389,39 @@ export const tools = {
   list_projects: tool('read', '列出已授权的项目和当前项目 casting，先看全局角色索引与缺项。', z.object({})),
   list_films: tool(
     'read',
-    '列出授权项目的导出版本、备注、定稿、可用性与保存路径。',
+    '列出授权项目的作品版本、备注、定稿、路径及封面 covers 和 coverRevision。用 import_film 导入已剪好的成片。',
     z.object({ project: key.optional(), archived: z.boolean().default(false) }),
+  ),
+  import_film: tool(
+    'write',
+    '按用户需求将剪好的 H.264 MP4 复制进作品库。先用 get_project 获取 inbox，把成片放入此目录，传文件名、project 和 revision。重复文件复用原记录。不会定稿、合成或发布。',
+    z.strictObject({
+      ...pid,
+      revision: z.number().int().nonnegative(),
+      filename: inboxName,
+      label: title.optional(),
+      note: z.string().trim().max(1000).optional(),
+    }),
+  ),
+  set_film_covers: tool(
+    'write',
+    '用项目 inbox 内的 JPG、PNG、WebP 给作品设置本地发布封面。covers 可含 shared、bilibili（4:3 首页推荐）、bilibiliWide（16:9 个人空间）、douyin、xiaohongshu 文件名。B站两版可分别设置。先查 list_films 取 projectRevision 和 coverRevision，明确要求替换才传 replace=true。不会投稿。',
+    z.strictObject({
+      ...pid,
+      film: key,
+      revision: z.number().int().nonnegative(),
+      coverRevision: z.number().int().nonnegative(),
+      covers: z
+        .strictObject({
+          shared: inboxName.optional(),
+          bilibili: inboxName.optional(),
+          bilibiliWide: inboxName.optional(),
+          douyin: inboxName.optional(),
+          xiaohongshu: inboxName.optional(),
+        })
+        .refine((c) => Object.keys(c).length > 0, '请提供至少一张封面'),
+      replace: z.boolean().default(false),
+    }),
   ),
   get_project: tool('read', '读取剧本、镜头、资产 ID、人工意见和导出阻碍。', z.object(pid)),
   get_direction: tool(
@@ -408,7 +441,9 @@ export const tools = {
         .array(z.enum(topics))
         .max(topics.length)
         .optional()
-        .describe('按需附带真人导演专题，如 microacting、skin-realism、performance-review。'),
+        .describe(
+          '按需附带导演专题。写实生图选 image-realism，电影创作与终剪选 film-production，表演可选 microacting、skin-realism、performance-review。与 screen 分开请求。',
+        ),
     }),
   ),
   record_take_review: tool(
@@ -858,7 +893,91 @@ export const rightsSchema = z.array(set(scopes)).max(5)
 export type ToolName = keyof typeof tools
 const projectSelection = { ...pid, revision: z.number().int(), storage: key }
 const deletionOptions = { confirm: z.literal(true), deleteExports: z.boolean().default(false) }
+const social = z.enum(channels)
+const copy = z.strictObject({
+  title: z.string().max(200),
+  body: z.string().max(4000),
+  tags: z.string().max(500),
+})
+const publishTarget = { ...pid, film: key }
+const publishDraft = {
+  ...publishTarget,
+  revision: z.number().int().nonnegative(),
+  draft: copy.extend({
+    channels: z
+      .array(social)
+      .max(channels.length)
+      .refine((a) => new Set(a).size === a.length),
+    overrides: z.partialRecord(social, copy.partial()),
+    mode: z.enum(['submit', 'prepare']),
+    ai: z.boolean(),
+    rights: z.enum(['original', 'manual']),
+    category: z.string().max(36),
+    cover: key.optional(),
+    covers: z
+      .partialRecord(
+        z.enum(coverSlots),
+        z
+          .strictObject({
+            id: key,
+            original: key.optional(),
+            framing: z
+              .strictObject({
+                ratio: z.enum(Object.keys(coverSizes) as [CoverRatio, ...CoverRatio[]]),
+                x: level,
+                y: level,
+                zoom: z.number().min(1).max(3),
+              })
+              .optional(),
+          })
+          .nullable(),
+      )
+      .optional(),
+  }),
+}
 export const uiOnly = {
+  publish_state: z.strictObject(publishTarget),
+  publish_draw_cover: z
+    .strictObject({
+      ...publishTarget,
+      filmRevision: z.number().int().nonnegative(),
+      batch: key,
+      channels: z
+        .array(social)
+        .min(1)
+        .max(channels.length)
+        .refine((v) => new Set(v).size === v.length),
+      prompt: z.string().trim().min(1).max(1600),
+      headline: z
+        .string()
+        .trim()
+        .max(60)
+        .regex(/^[^\r\n]*$/),
+      reference: key.optional(),
+      watchFilm: z.boolean().optional(),
+      useCast: z.boolean().optional(),
+      biliRatio: z.enum(biliRatios).optional(),
+      revise: key.optional(),
+      confirm: z.literal(true),
+    })
+    .refine((v) => !v.watchFilm || !v.reference, '由 Codex 设计或手动指定参考图，请选择一种方式')
+    .refine((v) => !v.useCast || v.watchFilm, '仅自动设计可读取本片已确认的定妆照')
+    .refine(
+      (v) => !v.revise || (!v.watchFilm && !v.reference && !v.headline && v.channels.length === 1),
+      '一次只能调整一张已有封面',
+    ),
+  publish_cancel_cover: z.strictObject({ ...publishTarget, task: key }),
+  publish_connect: z.strictObject({ channel: social }),
+  publish_cover: z.strictObject({ ...publishTarget, jpeg: z.string().min(12).max(3000000) }),
+  publish_save: z.strictObject(publishDraft),
+  publish_preview: z.strictObject({ ...publishDraft, filmRevision: z.number().int().nonnegative() }),
+  publish_start: z.strictObject({ ...publishTarget, ticket: key, confirm: z.literal(true) }),
+  publish_action: z.strictObject({
+    ...publishTarget,
+    id: key,
+    action: z.enum(['view', 'manage', 'cancel', 'sent', 'notSent']),
+    confirm: z.literal(true).optional(),
+  }),
   director_budget: z.strictObject({
     ...pid,
     revision: z.number().int(),
@@ -921,7 +1040,7 @@ export const uiOnly = {
     z.strictObject({ ...pid, revision: z.number().int(), batch: z.string().min(1).max(80) }),
     z.strictObject({ ...pid, revision: z.number().int(), shot: key, request: key }),
   ]),
-  switch_project: z.object(pid),
+  switch_project: z.object({ ...pid, fromCover: z.boolean().optional() }),
   project_history: z.strictObject({ project: key.optional() }),
   rename_project: z.strictObject({ ...projectSelection, title }),
   delete_project: z.strictObject({ ...projectSelection, ...deletionOptions }),

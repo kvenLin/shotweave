@@ -320,7 +320,7 @@ export function Settings() {
         <>
           <p>项目数据目录可以切换。原目录中的项目会保留，切回后即可继续。切换目录不会自动复制大文件。</p>
           {(Object.keys(labels) as (keyof typeof labels)[]).map((k, i) => (
-            <div className="path" key={k}>
+            <div className={i < 4 ? 'path directory-path' : 'path'} key={k}>
               <span>{labels[k]}</span>
               <input aria-label={labels[k]} value={c[k]} onChange={(e) => change(k, e.target.value)} />
               <button
@@ -333,6 +333,16 @@ export function Settings() {
               >
                 <FolderOpen />
               </button>
+              {i < 4 && (
+                <button
+                  aria-label={'打开' + labels[k]}
+                  data-hint={c[k] === state.config[k] ? '在资源管理器中打开' : '请先保存新路径'}
+                  disabled={c[k] !== state.config[k]}
+                  onClick={() => act('open_folder', { place: k })}
+                >
+                  打开
+                </button>
+              )}
             </div>
           ))}
           {p && (

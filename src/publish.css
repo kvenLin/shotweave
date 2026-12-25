@@ -1,0 +1,475 @@
+.dialog.wide:has(.pub-desk) {
+  width: min(95vw, 1048px);
+  max-height: 94vh;
+  max-height: 94dvh;
+}
+.dialog:has(.pub-desk) > .body {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pub-desk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(94dvh - 59px);
+  font-size: 13px;
+  color: var(--text);
+}
+.pub-line,
+.pub-top,
+.pub-desk footer,
+.pub-tabs,
+.pub-dots,
+.pub-dots > span,
+.pub-status,
+.pub-target,
+.pub-desk small {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.pub-desk button:focus-visible,
+.pub-desk a:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.pub-desk button,
+.pub-desk input,
+.pub-desk select,
+.pub-desk textarea {
+  font-size: 13px;
+}
+.pub-desk input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--mint);
+  margin: 0;
+}
+.pub-desk .link {
+  font-size: 12px;
+  color: var(--mint);
+}
+.pub-desk .link svg {
+  width: 14px;
+  height: 14px;
+}
+.pub-top {
+  justify-content: space-between;
+  padding: 10px 23px;
+  border-bottom: 1px solid var(--edge);
+  background: #16181d;
+}
+.pub-top button,
+.pub-tabs button {
+  background: transparent;
+  color: var(--dim);
+}
+.pub-top button[aria-pressed='true'],
+.pub-tabs button[aria-pressed='true'] {
+  background: #263b37;
+  color: var(--green);
+}
+.pub-top small svg {
+  color: var(--mint);
+}
+.pub-desk small,
+.pub-fields > .pub-line {
+  color: #aeb4bf;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.pub-main {
+  display: grid;
+  grid-template-columns: minmax(288px, 35%) minmax(0, 1fr);
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  align-items: stretch;
+}
+.pub-main aside {
+  padding: 19px 20px 21px;
+  min-width: 0;
+  background: #16181c;
+  border-right: 1px solid var(--edge);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pub-film {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.pub-film video {
+  width: 100%;
+  max-height: 182px;
+  aspect-ratio: 16/9;
+  object-fit: contain;
+  background: #0b0c0e;
+  border-radius: 9px;
+}
+.pub-film .pub-line > :last-child,
+.pub-review > .pub-line > :last-child {
+  margin-left: auto;
+}
+.pub-film .pub-line b {
+  font-size: 14px;
+}
+.pub-film .pub-line > svg {
+  flex-shrink: 0;
+  color: var(--dim);
+}
+.pub-pick > button {
+  flex: 1;
+}
+.pub-thumb img {
+  width: 85px;
+  height: 52px;
+  background: #101115;
+  object-fit: contain;
+  border-radius: 5px;
+}
+.pub-subtitle {
+  margin: 9px 0 2px;
+  justify-content: space-between;
+}
+.pub-target {
+  border: 1px solid #32363e;
+  border-radius: 10px;
+  padding: 0 12px 0 0;
+  background: #1d1f25;
+}
+.pub-target.selected {
+  border-color: #407e72;
+  background: #1b2c2b;
+}
+.pub-target .pub-select {
+  background: none;
+  min-width: 0;
+  justify-content: flex-start;
+  flex: 1;
+  text-align: left;
+  padding: 9px 10px;
+  gap: 10px;
+}
+.pub-target .pub-select > span:last-child {
+  min-width: 0;
+}
+.pub-select:hover b {
+  color: var(--green);
+}
+.pub-check {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid #656971;
+  flex-shrink: 0;
+}
+.selected .pub-check {
+  background: var(--green);
+  border-color: var(--green);
+  color: #0b3127;
+}
+.pub-check svg {
+  stroke-width: 3;
+  width: 13px;
+  height: 13px;
+}
+.pub-select small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pub-brand {
+  font:
+    700 16px/1 Arial,
+    'Microsoft Yahei',
+    sans-serif;
+  font-style: normal;
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 9px;
+}
+.pub-brand.bilibili {
+  color: #ff9fbe;
+  background: #482b3a;
+}
+.pub-brand.xiaohongshu {
+  color: #ffaaa6;
+  background: #502b31;
+  font-size: 14px;
+}
+.pub-brand.douyin {
+  color: #fff;
+  background: #101115;
+  text-shadow:
+    -1px 1px #38e7eb,
+    1px -1px #ff4361;
+  font-size: 20px;
+}
+.pub-right {
+  min-width: 0;
+  padding: 18px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.pub-tabs {
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 12px;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.pub-tabs button {
+  padding: 7px 12px;
+}
+.pub-tabs svg {
+  width: 14px;
+  height: 14px;
+}
+.pub-tabs i,
+.pub-dots i {
+  border-radius: 50%;
+  height: 6px;
+  width: 6px;
+  background: currentColor;
+  display: inline-block;
+}
+.pub-desk fieldset {
+  padding: 0;
+  min-width: 0;
+  border: none;
+  margin: 0;
+}
+.pub-fields,
+.pub-desk fieldset,
+.pub-history {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pub-fields > .pub-line,
+.pub-fields label > .pub-line {
+  justify-content: space-between;
+}
+.pub-fields label > .pub-line {
+  margin-bottom: 6px;
+}
+.pub-fields label > .pub-line > span {
+  color: #afb5bf;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pub-fields input,
+.pub-fields textarea {
+  padding: 10px 12px;
+}
+.pub-fields textarea {
+  line-height: 1.65;
+  display: block;
+  resize: vertical;
+  min-height: 76px;
+}
+.pub-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 11px;
+}
+.pub-options > * {
+  min-width: 0;
+}
+.pub-options select,
+.pub-options input {
+  height: 40px;
+  max-width: none;
+}
+.pub-flags {
+  display: grid;
+  gap: 10px;
+  margin-top: 2px;
+}
+.pub-flags label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #d1d5df;
+  cursor: pointer;
+}
+.pub-desk .warn,
+.pub-fields label > .pub-line > .warn,
+.pub-dots .warn,
+.pub-fix {
+  color: #efc382;
+}
+.pub-fix {
+  background: #302822;
+  white-space: normal;
+  justify-content: flex-start;
+  text-align: left;
+}
+.pub-fix svg:last-child {
+  margin-left: auto;
+}
+.pub-review {
+  padding: 15px 16px;
+  border: 1px solid #33373e;
+  background: #15171b;
+  border-radius: 12px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pub-review .pub-line,
+.pub-history .pub-line,
+.pub-dots {
+  flex-wrap: wrap;
+}
+.pub-review > .pub-line b {
+  margin-right: 3px;
+}
+.pub-review p,
+.pub-actual p {
+  margin: 0;
+  color: #c7ccd5;
+  white-space: pre-wrap;
+}
+.pub-actual {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #24262c;
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.pub-desk details summary {
+  color: var(--dim);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pub-desk details[open] summary {
+  margin-bottom: 8px;
+}
+.pub-note {
+  background: #1d2628;
+  color: #bbd6d1;
+  border-radius: 9px;
+  padding: 13px 15px;
+  line-height: 1.8;
+  margin-top: 8px;
+}
+.pub-status {
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+  background: #272a31;
+}
+.pub-dots {
+  font-size: 11px;
+  margin-top: 5px;
+}
+.pub-dots > span,
+.pub-status {
+  gap: 5px;
+}
+.pub-dots .rest,
+.pub-status.rest {
+  color: var(--muted);
+}
+.pub-dots .busy,
+.pub-status.busy {
+  color: #9bc4ff;
+}
+.pub-dots .ok,
+.pub-status.ok {
+  color: var(--green);
+}
+.pub-desk footer {
+  flex-shrink: 0;
+  padding: 13px 22px;
+  border-top: 1px solid var(--edge);
+  min-height: 62px;
+}
+.pub-desk footer > button:last-child {
+  margin-left: auto;
+  padding-inline: 19px;
+}
+.pub-spin {
+  animation: turnpub 1s linear infinite;
+  width: 14px;
+  height: 14px;
+}
+@keyframes turnpub {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (max-width: 790px) {
+  .pub-main {
+    display: flex;
+    flex-direction: column;
+  }
+  .pub-main aside {
+    border-right: none;
+    border-bottom: 1px solid var(--edge);
+    padding: 15px;
+  }
+  .pub-main aside,
+  .pub-right {
+    flex-shrink: 0;
+  }
+  .pub-top,
+  .pub-right,
+  .pub-desk footer {
+    padding: 12px 15px;
+  }
+  .pub-top small,
+  .pub-desk footer > small {
+    display: none;
+  }
+  .pub-options {
+    grid-template-columns: 1fr;
+  }
+  .pub-fields label > .pub-line,
+  .pub-top,
+  .pub-desk footer,
+  .pub-review > .pub-line,
+  .pub-fields > .pub-line {
+    flex-wrap: wrap;
+  }
+  .pub-tabs {
+    gap: 1px;
+  }
+  .pub-tabs button {
+    padding: 6px;
+  }
+  .pub-desk footer button {
+    font-size: 12px;
+    padding-inline: 9px;
+  }
+  .pub-film .pub-line {
+    flex-wrap: wrap;
+  }
+  .pub-review .pub-line > small {
+    width: 100%;
+  }
+  .film-grid {
+    grid-template-columns: 1fr;
+  }
+  .film-list {
+    max-height: 200px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pub-spin {
+    animation: none;
+  }
+}

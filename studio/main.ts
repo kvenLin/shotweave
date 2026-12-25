@@ -40,12 +40,15 @@ import policy from '../plugins/shotweave/tool-policy.json'
 import { types } from './media'
 import { recover, pending, queueView, listeners } from './queue'
 import { filmFile, importFilm, filmThumb } from './films'
+import { publisher, coverFile } from './publisher'
 import directorGuide from '../skills/shotweave-director/SKILL.md'
 import { levels } from './levels'
 
 let inFlight = 0
 let retiring = false
-const busy = () => inFlight > 0 || jobs.some(pending) || imageWorker.busy
+// A visible creator page can contain an unfinished form. Let the user close it before handing off the profile.
+const busy = () =>
+  inFlight > 0 || jobs.some(pending) || imageWorker.busy || publisher.busy || publisher.hasWindow
 const staticFiles = new Map<string, Buffer>()
 const files: Record<string, string> = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css' }
 function json(res: ServerResponse, data: unknown, status = 200) {
@@ -150,6 +153,8 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
     if (route === '/ping') return json(res, { app: 'shotweave', pid: process.pid, version, busy: busy() })
     if (route === '/queue-events' && req.method === 'GET') return queueStream(res)
     if (route === '/state') return json(res, { ...state(), release: version })
+    const cover = /^\/publication-cover\/([\w-]+)\/([a-f0-9-]{36})$/.exec(route)
+    if (cover) return stream(req, res, coverFile(findProject(cover[1]).id, cover[2]))
     const film = /^\/film\/([\w-]+)\/([\w-]+)$/.exec(route)
     if (film) return stream(req, res, (q.has('thumb') ? filmThumb : filmFile)(findProject(film[1]), film[2]))
     if (Object.hasOwn(files, route)) {
@@ -199,6 +204,8 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
   const { name, args, client } = JSON.parse(Buffer.concat(chunks).toString())
   if (name === 'start_imagegen') guard(!ai && req.headers.origin === url, '请从本机镜织工作台发起生图')
   guard(typeof name === 'string', '操作名称无效')
+  if (name.startsWith('publish_') && name !== 'publish_global')
+    guard(!ai && req.headers.origin === url, '仅可从本机镜织工作台手动操作发布')
   const release =
     typeof args?.project === 'string' &&
     !['delete_project', 'delete_takes', 'rename_project', 'list_image_tasks'].includes(name)
@@ -269,6 +276,7 @@ async function mcp() {
       instructions:
         '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
+        ' 用户要把已经剪好的本地视频入库时，读取 get_project.inbox，放入 H.264 MP4 后调用 import_film。按需用 set_film_covers 设置共用或分平台封面，再查 list_films 核对。入库不授权定稿、导出或发稿。' +
         ' 拍前查 get_direction 的 coach。回填后主动查 pending_work 的 unreviewedTakes，用 get_direction(shot,screen:{take}) 看画面、听原声，用 record_take_review 写 lesson。保留人工观察。先试剪，获准才按预算用同一个 retake 依次 inspect_prompt 和 generate_shot。重复问题停止。' +
         ' 新人物表演镜头优先多参考、Pika 六步单采、quality=large。沿用用户指定精度、预算和已有镜头设置。分别指定造型、神态、场景参考，单镜保持光线一致，写清动作起因、视线落点和收势。' +
         ' 拍前按模式检查三段或六段提示词与实际帧数。用 edit_shot 合并原 tuning 设置采样、对白留量、落点与骨架。单采 split=single，双采先查 selflift，Turbo 用 7+1 或 6+2，Pika 用 5+1 或 4+2。quality 指最终尺寸。按同种子逐档对照，指定多候选才传 seeds，保留现有选片。' +

@@ -1,4 +1,4 @@
 interface:
   display_name: "镜织短片导演"
-  short_description: "为本地 H3 设计对白与表情，按情绪转折拆镜定时，检查表演与衔接"
+  short_description: "为电影和剧情短片设计分镜、试拍与表演，检查剪辑、衔接和成片"
   default_prompt: "用 $shotweave-director 阅读当前项目和角色资料，按人物意图与情绪转折设计台词念法、面部动作和每镜时长，先给我看分镜。"

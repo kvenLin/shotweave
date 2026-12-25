@@ -33,10 +33,12 @@ export const topics = [
   'microacting',
   'facial-actions',
   'skin-realism',
+  'image-realism',
   'dialogue-performance',
   'spatial-direction',
   'cinematography',
   'performance-review',
+  'film-production',
 ] as const
 export const reviewLabels = {
   trigger: '反应时机',

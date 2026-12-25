@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import net from 'node:net'
+import http from 'node:http'
 import { once } from 'node:events'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
@@ -86,6 +87,38 @@ function workspace(t, name, port) {
 }
 const randomPort = () => 30000 + Math.floor(Math.random() * 25000)
 
+test('A retiring service can refuse one health probe without replaying any command', async (t) => {
+  const calls = []
+  const server = http.createServer((req, res) => {
+    calls.push(req.method + ' ' + req.url)
+    if (calls.length === 1) res.writeHead(400)
+    res.end(
+      JSON.stringify(
+        calls.length === 1
+          ? { error: '镜织正在切换版本，请稍后重试' }
+          : { app: 'shotweave', pid: process.pid, version, busy: false },
+      ),
+    )
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const home = path.join(working, 'probe')
+  fs.mkdirSync(home)
+  const url = 'http://127.0.0.1:' + server.address().port
+  fs.writeFileSync(
+    path.join(home, 'bridge.json'),
+    JSON.stringify({ url, pid: process.pid, token: 'isolated' }),
+  )
+  const result = await execute(process.execPath, [file, 'start'], {
+    env: { ...process.env, SHOTWEAVE_HOME: home },
+    windowsHide: true,
+    timeout: 10000,
+  })
+  assert.equal(result.stdout.trim(), url)
+  assert.deepEqual(calls, ['GET /ping', 'GET /ping'])
+})
+
 test('Concurrent clients avoid a foreign port and reuse the same workspace across port preferences', async (t) => {
   const foreign = net.createServer((socket) => socket.destroy())
   foreign.listen(0, '127.0.0.1')
@@ -131,7 +164,12 @@ test('A release hands off the same port, preserves project state and never downg
   assert.equal(old.version, older)
   const { project } = await post('create_project', { title: '不覆盖剪辑', idea: '回家的路' })
   const before = await post('get_project', { project })
-  assert.deepEqual(await Promise.all([start(), start()]), [url, url])
+  // Let all contenders finish before the cleanup hook reads the new service ticket.
+  const clients = await Promise.allSettled([start(), start(), start()])
+  for (const client of clients) {
+    if (client.status === 'rejected') throw client.reason
+    assert.equal(client.value, url)
+  }
   const next = await ping()
   assert.notEqual(old.pid, next.pid)
   assert.equal(next.version, version)

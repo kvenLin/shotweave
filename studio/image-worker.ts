@@ -14,6 +14,7 @@ type Accept = (
 // Only UI clicks enter this queue. Pending MCP tickets are never scanned for work.
 export class ImageWorker {
   private jobs = new Map<string, Job>()
+  private covers = new Map<string, { project: string; ctl: AbortController }>()
   private tail = Promise.resolve()
   constructor(
     private authorize: (p: Project) => void,
@@ -21,7 +22,7 @@ export class ImageWorker {
     private render: ImageRenderer = renderImage,
   ) {}
   get busy() {
-    return this.jobs.size > 0
+    return this.jobs.size > 0 || this.covers.size > 0
   }
   status(project: string) {
     return Object.fromEntries(
@@ -30,8 +31,45 @@ export class ImageWorker {
   }
   cancel(task: string) {
     this.jobs.get(task)?.ctl.abort(Error('已取消本次生成'))
+    this.covers.get(task)?.ctl.abort(Error('已取消本次封面生成'))
+  }
+  // Share the serial ImageGen lane. Cover candidates have a separate history, no shot or MCP lease.
+  scheduleCover(
+    task: string,
+    project: string,
+    work: (signal: AbortSignal, render: ImageRenderer, check: () => Project) => Promise<void>,
+  ) {
+    const ctl = new AbortController()
+    this.covers.set(task, { project, ctl })
+    const check = () => {
+      ctl.signal.throwIfAborted()
+      const p = findProject(project)
+      this.authorize(p)
+      return p
+    }
+    const job = this.tail.then(async () => {
+      const timeout = setTimeout(
+        () => ctl.abort(Error('等待 Codex 超时，请检查生图记录，未自动重试。')),
+        12 * 60_000,
+      )
+      try {
+        await work(ctl.signal, this.render, check)
+      } finally {
+        clearTimeout(timeout)
+        this.covers.delete(task)
+      }
+    })
+    this.tail = job.catch(() => console.error('无法保存封面任务，请检查工作目录。'))
+    return job
   }
   recheck() {
+    for (const { project, ctl } of this.covers.values()) {
+      try {
+        this.authorize(findProject(project))
+      } catch {
+        ctl.abort(Error('项目或生图授权已变化，已停止封面生成。'))
+      }
+    }
     for (const job of this.jobs.values()) {
       try {
         this.check(job)

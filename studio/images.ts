@@ -8,6 +8,7 @@ import { asset, type ImageTask, type Project, type Shot, type Asset } from './ty
 import { activeImageTasks, availableImageTask, bindingOf } from './prep'
 import { picturePlan } from './assessment'
 import { shotLook } from './prompts'
+import imageRealism from '../skills/shotweave-director/references/image-realism.md'
 
 const ttl = 20 * 60 * 1000
 const digest = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -142,7 +143,7 @@ export function claim(p: Project, t: ImageTask, provider: 'codex_imagegen' | 'cl
     lease,
     expires: t.expires,
     provider,
-    instructions: imageInstructions,
+    instructions: provider === 'codex_imagegen' ? imageInstructions + '\n\n' + imageRealism : imageInstructions,
     inbox: inbox(p),
     suggestedFilename: 'shotweave-' + t.id + '.png',
   }
@@ -207,6 +208,14 @@ type ReturnInput = {
   message?: string
 }
 export async function readResult(p: Project, input: ReturnInput, upload?: string) {
+  return withImageSource(p, input, (src) => ingest(p, src), upload)
+}
+export async function withImageSource<T>(
+  p: Project,
+  input: ReturnInput,
+  accept: (src: string) => Promise<T>,
+  upload?: string,
+) {
   const { filename, generatedPath, dataUrl } = input
   guard([filename, generatedPath, dataUrl, upload].filter(Boolean).length === 1, '请提供一种图片来源')
   let src = upload || '',
@@ -233,7 +242,7 @@ export async function readResult(p: Project, input: ReturnInput, upload?: string
   }
   try {
     verifyPicture(src)
-    return await ingest(p, src)
+    return await accept(src)
   } finally {
     if (temp) fs.unlinkSync(src)
   }

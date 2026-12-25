@@ -1,6 +1,6 @@
 {
   "name": "shotweave",
-  "version": "0.21.0",
+  "version": "0.28.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,8 @@
     "start": "node dist/main.cjs open",
     "mcp": "node dist/main.cjs mcp",
     "test": "node --test tests/*.test.mjs",
+    "test:publish": "node tools/publish-ui-test.mjs",
+    "test:explorer": "node tools/explorer-ui-test.mjs",
     "package": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/package.ps1"
   },
   "dependencies": {

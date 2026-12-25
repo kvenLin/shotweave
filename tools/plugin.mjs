@@ -16,6 +16,7 @@ assert.equal(server.cwd, '.')
 assert(fs.existsSync(path.join(root, server.args[0])))
 const files = [
   'main.cjs',
+  'creator.cjs',
   'enhance.py',
   'repair.py',
   'pose.py',
@@ -33,10 +34,12 @@ for (const f of [
   'shotweave-director/references/microacting.md',
   'shotweave-director/references/facial-actions.md',
   'shotweave-director/references/skin-realism.md',
+  'shotweave-director/references/image-realism.md',
   'shotweave-director/references/dialogue-performance.md',
   'shotweave-director/references/spatial-direction.md',
   'shotweave-director/references/cinematography.md',
   'shotweave-director/references/performance-review.md',
+  'shotweave-director/references/film-production.md',
   'shotweave-director/agents/openai.yaml',
 ]) {
   pairs.push(['skills/' + f, 'skills/' + f])

@@ -7,6 +7,7 @@ export type State = {
   release?: string
   shelf: Project
   films: LibraryItem[]
+  publications?: import('../studio/publication').PublishSummary[]
   projects: ProjectSummary[]
   project: Project | null
   config: Config

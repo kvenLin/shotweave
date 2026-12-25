@@ -21,7 +21,7 @@ export function newer(candidate: string, existing = '0.3.0') {
 
 async function localJson(url: string, options: RequestInit = {}) {
   const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(3500), ...options })
-  guard(res.ok, '本地服务响应异常，未切换版本')
+  if (!res.ok) throw Object.assign(Error('本地服务响应异常，未切换版本'), { status: res.status })
   return res.json() as Promise<any>
 }
 
@@ -38,9 +38,14 @@ async function current(retry = true): Promise<Service | null> {
     health = await localJson(t.url + '/ping')
   } catch (e) {
     const code = (e as { cause?: NodeJS.ErrnoException }).cause?.code
-    // During a handoff a pooled connection may still belong to the old PID.
+    // During handoff the old PID can still answer an in-flight /ping with HTTP 400
+    // before closing the old connection. Re-read the ticket on the next probe.
     // Only retry this read-only probe. Never replay a submitted tool call.
-    if (retry && ['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(code || '')) {
+    if (
+      retry &&
+      ((e as { status?: number }).status === 400 ||
+        ['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(code || ''))
+    ) {
       await delay(90)
       return current(false)
     }
