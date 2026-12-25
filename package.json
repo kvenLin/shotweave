@@ -1,6 +1,6 @@
 {
   "name": "shotweave",
-  "version": "0.28.2",
+  "version": "0.28.4",
   "private": true,
   "type": "module",
   "scripts": {

@@ -426,7 +426,8 @@ export async function preparePage(page: Page, r: Run) {
     c = post.channel,
     form = selectors[c]
   let attached = false
-  const stop = (message: string) => progress(attached ? 'attention' : 'failed', message)
+  let coverReceipt = ''
+  const stop = (message: string) => progress(attached ? 'attention' : 'failed', coverReceipt + message)
   const blocked = async () => {
     signal.throwIfAborted()
     const g = await gate(page, c)
@@ -527,6 +528,10 @@ export async function preparePage(page: Page, r: Run) {
           })
         : 'legacy'
     if (typeof cover === 'object') return stop(cover.attention + '。视频已上传，镜织未点投稿')
+    if (cover === 'applied') {
+      const ratios = [r.cover && '4:3', r.coverWide && '16:9'].filter(Boolean).join(' 和 ')
+      coverReceipt = '已核对 B站 ' + ratios + ' 封面。'
+    }
     if (cover === 'legacy' && !(await putCover(frame, page, r)))
       return stop('请在创作页核对' + (r.coverWide ? 'B站封面比例与裁切' : '封面与裁切') + '，镜织未点提交')
   }

@@ -29,6 +29,14 @@ const variants = [
   'bili-editor-stale',
   'bili-editor-wrong',
   'bili-editor-replace',
+  'bili-editor-duplicate',
+  'bili-editor-done',
+  'bili-editor-compact',
+  'bili-editor-mismatch',
+  'bili-editor-repeated',
+  'bili-editor-unrelated',
+  'bili-editor-linked',
+  'bili-editor-no-receipt',
 ]
 const other = Object.fromEntries(variants.map((name) => [name, randomUUID()]))
 const root = path.join(home, 'projects', project)
@@ -71,49 +79,124 @@ function fixture(host, variant) {
         : variant === 'crop' || variant === 'normal' || variant === 'ambiguous'
           ? '<div class="cover"><input type="file" accept="image/jpeg" id="cover"><input type="file" accept="text/plain" id="other"></div><p role="dialog" id="crop" hidden>裁切</p>'
           : ''
-  // Modern Bilibili shows two canvases, a selected-ratio preview and one
-  // transient file chooser. It can also show unrelated image fields.
+  // The site renders a raw text node before the close control, two stacked
+  // canvases per ratio, one hidden file input, and a separate sync dialog.
+  // Keep the compact, chooser-only layout as a separate regression case.
+  const compact = variant === 'bili-editor-compact'
+  const surface = (id, key, label) => `
+    <div class="${id === 'home' ? 'active' : 'inactive'}">
+      <div class="cover-editor-panel-canvas-title">
+        <span class="text" id="${id}">${label}</span>
+        <label class="sync-checkbox bcc-checkbox">双比例同步改动<input type="checkbox" ${variant === 'bili-editor-linked' ? 'checked' : ''}></label>
+      </div>
+      <div id="editor_${id === 'home' ? '4_3' : '16_9'}" style="position:relative;width:320px;height:180px">
+        <canvas class="lower-canvas" id="${key}" width="320" height="180"></canvas>
+        <canvas class="upper-canvas" style="position:absolute;inset:0" width="320" height="180"></canvas>
+      </div>
+    </div>`
+  const coverUpload = compact
+    ? '<div id="picker">上传封面<i></i>拖拽图片或点击上传</div>'
+    : `<div class="bcc-upload cover-upload"><div class="bcc-upload-wrapper">
+        <div class="upload-area" id="picker"><div class="main-text">上传封面<i></i></div><span class="sub-text"> 拖拽图片或点击上传 </span></div>
+        <input id="jpeg" style="display:none" accept="${variant === 'bili-editor-wrong' ? 'video/mp4' : 'image/png, image/jpeg'}" type="file">
+      </div></div>`
   const modern = variant.startsWith('bili-editor')
     ? `
     <input type="file" hidden class="decoy" accept="image/jpeg" onchange="console.log('test-wrong-target')">
-    <button id="add">添加封面</button>
+    <div class="cover-content">
+      <div class="cover-main"><div class="cover-module-main"><div class="cover-slot">
+        <button id="add">添加封面</button>
+        <div class="cover-img" id="thumbnail" hidden style="width:144px;height:108px;background-size:cover;background-position:center"></div>
+      </div></div></div>
+      <div class="cover-ai"><div class="cover-img" style="width:144px;height:108px"></div></div>
+    </div>
     <button onclick="console.log('test-wrong-target')">完成</button>
-    <div id="designer" role="dialog" hidden>
-      <strong>封面制作</strong>
-      <button id="space">个人空间封面（16:9）</button>
-      <div id="editor_16_9" style="width:320px;height:180px"><canvas id="screen" width="320" height="180"></canvas></div>
-      <button id="home">首页推荐封面（4:3）</button>
-      <div id="editor_4_3" style="width:320px;height:180px"><canvas id="list" width="320" height="180"></canvas></div>
-      <div id="picker"><span>上传封面</span><span>拖拽图片或点击上传</span></div>
-      <span id="ratio">4:3封面预览</span><button id="accept">完成</button>
+    <div id="designer" class="${compact ? '' : 'cover-editor bcc-dialog__wrap'}" hidden>
+      <div class="bcc-dialog">
+        <div class="bcc-dialog__header">
+          <div class="cover-editor-head"> 封面制作 <div class="cover-editor-head-close">×</div></div>
+        </div>
+        <div class="bcc-dialog__body">
+          ${compact ? '' : '<label>预览辅助线<input type="checkbox" checked hidden></label>'}
+          <div class="cover-editor-panel-canvas">
+            ${surface('home', 'list', '首页推荐封面（4:3）')}
+            ${surface('space', 'screen', '个人空间封面（16:9）')}
+          </div>
+          <div class="cover-editor-panel-select">${coverUpload}${variant === 'bili-editor-duplicate' ? coverUpload : ''}</div>
+          <div class="cover-app-preview-tips"><span id="ratio">4:3封面预览</span><span>预览仅供参考</span></div>
+          <div class="cover-editor-button">
+            <div class="button">取消</div>
+            <div class="button submit" id="accept"> 完成 ${compact ? '<i aria-hidden="true">&#xE60B;</i>' : ''}</div>
+            ${variant === 'bili-editor-done' ? '<div class="button submit" onclick="console.log(\'test-wrong-target\')">完成</div>' : ''}
+          </div>
+        </div>
+        <div class="bcc-dialog__footer"></div>
+      </div>
+    </div>
+    <div class="videoup-confirm-modal bcc-dialog__wrap" hidden id="sync">
+      <div class="bcc-dialog__body"><div id="question"></div><div id="sync-body"></div></div>
+      <div class="bcc-dialog__footer">
+        <button id="separate"><span> 不同步，手动编辑 </span></button>
+        <button onclick="console.log('test-wrong-target')">确认同步</button>
+      </div>
     </div>
     ${variant === 'bili-editor' ? '<h3>创作声明</h3>' : ''}
     <script>
       const view=id=>document.getElementById(id), mode=${JSON.stringify(variant)};
-      let activeCover='list';
-      const showCover=(id, ratio)=>{activeCover=id;view('ratio').textContent=ratio+'封面预览'};
-      view('add').onclick=()=>{view('designer').hidden=false};
+      const compact=mode==='bili-editor-compact'
+      let activeCover='list',separate=false
+      const pictures={}
+      const showCover=(id, ratio)=>{
+        activeCover=id
+        view('ratio').textContent=ratio+'封面预览'
+        for(const key of ['list','screen'])view(key).parentElement.parentElement.className=key===id?'active':'inactive'
+      }
+      view('add').onclick=()=>{view('designer').hidden=false; if(compact)view('designer').style.display='contents'};
       view('home').onclick=()=>showCover('list','4:3');
       view('space').onclick=()=>showCover('screen','16:9');
-      view('picker').onclick=()=>{
-        const input=document.createElement('input')
-        input.type='file';input.accept=mode==='bili-editor-wrong'?'video/mp4':'.png,.jpg,.jpeg'
-        input.onchange=()=>{
-          const target=activeCover, file=input.files[0];
-          console.log('test-designer '+target+' '+file.name)
-          if(mode==='bili-editor-stale')return
-          const img=new Image()
-          img.onload=()=>setTimeout(()=>{
-            const ctx=view(target).getContext('2d')
-            const w=target==='screen'?320:240
-            ctx.drawImage(img,(320-w)/2,0,w,180)
-            if(mode==='bili-editor-replace'&&target==='screen')view('list').getContext('2d').clearRect(0,0,320,180)
-          },410)
-          img.src=URL.createObjectURL(file)
-        }
-        input.click()
+      const input=view('jpeg')||document.createElement('input')
+      if(compact){input.type='file';input.accept='.png,.jpg,.jpeg'}
+      view('picker').onclick=()=>input.click()
+      input.onchange=()=>{
+        const target=activeCover, file=input.files[0];
+        console.log('test-designer '+target+' '+file.name)
+        if(mode==='bili-editor-stale')return
+        const img=new Image()
+        img.onload=()=>setTimeout(()=>{
+          const ctx=view(target).getContext('2d')
+          const w=target==='screen'?320:240
+          ctx.drawImage(img,(320-w)/2,0,w,180)
+          pictures[target]=img.src
+          view('picker').classList.add('has-image')
+          if(mode==='bili-editor-replace'&&target==='screen')view('list').getContext('2d').clearRect(0,0,320,180)
+        },410)
+        img.src=URL.createObjectURL(file)
       }
-      view('accept').onclick=()=>{view('designer').hidden=true;view('add').hidden=true;console.log('test-applied')}
+      view('separate').onclick=()=>{
+        console.log('test-independent')
+        view('sync').hidden=true
+        separate=true
+        if(pictures.list)showCover('screen','16:9')
+        else showCover('list','4:3')
+        if(mode==='bili-editor-mismatch') view('list').getContext('2d').clearRect(0,0,320,180)
+      }
+      view('accept').onclick=()=>{
+        console.log('test-finish')
+        if(!compact && Object.keys(pictures).length===1 && (!separate||mode==='bili-editor-repeated')){
+          const from=pictures.list?'4:3':'16:9',to=pictures.list?'16:9':'4:3'
+          view('question').textContent=mode==='bili-editor-unrelated'?'请核对投稿设置':'检测到'+(pictures.list?'个人空间':'首页推荐')+'封面（'+to+'）未修改'
+          view('sync-body').textContent='未修改可能导致不同场景封面展示不一致。是否将「'+from+'封面」的改动同步到「'+to+'封面」？下方是同步后的效果预览。'
+          setTimeout(()=>{view('sync').hidden=false},170)
+          return
+        }
+        view('designer').style.display='none';view('designer').hidden=true;view('add').hidden=true
+        view('thumbnail').hidden=false
+        if(pictures.list){
+          document.querySelector('.cover-ai .cover-img').style.backgroundImage='url('+pictures.list+')'
+          if(mode!=='bili-editor-no-receipt')setTimeout(()=>{view('thumbnail').style.backgroundImage='url('+pictures.list+')'},210)
+        }
+        console.log('test-applied')
+      }
     </script>`
     : ''
   const identity = variant === 'challenge' && b ? '另一账号' : variant === 'noIdentity' ? '' : '测试创作者'
@@ -721,12 +804,11 @@ try {
     if (name === 'crop') draft.cover = cover
     if (name === 'ambiguous') draft.covers = biliPair
     if (name.startsWith('bili-editor'))
-      draft.covers =
-        name === 'bili-editor-pair' || name === 'bili-editor-replace'
-          ? biliPair
-          : name === 'bili-editor-wide'
-            ? { bilibiliWide: biliPair.bilibiliWide }
-            : { bilibili: biliPair.bilibili }
+      draft.covers = ['bili-editor-pair', 'bili-editor-replace', 'bili-editor-linked'].includes(name)
+        ? biliPair
+        : name === 'bili-editor-wide'
+          ? { bilibiliWide: biliPair.bilibiliWide }
+          : { bilibili: biliPair.bilibili }
     const plan = await local('publish_preview', { ...ref, draft, revision: 0, filmRevision: 4 })
     await local('publish_start', { ...ref, ticket: plan.ticket, confirm: true })
     const result = await waitTerminal(channels.length, ref.film)
@@ -749,18 +831,53 @@ try {
     if (name === 'ambiguous') assert(!logs.some((v) => /test-cover|test-wide/.test(v)))
     if (name.startsWith('bili-editor')) {
       const expected = []
-      if (draft.covers.bilibili && name !== 'bili-editor-wrong')
+      if (
+        draft.covers.bilibili &&
+        !['bili-editor-wrong', 'bili-editor-duplicate', 'bili-editor-linked'].includes(name)
+      )
         expected.push('list ' + biliPair.bilibili.id + '.jpg')
-      if (draft.covers.bilibiliWide) expected.push('screen ' + biliPair.bilibiliWide.id + '.jpg')
+      if (draft.covers.bilibiliWide && name !== 'bili-editor-linked')
+        expected.push('screen ' + biliPair.bilibiliWide.id + '.jpg')
       assert.deepEqual(
         logs.filter((v) => v.includes('test-designer ')).map((v) => v.split('test-designer ')[1]),
         expected,
       )
       assert.equal(
         logs.filter((v) => v.includes('test-applied')).length,
-        ['bili-editor', 'bili-editor-pair', 'bili-editor-wide'].includes(name) ? 1 : 0,
+        [
+          'bili-editor',
+          'bili-editor-pair',
+          'bili-editor-wide',
+          'bili-editor-compact',
+          'bili-editor-no-receipt',
+        ].includes(name)
+          ? 1
+          : 0,
       )
-      if (name === 'bili-editor') assert.match(result[0].message, /创作声明/)
+      const single = [
+        'bili-editor',
+        'bili-editor-wide',
+        'bili-editor-mismatch',
+        'bili-editor-repeated',
+        'bili-editor-no-receipt',
+      ].includes(name)
+      assert.equal(logs.filter((v) => v.includes('test-independent')).length, single ? 1 : 0)
+      assert.equal(
+        logs.filter((v) => v.includes('test-finish')).length,
+        single && name !== 'bili-editor-mismatch'
+          ? 2
+          : [
+                'bili-editor-mismatch',
+                'bili-editor-unrelated',
+                'bili-editor-pair',
+                'bili-editor-compact',
+              ].includes(name)
+            ? 1
+            : 0,
+      )
+      if (name === 'bili-editor') assert.match(result[0].message, /已核对 B站 4:3 封面.*创作声明/)
+      else if (steps[0] === 'attention') assert.doesNotMatch(result[0].message, /已核对 B站/)
+      if (name === 'bili-editor-no-receipt') assert.match(result[0].message, /缩略图/)
     }
   }
   await testVariant('bili-editor', ['bilibili'], ['attention'], 1, 0)
@@ -769,6 +886,11 @@ try {
   await testVariant('bili-editor-wrong', ['bilibili'], ['attention'], 1, 0)
   await testVariant('bili-editor-stale', ['bilibili'], ['attention'], 1, 0)
   await testVariant('bili-editor-replace', ['bilibili'], ['attention'], 1, 0)
+  await testVariant('bili-editor-duplicate', ['bilibili'], ['attention'], 1, 0)
+  await testVariant('bili-editor-done', ['bilibili'], ['attention'], 1, 0)
+  await testVariant('bili-editor-compact', ['bilibili'], ['submitted'], 1, 1)
+  for (const key of ['mismatch', 'repeated', 'unrelated', 'linked', 'no-receipt'])
+    await testVariant('bili-editor-' + key, ['bilibili'], ['attention'], 1, 0)
   await testVariant('challenge', saved.channels, ['failed', 'failed', 'attention'], 1, 0)
   await testVariant('uncertain', ['douyin'], ['unknown'], 1, 1)
   await testVariant('prepare', ['xiaohongshu'], ['attention'], 1, 0)
