@@ -42,7 +42,19 @@ import { ImageWorker } from './image-worker'
 import { coaching, allowance, nextRetake, takeDialogue } from './practice'
 import { screen } from './screening'
 import { planRetake } from './retake'
-import { asset, blocks, newShot, type Project, type Shot, type Actor, type Scope } from './types'
+import {
+  asset,
+  blocks,
+  hasRight,
+  jobScope,
+  newShot,
+  projectScopes,
+  scopeLabels,
+  type Project,
+  type Shot,
+  type Actor,
+  type Scope,
+} from './types'
 import { compose, guide, draft, authorBrief, shotLook } from './prompts'
 import { effectiveShot, takePrompt } from './continuity'
 import { direction } from './director'
@@ -80,6 +92,7 @@ import { assess, context, stillPlan } from './assessment'
 import { resolveEngine } from './engine'
 import { diagnostics, plan, valid } from './environment'
 import { preferReferences, videoModel } from './video'
+import { comparePerformance } from './inference'
 import { bridgeInfo, videoInfo } from './tela'
 import { ingest, still, listen } from './media'
 import { reference, selected, transition } from './transition'
@@ -145,7 +158,11 @@ function auth(scope: Scope, p?: Project) {
   if (scope === 'install') guard(cfg.allowSetup, '请在工作台的环境设置里开启 AI 安装权限')
   if (p) {
     guard(!cfg.activeOnly || p.id === prefs.active, '只允许访问当前项目')
-    guard(p.rights.includes('read') && p.rights.includes(scope), '当前项目未授权 ' + scope)
+    const required = p.rights.includes('read') ? scope : 'read'
+    guard(
+      hasRight(p.rights, scope),
+      '当前项目未授权「' + scopeLabels[required] + '」，请在「AI 接入」中开启。',
+    )
   }
 }
 function checkVoices(p: Project, voices: NonNullable<Project['cast']>) {
@@ -199,7 +216,7 @@ function newProject(a: any) {
     scriptNote: '',
     music: '',
     musicGain: 0.14,
-    rights: ['read', 'write', 'generate', 'export'],
+    rights: [...projectScopes],
     ...(a.privateCast ? { shareGlobal: false } : {}),
     exports: [],
   }
@@ -350,7 +367,7 @@ export async function importMedia(p: Project, file: string, name: string, sid?: 
   return a
 }
 const receiving = new Set<string>()
-const authorizeImages = (p: Project) => auth('generate', p)
+const authorizeImages = (p: Project) => auth('generate_image', p)
 export const imageWorker = new ImageWorker(authorizeImages, returnPicture)
 export const coverImages = new CoverImages(imageWorker, authorizeImages)
 export async function returnPicture(current: Project, task: string, args: any, upload?: string) {
@@ -363,7 +380,7 @@ export async function returnPicture(current: Project, task: string, args: any, u
         '请先取消生成或重新登记',
       )
     else {
-      auth('generate', current)
+      authorizeImages(current)
       verify(t, args.lease)
     }
     return t
@@ -488,6 +505,23 @@ export async function invoke(
       return { job: retry(a.job) }
     case 'list_jobs': {
       const allowed = agent ? new Set(summaries(true).map((p) => p.id)) : null
+      if (a.compare) {
+        guard(!a.job && !a.includeImages && a.compare[0] !== a.compare[1], '请单独指定两个不同的视频任务')
+        const [left, right] = a.compare.map((id: string) =>
+          jobs.find(
+            (j) =>
+              j.id === id &&
+              j.state === 'done' &&
+              j.action === 'video' &&
+              (!allowed || allowed.has(j.project)),
+          ),
+        )
+        guard(
+          left && right && left.project === right.project && left.shot === right.shot,
+          '需要同一可读分镜的两个已完成视频任务',
+        )
+        return { jobs: a.compare, ...comparePerformance(left.video, right.video) }
+      }
       const local = queueView(
         jobs.filter(
           (j) =>
@@ -521,10 +555,7 @@ export async function invoke(
       guard(j, '任务不存在')
       if (agent) {
         guard(j.actor === 'agent', '只能停止由 AI 发起的任务')
-        auth(
-          j.action === 'install' ? 'install' : j.action === 'export' ? 'export' : 'generate',
-          j.project ? findProject(j.project) : undefined,
-        )
+        auth(jobScope[j.action], j.project ? findProject(j.project) : undefined)
       }
       cancel(j.id)
       log(actor, '取消任务', j.title, j.project)
@@ -955,7 +986,7 @@ export async function invoke(
       return { revision: shelf.rev }
     }
     case 'start_imagegen': {
-      auth('generate', current)
+      authorizeImages(current)
       guard(current.id === prefs.active, '请在当前项目内生成图片')
       let task = a.task
       if (!task) {
@@ -1171,6 +1202,7 @@ export async function invoke(
       break
     }
     case 'inspect_prompt': {
+      guard(!a.inference || (!a.image && !a.target && !a.retake), 'Tela 选项只用于视频，智能补拍沿用原设置')
       if (a.retake) {
         guard(!a.target && !a.image && !a.continuity && !a.pose, '智能补拍仅支持普通视频')
         const plan = planRetake(p, s, a.retake, a.quality)
@@ -1187,7 +1219,7 @@ export async function invoke(
       }
       guard(!a.pose || (!a.image && !a.target), '图片预览不支持视频姿态重绘')
       if (a.image || a.target) return { ...stillPlan(p, s, a.target), imageInstructions }
-      const video = videoInfo(p, s, a.quality, a.continuity, a.pose)
+      const video = videoInfo(p, s, a.quality, a.continuity, a.pose, a.inference)
       const effective = effectiveShot(s, a.continuity)
       return {
         ...takePrompt(p, s, a.continuity, video.continuity),
@@ -1203,6 +1235,7 @@ export async function invoke(
       }
     }
     case 'generate_shot': {
+      guard(!a.inference || (a.kind === 'video' && !a.retake), 'Tela 选项只用于视频，智能补拍沿用原设置')
       guard(!a.retake || a.kind === 'video', '智能补拍只用于普通视频')
       guard(
         a.kind === 'enhance' || !(a.upscaler || a.detailPrompt || a.referenceImages),

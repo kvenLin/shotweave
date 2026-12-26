@@ -17,6 +17,7 @@ import {
   type Run,
 } from './base'
 import { generate, recipe, videoInfo } from './tela'
+import { cleanLatents, storeLatent } from './latent'
 import { assess } from './assessment'
 import { scan } from './screening'
 import { planRetake } from './retake'
@@ -29,6 +30,8 @@ import { checkMotion } from './motion-media'
 import { repair, repairPlan } from './repair'
 import {
   blocks,
+  hasRight,
+  jobScope,
   asset,
   type Asset,
   type Actor,
@@ -112,7 +115,7 @@ export function enqueue(
       '请用相同补拍方案和最新 revision、expectedPrompt 单独提交',
     )
     s = plan.shot
-    opts = { ...opts, quality: plan.video.quality, lockedRefs: plan.hashes }
+    opts = { ...opts, quality: plan.video.quality, lockedRefs: plan.hashes, inference: plan.video.inference }
   }
   const seeds: number[] | undefined = opts.seeds
   if (seeds) {
@@ -184,7 +187,9 @@ export function enqueue(
     enhancement: action === 'enhance' ? spec : undefined,
     retryOf,
     video:
-      action === 'video' && p && s ? videoInfo(p, s, opts.quality, opts.continuity, opts.pose) : undefined,
+      action === 'video' && p && s
+        ? videoInfo(p, s, opts.quality, opts.continuity, opts.pose, opts.inference)
+        : undefined,
   }
   const variants = seeds?.map(
     (seed, i): Job => ({
@@ -267,6 +272,7 @@ export function retry(job: string) {
       detailPrompt: r.detailPrompt,
       seeds: j.batch ? [r.seed] : undefined,
       continuity: r.requested,
+      inference: r.inference,
       pose: r.poseRequested,
       revision: p.rev,
     },
@@ -287,6 +293,7 @@ function monitor(j: Job) {
     const [used, total, load] = row.split('\n')[0].split(',').map(Number)
     if (j.state === 'running' && total && [used, total, load].every(Number.isFinite)) {
       j.gpu = { used, total, load }
+      if (j.video) j.video.devicePeakMiB = Math.max(j.video.devicePeakMiB ?? 0, used)
       notify()
     }
   }
@@ -353,9 +360,7 @@ export async function pump() {
         guard(cfg.agent, 'AI 接入已暂停')
         if (p)
           guard(
-            (!cfg.activeOnly || p.id === prefs.active) &&
-              p.rights.includes('read') &&
-              p.rights.includes(j.action === 'export' ? 'export' : 'generate'),
+            (!cfg.activeOnly || p.id === prefs.active) && hasRight(p.rights, jobScope[j.action]),
             '此项目已切换或权限已撤销',
           )
         if (j.action === 'install') guard(cfg.allowSetup, '安装授权已撤销')
@@ -406,13 +411,26 @@ export async function pump() {
             guard(shot && shot.take === j.enhancement.take, '超分来源已切换，请重新提交')
             enhancementPlan(project, shot, j.enhancement)
           }
-          if (j.batch || j.recipe.split || j.recipe.framePlan?.control || j.recipe.framePlan?.csv) {
+          if (
+            j.batch ||
+            (j.recipe.inference && !j.retake) ||
+            j.recipe.split ||
+            j.recipe.framePlan?.control ||
+            j.recipe.framePlan?.csv
+          ) {
             const shot = project.shots.find((v) => v.id === j.shot)
             guard(
               shot && assess(project, shot).fingerprint === j.recipe.fingerprint,
               '镜头设置或素材变化，请重新预览候选',
             )
-            videoInfo(project, shot, j.recipe.quality, j.recipe.requested, j.recipe.poseRequested)
+            videoInfo(
+              project,
+              shot,
+              j.recipe.quality,
+              j.recipe.requested,
+              j.recipe.poseRequested,
+              j.recipe.inference,
+            )
           }
           if (j.recipe.pose) {
             const shot = project.shots.find((v) => v.id === j.shot)
@@ -429,8 +447,10 @@ export async function pump() {
           const shot = project.shots.find((v) => v.id === j.shot)
           guard(
             shot &&
-              JSON.stringify(videoInfo(project, shot, j.recipe.quality, j.recipe.requested).continuity) ===
-                JSON.stringify(j.recipe.continuity),
+              JSON.stringify(
+                videoInfo(project, shot, j.recipe.quality, j.recipe.requested, undefined, j.recipe.inference)
+                  .continuity,
+              ) === JSON.stringify(j.recipe.continuity),
             '续拍来源、剪点或参数已变化，请重新预览',
           )
         }
@@ -483,18 +503,32 @@ export async function pump() {
             }
           }
           p = verifyResult()
+          if (j.video?.inference?.latent) {
+            j.video.latent = await storeLatent(
+              p.id,
+              a.id,
+              work,
+              j.video,
+              path.join(dirOf(p.id), a.file),
+              (j.recipe.origin?.data?.segments ?? 0) + 1,
+              ctx,
+            )
+            p = verifyResult()
+          }
         } catch (error) {
+          if (j.video?.latent)
+            fs.rmSync(path.join(dirOf(p.id), 'latent', a.id + '.safetensors'), { force: true })
           for (const f of [a.file, a.thumbnail]) if (f) fs.rmSync(path.join(dirOf(p.id), f), { force: true })
           throw error
         }
         a.name = j.title + ' · ' + ((s.lastTakeNumber ?? s.takes.length) + s.images.length + 1)
         a.recipe = j.recipe.prompt
         a.seed = j.recipe.seed
-        if (j.video)
-          a.generation = {
-            ...j.video,
-            elapsedSeconds: j.started ? Math.round((Date.now() - Date.parse(j.started)) / 1000) : undefined,
-          }
+        if (j.video?.performance) j.video.performance.gpuMiB = j.video.devicePeakMiB
+        if (j.video) {
+          if (j.started) j.video.elapsedSeconds = Math.round((Date.now() - Date.parse(j.started)) / 1000)
+          a.generation = { ...j.video }
+        }
         if (j.enhancement) a.enhancement = j.enhancement
         a.parent = j.recipe.take
         if (j.action === 'repair') {
@@ -553,6 +587,13 @@ export async function pump() {
   } finally {
     clearTimeout(deadline)
     clearInterval(meter)
+    if (work && j.recipe.inference?.latent) {
+      try {
+        cleanLatents(work)
+      } catch {
+        j.message += ' · 部分临时潜变量待清理'
+      }
+    }
     active = undefined
     j.updated = now()
     persist()

@@ -3,7 +3,7 @@ import { qualities } from './video'
 import { phases } from './action-timing'
 import { z } from 'zod'
 import { channels, coverSizes, coverSlots, biliRatios, type CoverRatio } from './publication'
-import { presets, ratios, scopes, type Scope } from './types'
+import { presets, ratios, projectScopes, type Scope } from './types'
 const set = (arr: readonly string[]) => z.enum(arr as [string, ...string[]])
 export const key = z.string().uuid()
 const title = z.string().trim().min(1).max(100),
@@ -139,6 +139,27 @@ const binding = z
 const target = z.enum(['first', 'last', 'reference'])
 const advice = z.enum(['keep', 'redo', 'optional'])
 const message = z.string().trim().min(1).max(2400)
+const inference = z
+  .object({
+    latent: z
+      .boolean()
+      .optional()
+      .describe('保留音画潜变量。常规首段或本镜未裁剪的原声续拍，按 17 帧对齐，统一解码。'),
+    spectral: z
+      .enum(['off', 'on', 'speed'])
+      .optional()
+      .describe('单采加速，默认关闭。speed 还会压缩密集参考。'),
+    prefixNoise: z
+      .number()
+      .min(0)
+      .max(0.5)
+      .optional()
+      .describe('仅续拍或锁定、预热多窗口。默认 0，建议从 0.05 试起。'),
+  })
+  .strict()
+  .optional()
+  .describe('独立 Tela 0.6 及以上。预览和提交传相同选项。')
+export type Inference = NonNullable<z.infer<typeof inference>>
 const continuity = z
   .discriminatedUnion('mode', [
     z
@@ -386,7 +407,11 @@ export const tools = {
     '安装清单中选定版本和缺失依赖。需要用户在环境中心开启允许 AI 安装。',
     z.object({ profile, engineVersion, confirm: z.literal(true) }),
   ),
-  list_projects: tool('read', '列出已授权的项目和当前项目 casting，先看全局角色索引与缺项。', z.object({})),
+  list_projects: tool(
+    'read',
+    '列出已授权项目和当前项目 casting。每个项目的 rights 分别用 generate_image 和 generate_video 表示图片生成和视频生成权限。',
+    z.object({}),
+  ),
   list_films: tool(
     'read',
     '列出授权项目的作品版本、备注、定稿、路径及封面 covers 和 coverRevision。用 import_film 导入已剪好的成片。',
@@ -466,7 +491,7 @@ export const tools = {
     }),
   ),
   repair_transition: tool(
-    'generate',
+    'generate_video',
     '为后镜当前选段生成独立修复候选，不改剪辑或审核。先 inspect_transition，再传其 revision。motion 限同机位微跳。sound 只替换听过且无台词的区间，start/end/at 均用各自原片秒数，roomStart/roomEnd 取前镜干净底声。可只选一项。需 Python、NumPy 与 SciPy。',
     z.object({
       ...sid,
@@ -679,6 +704,7 @@ export const tools = {
         .describe('与 generate_shot 相同。新人物多参考默认 large，按项目画幅输出。'),
       pose: pose.optional(),
       continuity,
+      inference,
     }),
   ),
   assess_shots: tool(
@@ -721,7 +747,7 @@ export const tools = {
     }),
   ),
   request_image: tool(
-    'generate',
+    'generate_image',
     '登记图片任务。missing_portraits 仅登记剧本缺失的定妆照，跳过已有候选和待办。单张定妆用 portrait，首尾帧需 shot。仍由客户端生图回填。',
     z.object({
       ...ver,
@@ -742,12 +768,12 @@ export const tools = {
     }),
   ),
   claim_image_task: tool(
-    'generate',
+    'generate_image',
     '领取生图任务，获得备注、参考图路径、上下文、lease 和回填入口。Codex 默认使用内置 image_gen，其他客户端用用户已授权的生图 API。',
     z.object({ ...pid, task: key, provider: z.enum(['codex_imagegen', 'client_api']).optional() }),
   ),
   complete_image_task: tool(
-    'generate',
+    'generate_image',
     '回填一张真实 PNG、JPEG 或 WebP。三选一：项目 inbox 文件名 filename、Codex generated_images 内的绝对路径 generatedPath、完整 dataUrl。不得以文字代图。',
     z.object({
       ...task,
@@ -762,11 +788,11 @@ export const tools = {
     }),
   ),
   fail_image_task: tool(
-    'generate',
+    'generate_image',
     '缺少内置 image_gen、生成失败或权限不足时报告原因，用户可重试。',
     z.object({ ...task, message }),
   ),
-  heartbeat_image_task: tool('generate', '为本次认领续期 20 分钟。', z.object(task)),
+  heartbeat_image_task: tool('generate_image', '为本次认领续期 20 分钟。', z.object(task)),
   respond_to_note: tool(
     'write',
     '回复具体分镜的修改请求，保留原文并交给用户确认。',
@@ -803,7 +829,7 @@ export const tools = {
     }),
   ),
   generate_shot: tool(
-    'generate',
+    'generate_video',
     '所有 H3 视频、多参考 NVFP4、姿态局部重绘和超分通过此工具入队。局部重绘先 inspect_pose。长镜头用 continuity.mode=long，多帧续拍用 extend。先 inspect_prompt，再带 revision、expectedPrompt 与相同参数提交。用 list_jobs 跟踪，禁止另起脚本代跑。',
     z.object({
       ...sid,
@@ -815,6 +841,7 @@ export const tools = {
       kind: set(['video', 'enhance']),
       pose: pose.optional(),
       continuity,
+      inference,
       expectedPrompt: text.optional().describe('视频提交前核对 inspect_prompt 的原文，变更时拒绝提交'),
       seeds: z
         .array(z.number().int().min(0).max(4294967295))
@@ -850,9 +877,22 @@ export const tools = {
   list_jobs: tool(
     'read',
     '查询镜织统一队列，返回进度、阶段、视频权重、路径、预算、可用的采样步数、显卡负载与结果 ID。includeImages 同时列出等待领取和制作中的客户端图片任务。',
-    z.object({ job: key.optional(), includeImages: z.boolean().optional() }),
+    z.object({
+      job: key.optional(),
+      includeImages: z.boolean().optional(),
+      compare: z
+        .array(key)
+        .length(2)
+        .optional()
+        .describe('按 A、B 顺序传同一分镜两个已完成的视频任务 ID。核对同条件耗时、显存和变量。'),
+    }),
   ),
-  cancel_job: tool('generate', '取消本连接有权控制的生成任务。', z.object({ job: key })),
+  // The project and actual required scope are resolved from the stored job in actions.ts.
+  cancel_job: tool(
+    'generate_video',
+    '取消 AI 提交的本地任务，按原任务类型检查权限。',
+    z.object({ job: key }),
+  ),
   export_film: tool(
     'export',
     '仅在用户明确要求导出时调用。剧本和所有选定视频须已人工通过。',
@@ -889,7 +929,11 @@ export const configSchema = z
   })
   .partial()
   .strict()
-export const rightsSchema = z.array(set(scopes)).max(5)
+export const rightsSchema = z
+  .array(z.enum(projectScopes, { error: '项目权限选项无效，请刷新工作台后重新选择。' }))
+  .max(projectScopes.length)
+  .refine((rights) => new Set(rights).size === rights.length, '项目权限不能重复')
+  .transform((rights) => projectScopes.filter((scope) => rights.includes(scope)))
 export type ToolName = keyof typeof tools
 const projectSelection = { ...pid, revision: z.number().int(), storage: key }
 const deletionOptions = { confirm: z.literal(true), deleteExports: z.boolean().default(false) }

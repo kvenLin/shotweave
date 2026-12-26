@@ -353,12 +353,25 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
   await t.test('Agent permissions, model manifest and paused queue', async () => {
     await post('rights', { project, rights: ['read'] })
     await assert.rejects(ai('edit_shot', { project, shot, values: { title: '新镜头' } }), /授权/)
-    await post('rights', { project, rights: ['read', 'generate'] })
+    await post('rights', { project, rights: ['read', 'generate_video'] })
     await post('config', { paused: true })
+    await assert.rejects(
+      ai('request_image', { project, shot, target: 'first', note: '日出' }),
+      /未授权「图片生成」/,
+    )
     const plan = await ai('setup_plan', { profile: 'fl' })
     assert(plan.items.some((x) => x.id === 'fl' && x.sha256.length === 64))
     const { job } = await ai('generate_shot', { project, shot, kind: 'video' })
     assert.equal((await ai('list_jobs', { job }))[0].state, 'queued')
+    await post('rights', { project, rights: ['read', 'generate_image'] })
+    await assert.rejects(ai('cancel_job', { job }), /未授权「视频生成」/)
+    for (const kind of ['video', 'enhance'])
+      await assert.rejects(ai('generate_shot', { project, shot, kind }), /未授权「视频生成」/)
+    await assert.rejects(
+      ai('repair_transition', { project, shot, revision: 0, motion: {} }),
+      /未授权「视频生成」/,
+    )
+    await post('rights', { project, rights: ['read', 'generate_video'] })
     await ai('cancel_job', { job })
     assert.equal((await ai('list_jobs', { job }))[0].state, 'cancelled')
     await post('config', { agent: false })
@@ -522,9 +535,11 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       )
       const key = { project, task, lease: claim.lease }
       await ai('heartbeat_image_task', key)
-      await post('rights', { project, rights: ['read', 'write'] })
+      await post('rights', { project, rights: ['read', 'write', 'generate_video'] })
+      await assert.rejects(ai('heartbeat_image_task', key), /未授权「图片生成」/)
+      await assert.rejects(ai('complete_image_task', { ...key, filename: 'x.png' }), /未授权「图片生成」/)
       await assert.rejects(ai('fail_image_task', { ...key, message: '权限不足' }), /授权/)
-      await post('rights', { project, rights: ['read', 'write', 'generate'] })
+      await post('rights', { project, rights: ['read', 'write', 'generate_image'] })
       await ai('fail_image_task', { ...key, message: '客户端无法生图' })
       assert.equal((await ai('list_image_tasks', { project })).tasks[0].state, 'failed')
       await post('manage_image_task', { project, task, action: 'retry' })

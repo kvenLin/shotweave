@@ -6,6 +6,8 @@
 
 ### 连续长镜头与多帧续拍
 
+独立 Tela 0.6 及以上可在常规单采首段预留音画潜变量。确认首段及每次续拍都带 `inference:{"latent":true}`。检查原片 `generation.latent`、同尺寸及完整剪点，用本镜原声续拍 39 或 90 帧历史。先看预览中按 17 帧向上对齐的新增时长。拼接后统一解码可能改变接缝附近的原画和原声，复看前后至少半秒并试听。对严格剪点、旧片或只接画面，保留常规视频方式。接点僵硬时，在其他条件不变的授权试拍中试 `prefixNoise:0.05`，复核脸、衣纹、对白和运动，不默认提高噪声。Spectral 仅适用于常规单采。
+
 保持镜头动机。穿过走廊再转身、接过杯子再喝一口，可作为一个分镜。先看 `inspect_environment` 的本地引擎和显存预算。使用独立 Tela 或本机 CLI，所有采样必须走镜织 `generate_shot`。每次试拍先以完全相同的参数调用 `inspect_prompt`，用其中的 revision、prompt、refs、video.continuity 核对实际执行内容。
 
 1. 新长镜头把总时长写进 shot.seconds。建议从 `{"mode":"long","windowFrames":90,"overlap":22,"blend":"warmup"}` 开始。预算紧张先缩窗口，保留用户预算和权重。口型出现重影可试 pin，视频引导可试 average。每窗保留相同角色标记、画面坐标与轴线，写清动作中间的受力和未完成方向。无对白自动组装可写 `She starts to lift the cup. || The same cup continues upward to her lips. || She swallows once, still holding it.`。按实际窗口数修改。手写原文按窗口分别提供 H3 六段，用双竖线分隔。全局重复的句子、笑声或动作容易被每个窗口再演一次。

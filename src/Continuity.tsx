@@ -3,12 +3,12 @@ import { type Continuity, type ContinuityPlan, planContinuity } from '../studio/
 import { type Project, type Shot, asset } from '../studio/types'
 import { Field } from './ui'
 
-export function previewPlan(p: Project, shot: Shot, c?: Continuity) {
+export function previewPlan(p: Project, shot: Shot, c?: Continuity, latent = false) {
   if (!c) return {}
   try {
     if (shot.seconds < 2 || shot.seconds > 30 || (c.mode === 'extend' && (c.seconds < 1 || c.seconds > 15)))
       throw Error('请填写有效的拍摄时长')
-    return { plan: planContinuity(p, shot, c) }
+    return { plan: planContinuity(p, shot, c, latent) }
   } catch (e) {
     return { error: (e as Error).message }
   }
@@ -181,7 +181,13 @@ export function ContinuityControls({
           <small>
             引擎推理 {plan.renderFrames} 帧
             {w && (w.estimated > 1 ? ' · 预计 ' + w.estimated + ' 个窗口' : ' · 单窗口')}
-            ，按目标时长对齐音画。
+            {plan.mode === 'extend' && plan.latent
+              ? '，新增 ' +
+                plan.added +
+                ' 帧（目标 ' +
+                plan.requestedFrames +
+                '），按 17 帧向上对齐后统一解码。'
+              : '，按目标时长对齐音画。'}
           </small>
         </div>
       )}

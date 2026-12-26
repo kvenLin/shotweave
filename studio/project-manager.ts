@@ -16,7 +16,7 @@ import {
   now,
   prefs,
   projects,
-  read,
+  readProject,
   save,
   shelf,
 } from './base'
@@ -124,7 +124,7 @@ export function checkedSelection(a: Selection) {
       fs.lstatSync(fileOf(p.id)).isFile(),
     '项目目录无效或包含重定向，已停止操作',
   )
-  const disk = read<Project | null>(fileOf(p.id), null)
+  const disk = readProject(p.id)
   guard(JSON.stringify(disk) === JSON.stringify(p), '磁盘中的项目已变化，请重新打开工作台')
   return p
 }

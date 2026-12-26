@@ -30,13 +30,18 @@ function mediaFiles(p: Project, item: Asset, shared: Set<string>) {
   for (const [folder, rel] of [
     ['media', item.file],
     ['thumb', item.thumbnail],
+    ['latent', item.generation?.latent ? 'latent/' + item.id + '.safetensors' : ''],
   ]) {
     if (!rel) continue
     const key = rel.replaceAll('\\', '/')
     const ext = path.posix.extname(key)
     guard(
       key === folder + '/' + item.id + ext &&
-        (folder === 'thumb' ? ext === '.jpg' : ['.mp4', '.webm', '.mov'].includes(ext)),
+        (folder === 'latent'
+          ? ext === '.safetensors'
+          : folder === 'thumb'
+            ? ext === '.jpg'
+            : ['.mp4', '.webm', '.mov'].includes(ext)),
       '视频或缩略图路径异常，已停止删除',
     )
     const dir = path.join(root, folder)

@@ -334,7 +334,7 @@ try {
     ratio: '16:9',
     shots: [],
     assets: [],
-    rights: ['read', 'generate'],
+    rights: ['read', 'generate_image'],
     music: '',
     musicGain: 0,
     updated: new Date().toISOString(),

@@ -4,7 +4,7 @@ import { useStudio, media, Field, Modal, UploadButton, Empty, pad } from './ui'
 import { Overlay } from './Overlay'
 import { activeImageTasks, availableImageTask } from '../studio/prep'
 import { picturePlan } from '../studio/assessment'
-import { asset, type Shot, type ImageTask } from '../studio/types'
+import { asset, hasRight, type Shot, type ImageTask } from '../studio/types'
 
 export const names = { first: '首帧', last: '尾帧', reference: '参考图', portrait: '定妆照' }
 const stages = {
@@ -60,7 +60,7 @@ export function RequestPicture({
   const { p, act, show, state } = useStudio()
   const [text, edit] = useState(''),
     [busy, set] = useState(false)
-  const enabled = state.config.agent && p.rights.includes('read') && p.rights.includes('generate')
+  const enabled = state.config.agent && hasRight(p.rights, 'generate_image')
   const hint = {
     first: '例如，双手自然放下，等她问完再抬手。保持原来的构图。',
     last: '例如，动作落在回眸的一瞬，保持光线与首帧一致。',
@@ -129,7 +129,9 @@ export function RequestPicture({
         仅登记待办。
       </small>
       {!enabled && (
-        <small className="amber">本项目尚未开放 AI 读取或生成权限。可先登记，再到 MCP 设置中开启。</small>
+        <small className="amber">
+          可先登记待办。生成前请在「AI 接入」允许 MCP 访问，并开启本项目的「读取」和「图片生成」。
+        </small>
       )}
       <div className="end draw-actions">
         <button onClick={close} disabled={busy}>
@@ -150,7 +152,7 @@ export function RequestPicture({
 export function ImageDesk() {
   const { p, act, show, select, go, notify, inspect, ask, state } = useStudio()
   const [pending, submit] = useState('')
-  const enabled = state.config.agent && p.rights.includes('read') && p.rights.includes('generate')
+  const enabled = state.config.agent && hasRight(p.rights, 'generate_image')
   async function generate(task: string) {
     if (pending) return
     submit(task)
@@ -201,7 +203,11 @@ export function ImageDesk() {
           点击「立即生成」将本项要求和关联图片发送给本机已登录的 Codex，使用账号额度。也可以复制指令交给 MCP
           客户端。图片回填后点击缩略图查看。
         </p>
-        {!enabled && <small className="amber">请先在「AI 接入」开启项目读取和生成权限。</small>}
+        {!enabled && (
+          <small className="amber">
+            请在「AI 接入」允许 MCP 访问，并开启本项目的「读取」和「图片生成」。
+          </small>
+        )}
         <details open={copy} onToggle={(e) => expand(e.currentTarget.open)}>
           <summary>查看指令</summary>
           <pre>{instruction(selected)}</pre>

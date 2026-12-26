@@ -26,7 +26,7 @@ async function scene(t) {
     file = path.join(api.home, name)
   fs.writeFileSync(file, 'offline movie')
   p.exports.push({ id: film, path: file, name, when: new Date().toISOString(), duration: 3, imported: true })
-  p.rights = ['read', 'generate']
+  p.rights = ['read', 'generate_image']
   api.commit(p)
   const call = (name, body = {}) => api.invoke('human', 'publish_' + name, { project, film, ...body })
   const draw = {
@@ -66,7 +66,7 @@ test('Cover generation needs a deliberate UI command, correct revision, valid in
     { path: 'sample.jpg' },
   ])
     await assert.rejects(start(opts))
-  for (const rights of [['read'], ['generate']]) {
+  for (const rights of [['read'], ['generate_image'], ['read', 'generate_video']]) {
     p.rights = rights
     await assert.rejects(start(), /未授权/)
   }
@@ -127,7 +127,7 @@ test('A replaced movie or revoked permissions discard pending ImageGen output', 
   assert.equal(item.state, 'failed')
   assert.match(item.message, /变化/)
   await start({ batch: randomUUID(), channels: ['bilibili'] })
-  p.rights = ['read']
+  p.rights = ['read', 'generate_video']
   worker.recheck()
   assert(signal.aborted)
   resolve({})

@@ -274,7 +274,8 @@ async function mcp() {
     { name: 'shotweave', version },
     {
       instructions:
-        '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
+        '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。核对目标项目 rights，生成图片或封面需 generate_image，生成视频、超分或修复接戏需 generate_video。权限不足请提示用户在「AI 接入」中开启对应项目权限。' +
+        '优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
         ' 用户要把已经剪好的本地视频入库时，读取 get_project.inbox，放入 H.264 MP4 后调用 import_film。按需用 set_film_covers 设置共用或分平台封面，再查 list_films 核对。入库不授权定稿、导出或发稿。' +
         ' 拍前查 get_direction 的 coach。回填后主动查 pending_work 的 unreviewedTakes，用 get_direction(shot,screen:{take}) 看画面、听原声，用 record_take_review 写 lesson。保留人工观察。先试剪，获准才按预算用同一个 retake 依次 inspect_prompt 和 generate_shot。重复问题停止。' +

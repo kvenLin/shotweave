@@ -172,10 +172,11 @@ async function harness(t, overrides = {}) {
       throw Error('server exited')
     }),
   ])
-  async function post(name, args = {}) {
-    const r = await fetch(url + '/api', {
+  const { token } = JSON.parse(fs.readFileSync(path.join(home, 'bridge.json'), 'utf8'))
+  async function post(name, args = {}, agent = false) {
+    const r = await fetch(url + (agent ? '/agent' : '/api'), {
       method: 'POST',
-      headers: { 'X-ShotWeave': '1' },
+      headers: { 'X-ShotWeave': '1', ...(agent ? { Authorization: 'Bearer ' + token } : {}) },
       body: JSON.stringify({ name, args }),
     })
     const result = await r.json()
@@ -192,6 +193,31 @@ async function harness(t, overrides = {}) {
   }
   return { url, post, bridge, until, home }
 }
+test('Paused AI jobs recheck video permission before contacting the local engine', async (t) => {
+  const { post, bridge, until } = await harness(t)
+  const {
+    project,
+    shots: [shot],
+  } = await post('create_project', {
+    title: '队列权限',
+    shots: [{ title: '出发', english: 'A boat leaves the harbor.' }],
+  })
+  const queue = () => post('generate_shot', { project, shot, kind: 'video' }, true)
+  const denied = await queue()
+  await post('rights', { project, rights: ['read', 'generate_image'] })
+  await post('config', { paused: false })
+  assert.match((await until(denied.job, 'failed')).message, /权限已撤销/)
+  assert.equal(bridge.submissions.length, 0)
+  await post('config', { paused: true })
+  await post('rights', { project, rights: ['read', 'generate_image', 'generate_video'] })
+  const allowed = await queue()
+  await post('rights', { project, rights: ['read', 'generate_video'] })
+  bridge.budget = '16gb'
+  bridge.fail = true
+  await post('config', { paused: false })
+  await until(allowed.job, 'failed')
+  assert.equal(bridge.submissions.length, 1)
+})
 test('Long take contracts, planned cuts, protected retries and invalid combinations', async (t) => {
   const { post } = await harness(t, { engine: 'managed' })
   const { project, shots } = await post('create_project', {

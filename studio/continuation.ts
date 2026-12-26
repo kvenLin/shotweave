@@ -143,6 +143,10 @@ export async function finishTake(
     Math.round(result.duration * 24) === plan.outputFrames && result.sound,
     '续拍结果与计划帧数或音轨不符，未回填',
   )
+  await checkSeams(dest, plan, ctx)
+  return dest
+}
+export async function checkSeams(dest: string, plan: ContinuityPlan, ctx: Run) {
   ctx.report(0.965, '检查连续镜头的运动变化')
   try {
     const seams = await inspectSeams(dest, plan, ctx)
@@ -151,7 +155,6 @@ export async function finishTake(
     ctx.signal.throwIfAborted()
     ctx.video?.({ seamCheckFailed: true })
   }
-  return dest
 }
 
 // Luma deltas locate frames worth watching. They cannot certify motion or dialogue continuity.

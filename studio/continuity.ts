@@ -25,7 +25,7 @@ function windows(renderFrames: number, steps: number, options: Extract<Continuit
     blend: blend === 'warmup' ? 'warmup:' + Math.min(4, Math.floor(steps / 2)) + ':5' : blend,
   }
 }
-export function planContinuity(p: Project, s: Shot, c: Continuity) {
+export function planContinuity(p: Project, s: Shot, c: Continuity, latent = false) {
   if (c.mode === 'long') {
     const outputFrames = Math.round(s.seconds * 24)
     const renderFrames = cover(outputFrames)
@@ -46,8 +46,17 @@ export function planContinuity(p: Project, s: Shot, c: Continuity) {
   if (cut.frames < history || cut.trimOut > item.duration + 0.002 || cut.trimIn < 0)
     throw Error('来源选段不足 ' + history + ' 帧或剪点越界，请调整剪点或缩短参考')
   if (history === 22 && c.audio) throw Error('带原声续拍请选择 39 或 90 帧历史')
-  const added = Math.round(c.seconds * 24)
-  const renderFrames = cover(history + added)
+  const requested = Math.round(c.seconds * 24)
+  const renderFrames = cover(history + requested)
+  const added = latent ? renderFrames - history : requested
+  if (latent) {
+    const data = item.generation?.latent
+    if (c.source !== 'current' || !data)
+      throw Error('潜变量续拍需要本镜已保留潜变量的版本。旧片或前镜请用视频续拍')
+    if (cut.trimIn !== 0 || cut.frames !== data.frames || Math.abs(cut.trimOut * 24 - data.frames) > 0.01)
+      throw Error('潜变量续拍需完整选片，请重置剪点或用视频续拍')
+    if (history === 22 || c.audio === false) throw Error('音画潜变量续拍请沿用原声，选 39 或 90 帧')
+  }
   const prefix = c.source === 'current' ? cut.frames : 0
   return {
     mode: c.mode,
@@ -61,6 +70,7 @@ export function planContinuity(p: Project, s: Shot, c: Continuity) {
     audio: c.audio ?? history !== 22,
     prefix,
     added,
+    ...(latent ? { requestedFrames: requested, latent: true } : {}),
     outputFrames: prefix + added,
     renderFrames,
     window:
@@ -72,7 +82,12 @@ export function planContinuity(p: Project, s: Shot, c: Continuity) {
 export function continuityArgs(plan: ContinuityPlan, steps: number, sound: boolean) {
   const args: string[] = []
   if (plan.mode === 'extend')
-    args.push('--extend', 'history.mp4:' + plan.history + (plan.audio && sound ? '' : ':no-audio'))
+    args.push(
+      '--extend',
+      plan.latent
+        ? 'history.safetensors:' + plan.history + ':tail'
+        : 'history.mp4:' + plan.history + (plan.audio && sound ? '' : ':no-audio'),
+    )
   const w = plan.window
   if (w && w.estimated > 1) {
     args.push(

@@ -14,7 +14,7 @@ import { useStudio, Field, Modal } from './ui'
 import { CopyText } from './Generator'
 import { EngineManager } from './EngineManager'
 import { precisions, videoModel } from '../studio/video'
-import { blocks, type Config, type Scope, type Job } from '../studio/types'
+import { blocks, projectScopes, scopeLabels, type Config, type ProjectScope, type Job } from '../studio/types'
 import type { diagnostics } from '../studio/environment'
 import type { bridgeInfo } from '../studio/tela'
 const setup = ['环境中心', '工作目录', 'AI 接入'] as const
@@ -50,7 +50,7 @@ export function Settings() {
   const panel = target === '双采权重' ? '环境中心' : target
   const [c, set] = useState<Config>(state.config)
   const [diag, info] = useState<Info>()
-  const [rights, permit] = useState<Scope[]>(p?.rights || [])
+  const [rights, permit] = useState<ProjectScope[]>(p?.rights || [])
   const [shareGlobal, share] = useState<boolean | null>(p?.shareGlobal ?? null)
   const [profile, choose] = useState<keyof typeof titles>(() =>
     target === '双采权重'
@@ -381,7 +381,7 @@ export function Settings() {
               <div className="line" />
               <h3>{p.title} · 项目权限</h3>
               <div className="row wrap">
-                {(['read', 'write', 'generate', 'export'] as Scope[]).map((k, i) => (
+                {projectScopes.map((k) => (
                   <label className="switch" key={k}>
                     <input
                       type="checkbox"
@@ -390,10 +390,16 @@ export function Settings() {
                         permit(e.target.checked ? [...rights, k] : rights.filter((x) => x !== k))
                       }
                     />
-                    {['读取', '编辑', '生成', '明确要求后导出'][i]}
+                    {scopeLabels[k]}
                   </label>
                 ))}
               </div>
+              <small>
+                图片生成包括定妆照、参考图、首尾帧和封面。「立即生成」使用 ChatGPT 账号额度，「交给
+                MCP」只登记待办。
+                <br />
+                视频生成允许 AI 提交拍摄、续拍、超分和接戏修复任务。两项都需要开启读取权限。
+              </small>
               <Field
                 name="本项目的全局库权限"
                 hint="项目单独设置优先。禁用后保留已复制的素材，不再匹配全局库。"
@@ -408,10 +414,6 @@ export function Settings() {
                   <option value="allow">此项目单独允许</option>
                 </select>
               </Field>
-              <small>
-                「立即生成」会调用本机 Codex 内置 ImageGen，使用 ChatGPT 账号额度。选择「交给
-                MCP」只登记待办，等待接入的 AI 认领。
-              </small>
             </>
           )}
           <small>
@@ -487,6 +489,17 @@ export function TaskStatus({
             </span>
           )}
           {v.continuity && <span>{v.continuity.outputFrames} 帧</span>}
+          {v.inference?.latent && (
+            <span>
+              {v.latent
+                ? v.latent.segments + ' 段 · ' + (v.latent.bytes / 1048576).toFixed(1) + ' MiB'
+                : '音画潜变量'}
+            </span>
+          )}
+          {v.inference?.spectral && v.inference.spectral !== 'off' && (
+            <span>Spectral {v.inference.spectral}</span>
+          )}
+          {!!v.inference?.prefixNoise && <span>前缀噪声 {v.inference.prefixNoise}</span>}
           {v.windowCount && <span>{v.windowCount} 个窗口</span>}
           <span>预算 {v.budget.toUpperCase()}</span>
           <span>
@@ -585,6 +598,18 @@ export function TaskStatus({
             <div>
               移动遮罩平均 {(100 * v.poseReport.meanArea).toFixed(1)}% · 关节不足{' '}
               {v.poseReport.weakFrames.length} 个原片帧 · 保留底片原声
+            </div>
+          )}
+          {v.performance && (
+            <div>
+              引擎 {(v.performance.renderMs / 1000).toFixed(2)} 秒
+              {v.performance.decodeMs != null &&
+                ' · 拼接 ' +
+                  ((v.performance.stitchMs ?? 0) / 1000).toFixed(2) +
+                  ' 秒 · 统一解码 ' +
+                  (v.performance.decodeMs / 1000).toFixed(2) +
+                  ' 秒'}
+              {v.performance.gpuMiB && ' · 整卡峰值 ' + (v.performance.gpuMiB / 1024).toFixed(1) + ' GiB'}
             </div>
           )}
           {v.continuity?.window && (

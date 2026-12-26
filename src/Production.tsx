@@ -25,6 +25,9 @@ import { ModeHint } from './Prepare'
 import { Quality } from './Quality'
 import { ManageTakes } from './TakeManager'
 import { sampling } from '../studio/quality'
+import { resolveInference } from '../studio/inference'
+import type { Inference } from '../studio/contracts'
+import { InferenceOptions } from './InferenceOptions'
 
 type Draft = {
   tuning?: Shot['tuning']
@@ -53,6 +56,7 @@ export function Production() {
   const { revision, ...values } = params
   const v = { ...s, ...values }
   const [method, setMethod] = useState<Continuity>()
+  const [options, setOptions] = useState<Inference>({})
   const [count, setCount] = useState(1)
   const continuity = strategy(v, method)
   const extending = continuity?.mode === 'extend'
@@ -71,8 +75,16 @@ export function Production() {
   } catch (e) {
     samplingError = (e as Error).message
   }
-  const { plan, error } = previewPlan(p, { ...v, steps: resolved }, continuity)
+  const { plan, error } = previewPlan(p, { ...v, steps: resolved }, continuity, options.latent)
+  let inference: Inference | undefined
+  let optionError = ''
+  try {
+    inference = resolveInference(options, state.config, plan, !!split, !!v.tuning?.control)
+  } catch (e) {
+    optionError = (e as Error).message
+  }
   const report = assess(p, view)
+  if (optionError && !error) report.errors.push(optionError)
   if (samplingError) report.errors.push(samplingError)
   if (continuity && (v.tuning?.pins?.length || v.tuning?.cues?.length || v.tuning?.control))
     report.errors.push('请移除动作点、固定帧与结构控制后再使用连续镜头')
@@ -118,6 +130,7 @@ export function Production() {
             expectedPrompt: prompt,
             quality,
             continuity,
+            inference,
             ...(count > 1 && !extending
               ? { seeds: Array.from({ length: count }, (_, i) => (v.seed + i) >>> 0) }
               : {}),
@@ -324,10 +337,20 @@ export function Production() {
             p={p}
             s={v}
             value={continuity}
-            onChange={setMethod}
+            onChange={(next) => {
+              if (next?.mode !== continuity?.mode) setOptions({})
+              setMethod(next)
+            }}
             plan={plan}
             error={error}
             dirty={changed}
+          />
+          <InferenceOptions
+            value={options}
+            set={setOptions}
+            continuity={continuity}
+            size={size}
+            blocked={!!split || !!v.tuning?.control}
           />
           {extending ? (
             <small>

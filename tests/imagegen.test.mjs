@@ -208,11 +208,13 @@ test('revoking a project permission interrupts requests and prevents new submiss
     )
   }
   await start(request)
-  await api.invoke('human', 'rights', { project, rights: ['read'] })
+  await api.invoke('human', 'rights', { project, rights: ['read', 'generate_image'] })
+  assert(!signal.aborted)
+  await api.invoke('human', 'rights', { project, rights: ['read', 'generate_video'] })
   await worker.tail
   assert(signal.aborted)
   assert.equal(p.imageTasks[0].state, 'failed')
-  await assert.rejects(start(request), /未授权/)
+  await assert.rejects(start(request), /未授权「图片生成」/)
   assert.equal(p.assets.length, 0)
 })
 

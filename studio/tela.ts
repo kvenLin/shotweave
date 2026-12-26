@@ -1,5 +1,9 @@
 import path from 'node:path'
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
+import type { Inference } from './contracts'
+import { inferenceArgs, resolveInference } from './inference'
+import { decodeLatents, latentPath, readHistory, tensorFile } from './latent'
 import { setTimeout as wait } from 'node:timers/promises'
 import { cfg, guard, mediaPath, run, type Run } from './base'
 import { binary, telaEnv, entry, plan, model, probe, valid, hash } from './environment'
@@ -29,6 +33,7 @@ export function videoInfo(
   quality?: string,
   requested?: Continuity,
   pose?: Pose,
+  options?: Inference,
 ): VideoInfo {
   quality ??= pose ? 'standard' : defaultQuality(p, s)
   const modelInfo = videoModel(s.mode, s.model, cfg)
@@ -39,9 +44,15 @@ export function videoInfo(
   const split = splitPlan(s.tuning?.split, sampler.steps, size)
   const blocked = splitBlock(cfg.engine, !!c, !!pose)
   if (split) guard(!blocked, blocked)
-  const continuity = c && planContinuity(p, { ...s, steps: sampler.steps }, c)
+  const continuity = c && planContinuity(p, { ...s, steps: sampler.steps }, c, options?.latent)
   const frames = continuity?.renderFrames ?? framesFor(s)
   const framePlan = controlPlan(p, s, frames, !!c || !!pose)
+  const inference = resolveInference(options, cfg, continuity, !!split, !!framePlan.control, !!pose)
+  if (continuity?.mode === 'extend' && continuity.latent) {
+    const source = asset(p, continuity.take)?.generation
+    guard(source?.size === size, '潜变量尺寸不一致，请沿用原片尺寸或改用视频续拍')
+    latentPath(p.id, continuity.take)
+  }
   guard(!framePlan.control || modelInfo.selected === 'ref_int8', '结构控制需要多参考 INT8，请先切换本镜精度')
   if (cfg.engine === 'mcp')
     guard(
@@ -54,6 +65,7 @@ export function videoInfo(
     )
   return {
     ...modelInfo,
+    inference,
     revision: p.rev,
     sampling: sampler,
     split: split && { ...split, upscaler: path.basename(entry('selflift').file) },
@@ -150,6 +162,7 @@ export function recipe(
   quality: string | undefined,
   opts: {
     expectedPrompt?: string
+    inference?: Inference
     continuity?: Continuity
     revision?: number
     pose?: Pose
@@ -165,7 +178,12 @@ export function recipe(
       opts.revision === p.rev && opts.expectedPrompt !== undefined,
       '重绘前请先预览并提交最新 revision 和原文',
     )
-  const info = videoInfo(p, original, quality, c, opts.pose)
+  const info = videoInfo(p, original, quality, c, opts.pose, opts.inference)
+  if (info.inference)
+    guard(
+      opts.revision === p.rev && opts.expectedPrompt !== undefined,
+      'Tela 进阶选项需提交最新 revision 和 expectedPrompt',
+    )
   if (info.split) guard(valid('selflift'), '缺少双采权重，请先在环境中心安装 H3 三维潜空间放大（selflift）')
   const plan = info.continuity
   const inputs = [...s.refs, ...(info.framePlan?.extras ?? [])].map((a) => asset(p, a)!)
@@ -207,6 +225,10 @@ export function recipe(
     poseInput: info.pose && poseFiles(p, info.pose),
     poseRequested: opts.pose,
     historyFile: plan?.mode === 'extend' ? mediaPath(p, plan.take) : '',
+    origin:
+      plan?.mode === 'extend' && plan.latent
+        ? { project: p.id, data: asset(p, plan.take)?.generation?.latent }
+        : undefined,
   }
 }
 type Recipe = ReturnType<typeof recipe>
@@ -318,12 +340,16 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
       asset: r.framePlan.control.asset,
       sha256: await hash(r.controlFile, ctx.signal),
     })
-  if (r.historyFile && r.take)
-    references.push({ role: 'history', asset: r.take, sha256: await hash(r.historyFile, ctx.signal) })
+  if (r.historyFile && r.take) {
+    const sha256 = await hash(r.historyFile, ctx.signal)
+    references.push({ role: 'history', asset: r.take, sha256 })
+    if (r.origin) await readHistory(r.origin.project, r.take, r.origin.data, sha256, work, ctx)
+  }
   if (r.lockedRefs)
     guard(JSON.stringify(r.lockedRefs) === JSON.stringify(references), '原片参考文件内容已改变，停止补拍')
   ctx.video?.({ references })
   const local =
+    r.inference ||
     r.split ||
     r.framePlan?.control ||
     r.framePlan?.csv ||
@@ -367,6 +393,19 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
   })
   const exe = binary()
   guard(exe, '请在环境中心安装或修复镜织独立引擎。模型和项目会保留。')
+  if (r.inference) {
+    guard(
+      cfg.engine === 'managed' && r.engineVersion === cfg.engineVersion && r.build === cfg.version,
+      '独立引擎已更换，请重新预览',
+    )
+    const help = await probe(exe, ['--help'])
+    guard(
+      (!r.inference.latent || help.includes('tela decode')) &&
+        (!r.inference.prefixNoise || help.includes('--prefix-noise-aug')) &&
+        (r.inference.spectral === 'off' || help.includes('--spectral')),
+      '当前引擎没有所选功能，请核对 Tela 版本',
+    )
+  }
   const missing = plan(r.selected).items.filter((x) => !x.ready && !['turbo', 'pika'].includes(x.id))
   guard(!missing.length, '模型缺失 · ' + missing.map((x) => x.name).join('、'))
   if (r.quant === 'nvfp4') {
@@ -411,8 +450,9 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     'auto',
     '--preload-codecs',
     'off',
+    ...inferenceArgs(r.inference),
     '-o',
-    dest,
+    r.inference?.latent ? tensorFile(work, false) : dest,
   ]
   args.push('--audio', 'generate')
   if (r.split) {
@@ -463,7 +503,8 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
       '本机引擎不支持窗口融合，请在环境中心检查更新',
     )
     const sound =
-      r.continuity.mode === 'extend' && (await captureHistory(r.continuity, r.historyFile, r.size, work, ctx))
+      r.continuity.mode === 'extend' &&
+      (r.continuity.latent || (await captureHistory(r.continuity, r.historyFile, r.size, work, ctx)))
     if (extend) ctx.video?.({ historyAudio: sound })
     args.push(...continuityArgs(r.continuity, r.steps, sound))
   }
@@ -498,8 +539,29 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     !!r.pose,
     r.split,
   )
+  const input = createHash('sha256')
+    .update(
+      JSON.stringify([
+        r.prompt,
+        r.mode,
+        r.seed,
+        r.size,
+        r.frames,
+        r.budget,
+        r.framePlan,
+        r.pose,
+        r.continuity,
+        references.map((v) => [v.role, v.sha256]),
+        r.origin?.data?.sha256,
+      ]),
+    )
+    .digest('hex')
+  const start = Date.now()
   await run(exe, args, ctx, progress, telaEnv(exe), work)
   progress('\n')
+  const renderMs = Date.now() - start
+  const timings = r.inference?.latent ? await decodeLatents(exe, work, dest, r, ctx, progress) : undefined
+  ctx.video?.({ performance: { input, renderMs, ...timings } })
   guard(fs.existsSync(dest), '没有生成可用的媒体，检查 Tela 运行日志')
   if (r.split) {
     const out = await inspect(dest)
@@ -509,5 +571,7 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     )
   }
   if (r.pose && r.poseInput) return finishPose(r.pose, r.poseInput, r.size, work, dest, ctx)
-  return r.continuity ? finishTake(r.continuity, r.historyFile, dest, r.size, work, ctx) : dest
+  return r.continuity && !r.inference?.latent
+    ? finishTake(r.continuity, r.historyFile, dest, r.size, work, ctx)
+    : dest
 }

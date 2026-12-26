@@ -129,6 +129,36 @@
   gap: 16px;
   min-width: 0;
 }
+.perf-strip {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-variant-numeric: tabular-nums;
+  background: #1c2526;
+  border-radius: var(--round);
+  padding: 10px 14px;
+}
+.perf-strip small {
+  flex-basis: 100%;
+}
+.tela-options {
+  border: 1px solid #32363f;
+  border-radius: var(--round);
+  padding: 10px 12px;
+}
+.tela-options summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 500;
+}
+.tela-options > .stack {
+  margin-top: 12px;
+  gap: 10px;
+}
+.tela-options small {
+  line-height: 1.55;
+}
 .compare-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

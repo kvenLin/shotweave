@@ -69,9 +69,13 @@ export function splitPlan(mode: string | undefined, steps: number, size: string)
   return { mode, firstSteps, secondSteps, firstSize, finalSize: size }
 }
 export type VideoInfo = ReturnType<typeof videoModel> & {
+  inference?: import('./contracts').Inference
+  latent?: { frames: number; segments: number; bytes: number; sha256: string; mediaSha256: string }
+  performance?: { input: string; renderMs: number; decodeMs?: number; stitchMs?: number; gpuMiB?: number }
   revision?: number
   references?: { asset: string; sha256: string; role: 'reference' | 'control' | 'history' }[]
   peakGiB?: number
+  devicePeakMiB?: number
   elapsedSeconds?: number
   sampling?: ReturnType<typeof import('./quality').sampling>
   split?: NonNullable<ReturnType<typeof splitPlan>> & { upscaler: string }

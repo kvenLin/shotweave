@@ -3,7 +3,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { Config, Project, Job, Entry, Actor } from './types'
+import { loadProjectRights, type Config, type Project, type Job, type Entry, type Actor } from './types'
 import { lease, directoryKey, type Lease } from './lease'
 export const id = randomUUID
 export const now = () => new Date().toISOString()
@@ -135,6 +135,12 @@ export const fileOf = (pid: string) => {
   return path.join(cfg.data, pid, 'project.json')
 }
 export const dirOf = (pid: string) => path.dirname(fileOf(pid))
+// Load and compare the same representation without changing files or project revisions.
+export function readProject(pid: string) {
+  const p = read<Project | null>(fileOf(pid), null)
+  if (p?.id === pid) p.rights = loadProjectRights(p.rights)
+  return p
+}
 export const findProject = (pid: string) => {
   const p = projects.get(pid)
   guard(p, '项目不存在')
@@ -197,7 +203,7 @@ export function switchData() {
   const fresh = new Map<string, Project>()
   for (const d of fs.readdirSync(cfg.data, { withFileTypes: true })) {
     if (!d.isDirectory() || !/^[0-9a-f-]{36}$/i.test(d.name)) continue
-    const p = read<Project | null>(fileOf(d.name), null)
+    const p = readProject(d.name)
     if (p?.id === d.name && Array.isArray(p.shots) && Array.isArray(p.assets)) fresh.set(p.id, p)
   }
   shelf = shared

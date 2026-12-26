@@ -153,6 +153,16 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
     'Button confirmation, current revision and storage are required without typing a title',
     async () => {
       const before = await select(a)
+      const index = path.join(dir(a), 'project.json')
+      const legacy = JSON.parse(fs.readFileSync(index, 'utf8'))
+      assert.deepEqual(legacy.rights, ['read', 'write', 'generate'])
+      assert.deepEqual((await state()).project.rights, ['read', 'write', 'generate_image', 'generate_video'])
+      write(index, { ...legacy, rights: ['read', 'write', 'generate_video'] })
+      await assert.rejects(
+        post('rename_project', { ...(await selection(a)), title: '已变更' }),
+        /磁盘中的项目/,
+      )
+      write(index, legacy)
       await assert.rejects(post('delete_project', { ...before, project: 'global' }))
       await assert.rejects(post('delete_project', { ...before, project: '../exports' }))
       await assert.rejects(post('delete_project', await selection(a)), /confirm/)
@@ -165,6 +175,7 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
         storage: before.storage,
         title: '  新项目名  ',
       })
+      assert.deepEqual(JSON.parse(fs.readFileSync(index, 'utf8')).rights, (await state()).project.rights)
       await assert.rejects(post('delete_project', before), /更新/)
       await assert.rejects(post('delete_projects', invalidated), /更新/)
       assert.ok(fs.existsSync(dir(b)))

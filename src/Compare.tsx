@@ -3,6 +3,7 @@ import { Columns2, Play, Pause, StepBack, StepForward, Trash2 } from 'lucide-rea
 import { asset, type Asset } from '../studio/types'
 import { upscalers } from '../studio/quality'
 import { samplingLabel } from '../studio/video'
+import { comparePerformance } from '../studio/inference'
 import { media, useStudio } from './ui'
 import { takeLabel, useTakeRemoval } from './TakeManager'
 import { Overlay } from './Overlay'
@@ -13,6 +14,10 @@ function parameters(a: Asset) {
   if (!g) return a.width + ' × ' + a.height + ' · ' + a.duration.toFixed(2) + ' 秒'
   return [
     g.model,
+    g.engineVersion && 'Tela ' + g.engineVersion + ' ' + (g.build ?? ''),
+    'Spectral ' + (g.inference?.spectral ?? 'off'),
+    g.inference?.prefixNoise && '前缀噪声 ' + g.inference.prefixNoise,
+    g.latent && g.latent.segments + ' 段潜变量',
     g.size,
     g.sampling?.sampler.toUpperCase(),
     samplingLabel(g) + (g.split ? ' · 起始 ' + g.split.firstSize : ' ' + g.steps + ' 步'),
@@ -38,6 +43,7 @@ export function Compare({ pause }: { pause: () => void }) {
   const video = useRef<(HTMLVideoElement | null)[]>([])
   const items = s.takes.map((id) => asset(p, id)).filter((a): a is Asset => !!a && !a.archived)
   const pairItems = pair.map((id) => items.find((a) => a.id === id))
+  const comparison = comparePerformance(pairItems[0]?.generation, pairItems[1]?.generation)
   const remove = useTakeRemoval(() => reset([]))
   const last = Math.max(0, Math.round(24 * Math.min(...pairItems.map((a) => a?.duration ?? 0))) - 1)
   function stop() {
@@ -122,6 +128,30 @@ export function Compare({ pause }: { pause: () => void }) {
                 {blind ? '揭晓参数' : '隐藏参数盲看'}
               </button>
             </div>
+            {!blind && (
+              <div className="perf-strip">
+                {comparison.A && comparison.B && (
+                  <>
+                    <strong>{comparison.changes?.join(' / ') || '同参数复测'}</strong>
+                    {[comparison.A, comparison.B].map((t, i) => (
+                      <span key={i}>
+                        {i ? 'B' : 'A'} · 引擎 {(t.totalMs / 1000).toFixed(2)} s{' '}
+                        {t.gpuMiB ? ' · 整卡 ' + (t.gpuMiB / 1024).toFixed(1) + ' GiB' : ''}
+                      </span>
+                    ))}
+                  </>
+                )}
+                {comparison.timeChangePercent !== undefined && (
+                  <b className="mint">
+                    B 耗时 {comparison.timeChangePercent > 0 ? '+' : ''}
+                    {comparison.timeChangePercent}%
+                  </b>
+                )}
+                <small>
+                  {comparison.reason ?? '同输入单次实测，含拼接、解码，不含排队和审片。整卡显存为采样峰值。'}
+                </small>
+              </div>
+            )}
             <div className="compare-grid">
               {pairItems.map((a, i) => {
                 const label = i ? 'B' : 'A'

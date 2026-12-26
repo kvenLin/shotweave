@@ -50,7 +50,7 @@ export function planRetake(p: Project, s: Shot, r: Retake, quality?: string, cur
   guard(prompt !== base.recipe || seed !== old.seed, '没有变化，不重复消耗预算')
   guard(sameLines(base.recipe, prompt), '补拍只调整表演或念法，不可增删台词或切换语言')
   const shot = { ...s, prompt, seed, seconds: old.seconds }
-  const video = videoInfo(p, shot, old.quality)
+  const video = videoInfo(p, shot, old.quality, undefined, undefined, old.inference)
   for (const key of [
     'mode',
     'checkpoint',

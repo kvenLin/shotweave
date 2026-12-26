@@ -1,8 +1,41 @@
-export const scopes = ['read', 'write', 'generate', 'export', 'install'] as const
-export type Scope = (typeof scopes)[number]
+export const projectScopes = ['read', 'write', 'generate_image', 'generate_video', 'export'] as const
+export type ProjectScope = (typeof projectScopes)[number]
+export type Scope = ProjectScope | 'install'
+export const scopeLabels: Record<Scope, string> = {
+  read: '读取',
+  write: '编辑',
+  generate_image: '图片生成',
+  generate_video: '视频生成',
+  export: '明确要求后导出',
+  install: '安装',
+}
+
+// Only migrate stored projects. A stale settings form must never restore both grants.
+export function loadProjectRights(value: unknown): ProjectScope[] {
+  if (!Array.isArray(value)) return []
+  const rights = new Set(value)
+  if (rights.has('generate') && !rights.has('generate_image') && !rights.has('generate_video')) {
+    rights.add('generate_image')
+    rights.add('generate_video')
+  }
+  return projectScopes.filter((scope) => rights.has(scope))
+}
+
+export function hasRight(rights: readonly ProjectScope[] | undefined, scope: Scope) {
+  return scope !== 'install' && !!rights?.includes('read') && rights.includes(scope)
+}
+
 export type Review = 'pending' | 'approved' | 'changes'
 export type Media = 'image' | 'audio' | 'video'
 export type Action = 'image' | 'video' | 'enhance' | 'repair' | 'export' | 'install'
+export const jobScope = {
+  image: 'generate_image',
+  video: 'generate_video',
+  enhance: 'generate_video',
+  repair: 'generate_video',
+  export: 'export',
+  install: 'install',
+} as const satisfies Record<Action, Scope>
 export type Mode = 'text' | 'reference' | 'frames'
 export type Actor = 'human' | 'agent' | 'worker'
 export type Target = 'first' | 'last' | 'reference'
@@ -191,7 +224,7 @@ export type Project = {
   scriptNote: string
   music: string
   musicGain: number
-  rights: Scope[]
+  rights: ProjectScope[]
   exports: Film[]
 }
 export type RetakeRecord = {

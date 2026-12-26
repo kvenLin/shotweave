@@ -12,7 +12,7 @@ function sources(a: Asset) {
     a.repair?.sound?.effect?.asset,
     a.motionSource?.source,
     a.motionSource?.guide,
-    g?.continuity?.take,
+    g?.continuity?.mode === 'extend' ? g.continuity.take : undefined,
     g?.pose?.take,
     g?.pose?.guide,
     g?.framePlan?.control?.asset,

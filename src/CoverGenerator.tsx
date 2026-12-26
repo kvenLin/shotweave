@@ -11,7 +11,7 @@ import {
   Film,
   ArrowUpRight,
 } from 'lucide-react'
-import type { LibraryItem } from '../studio/types'
+import { hasRight, type LibraryItem } from '../studio/types'
 import {
   chosenCover,
   coverPrompt,
@@ -69,11 +69,12 @@ export function CoverGenerator({
   const sameEdit = !film.imported && film.revision === film.projectRevision - 1
   const composer = useRef<HTMLTextAreaElement>(null)
   const rights = state.projects.find((project) => project.id === film.project)?.rights
+  const canDraw = hasRight(rights, 'generate_image')
   const switchRequired = state.config.agent && state.config.activeOnly && state.project?.id !== film.project
   const permission = !state.config.agent
     ? '请先在「AI 接入」开启工作台的 AI 访问。'
-    : !rights?.includes('read') || !rights.includes('generate')
-      ? '请在「AI 接入」为该项目开启读取和生成权限。'
+    : !canDraw
+      ? '请在「AI 接入」为该项目开启「读取」和「图片生成」。'
       : switchRequired
         ? 'AI 仅可访问当前项目。' + (watch ? '生成时将切换到「' : '请先切换到「') + film.projectTitle + '」。'
         : ''
@@ -99,7 +100,7 @@ export function CoverGenerator({
     reference: watch ? undefined : reference,
     biliRatio,
   }
-  const switchAndSend = watch && switchRequired && rights?.includes('read') && rights.includes('generate')
+  const switchAndSend = watch && switchRequired && canDraw
   const blocked =
     busy ||
     (!!permission && !switchAndSend) ||

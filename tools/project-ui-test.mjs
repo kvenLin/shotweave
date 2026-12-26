@@ -38,7 +38,7 @@ for (const [i, id] of ids.entries()) {
     scriptNote: '',
     music: '',
     musicGain: 1,
-    rights: ['read'],
+    rights: id === active ? ['read', 'generate'] : ['read'],
     exports:
       id === target ? [{ id: randomUUID(), name: filmName, path: filmPath, when: at(i), duration: 12 }] : [],
     imageTasks:
@@ -262,6 +262,31 @@ try {
   await page.getByText('没有符合条件的记录').waitFor()
   await button('关闭').click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  const right = (name) => page.getByRole('checkbox', { name, exact: true })
+  const openPermissions = async () => {
+    await button('配置 MCP 权限').click()
+    await right('图片生成').waitFor()
+  }
+  await openPermissions()
+  assert(await right('图片生成').isChecked())
+  assert(await right('视频生成').isChecked())
+  assert.equal(await right('生成').count(), 0)
+  await shot('permissions')
+  for (const [image, video] of [
+    [false, true],
+    [true, false],
+    [false, false],
+  ]) {
+    await right('图片生成').setChecked(image)
+    await right('视频生成').setChecked(video)
+    await button('保存设置').click()
+    await right('图片生成').waitFor({ state: 'hidden' })
+    await page.reload()
+    await openPermissions()
+    assert.equal(await right('图片生成').isChecked(), image)
+    assert.equal(await right('视频生成').isChecked(), video)
+  }
+  assert.deepEqual((await state()).project.rights, ['read'])
   assert.deepEqual(errors, [])
   console.log(
     'Project browser flow verified: history, pagination, blocking, rename, switch, single and cross-page batch cleanup.',

@@ -91,7 +91,7 @@ test('Casting, workspace consent and isolated reuse', { timeout: 50000 }, async 
   const ai = (name, args) => send('agent', name, args)
   const ui = (name, args) => send('api', name, args)
   const access = (shareGlobalByDefault) => ui('config', { shareGlobalByDefault })
-  const rights = ['read', 'write', 'generate', 'export']
+  const rights = ['read', 'write', 'generate_image', 'generate_video', 'export']
   await start()
   const original = await ai('create_project', { title: '旧项目', script: '小月：船到了。' })
   const ref = { project: original.project }

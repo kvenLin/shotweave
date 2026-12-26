@@ -5,6 +5,8 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 
 # 镜织协作
 
+每次生成前先用 `list_projects` 核对目标项目的 `rights`。除 `read` 外，生成定妆照、参考图、首尾帧或封面需要 `generate_image`，生成视频、续拍、超分、局部重绘或接戏修复需要 `generate_video`。两项独立。缺少对应权限时，提示用户在「设置 → AI 接入 → 项目权限」中开启「图片生成」或「视频生成」。不能通过外部工具先生成再导入来绕过限制。已有素材的导入仍需 `write`。
+
 拍摄、评片与补拍自动使用[导演手册](../shotweave-director/SKILL.md)。跨会话接手时读 pending_work 的 unreviewedTakes、retakeQueue 和 directorBudget。查 get_direction 的 coach 复用适合本镜的经验，核对实发参考和前镜出点。生成后在当前委托范围内主动逐条用 get_direction 的 shot、screen.take 看画面并听原声，record_take_review 记录 lesson。先选已有候选或建议裁剪。只有获准且预算已开，才按[补拍步骤](../shotweave-director/references/performance-review.md)提交单一变量。不得代用户开启、刷新预算、发布全局经验、审核或导出。
 
 用户要找项目或清理项目时，`open_studio` 传 `page=projects` 打开项目管理。可搜索、筛选、重命名、跨页多选或全选筛选结果。删除前由用户核对范围并点击确认，无需输入项目名。独立导出目录的受管成片默认保留，可在弹窗内勾选一并清理。查任务与操作记录用 `page=queue`，可选单个项目或全部。查看历史无需切换创作项目。AI 查询仍受当前项目授权限制。
@@ -51,6 +53,10 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 - 用 list_jobs 和 pending_work 查看 poseReport、poseCheck。前后中位偏差只计三条画面同帧可见的对应点。样本少、复核失败或姿态偏差增大时逐帧复看。再用 inspect_motion、inspect_voice 和 record_take_review 记录建议。只追加候选，保留原声与选片。
 
 ## 接手续拍与调整切点
+
+独立 Tela 0.6 起，先核对 `inspect_environment`。常规单采首段与之后的本镜原声续拍可在 `inspect_prompt` 和 `generate_shot` 同传 `inference:{latent:true}`。仅用已保存潜变量、同尺寸、未裁剪的选片，历史取 39 或 90 帧。核对 `video.continuity.added` 和总帧数，新增按 17 帧向上对齐。严格按秒或已剪片段走默认视频续拍。不要自动替换选片。
+
+常规单采可试 `inference:{spectral:"on"}` 或 `"speed"`。续拍、锁定或预热的多窗口可试 `inference:{prefixNoise:0.05}`。默认都关闭。逐次只改一项，固定原文、种子、尺寸和参考，使用 `list_jobs({compare:[任务A,任务B]})` 核对可比性和引擎耗时。保持显存预算，勿擅自安装、回退引擎或增加试拍条数。性能数据不能替代审片。
 
 长镜头和多帧续拍复用 `inspect_prompt`、`generate_shot`。拍摄连续动作传 `continuity={"mode":"long"}`，保留本镜已选片段续拍 4 秒传 `continuity={"mode":"extend","source":"current","seconds":4}`。从前镜接拍新镜头用 previous。把相同的 continuity、quality、预览返回的 revision 与原文 expectedPrompt 一并提交。用 list_jobs 看 video.continuity、video.seams 与候选版本。遵守用户的模型和显存预算。
 

@@ -107,6 +107,7 @@ export async function inspect(src: string, mp4Only = false) {
     height: +video?.height || 0,
     duration: Number(video?.duration || data.format.duration) || 0,
     sound: !!audio,
+    audioDuration: Number(audio?.duration) || 0,
     audioCodec: audio?.codec_name,
     frames: Number(video?.nb_frames) || undefined,
     codec: video?.codec_name,

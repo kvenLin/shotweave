@@ -71,6 +71,24 @@ async function fixture(t) {
   return { api, p, s, other, ids, add, read, remove, files, args, job, cache, root }
 }
 
+test('Removing an unreferenced take also cleans its private AV tensor and leaves siblings intact', async (t) => {
+  const {
+    api,
+    p,
+    ids: [a, b],
+    remove,
+    root,
+  } = await fixture(t)
+  for (const key of [a, b]) {
+    p.assets.find((x) => x.id === key).generation = { latent: { frames: 90 } }
+    fs.writeFileSync(api.latentPath(p.id, key, true), 'data')
+  }
+  api.commit(p)
+  await remove([b])
+  assert(!fs.existsSync(path.join(root, 'latent', b + '.safetensors')))
+  assert(fs.existsSync(api.latentPath(p.id, a)))
+})
+
 test('Only the human UI can explicitly remove versions belonging to this shot', async (t) => {
   const { api, p, s, ids, remove, files, args } = await fixture(t)
   const [a, b, current] = ids
