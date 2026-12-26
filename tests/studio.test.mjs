@@ -129,6 +129,12 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       assert(!result.tools.find((t) => t.name === name))
     assert.equal((await ai('open_studio', { show: false })).url, base)
     assert.equal((await ai('list_projects')).projects.length, 0)
+    for (const profile of ['cuda128', 'cuda134']) {
+      const { items } = await ai('setup_plan', { profile })
+      assert.equal(items.length, 1)
+      assert.equal(items[0].version, '0.6.1')
+      assert.equal(items[0].build, profile)
+    }
     const engine = { profile: 'cuda128', engineVersion: '0.5.25' }
     await assert.rejects(ai('install_profile', engine), /confirm/)
     await assert.rejects(ai('install_profile', { ...engine, confirm: true }), /安装权限/)

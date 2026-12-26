@@ -80,12 +80,12 @@ codex mcp add shotweave -- (Get-Command node.exe).Source (Resolve-Path dist/main
 
 镜织直接管理本机 Tela。默认模式无需安装或启动 Tela Studio，也不检查它的端口。Codex 仍通过镜织 MCP 创建任务和查询进度。
 
-1. 打开「设置 → 环境中心 → 镜织独立引擎」。选择 Tela 版本和 CUDA 分支，点击「安装并启用」。首次默认 CUDA 12.8。已装模型时保留原模型目录，只需执行这一步。
+1. 打开「设置 → 环境中心 → 镜织独立引擎」。首次安装默认选择 Tela 0.6.1 和 CUDA 12.8，也可以选择 CUDA 13.4。点击「安装并启用」。更新插件会保留已启用的引擎版本、模型目录和显存预算。
 2. 点击「检查更新」可查询 [Tela 官方正式版](https://github.com/sfumato-ai/tela/releases)。检查本身不会安装文件。网络不可用时仍可选择已安装版本或[内置清单](../studio/engines.json)中的版本。离线安装需要对应的缓存包。
 3. 点击「升级并启用」后，镜织串行下载、校验 SHA-256、解压并检查版本及命令参数，成功后切换。安装包位于缓存目录下的 `archives/tela/v版本号`，运行文件位于工作区的 `engines/tela`。旧版本按版本号和 CUDA 分支保留。在下拉框选择已安装版本即可切换，当前版本可校验与修复。
 4. 升级旧工作台时，之前由程序发现的 Studio 内置路径会被清除，旧模型和项目保持原位。用户明确配置的自定义程序、外部 MCP 仍可在「高级设置」使用。手动启用外部 MCP 时才需启动对应服务。
 
-用 `open_studio` 传 `page="environment"` 可以直达环境中心。AI 帮助配置时，先读 `inspect_environment` 的 `runtime`，按需传 `checkUpdates=true`。用 `setup_plan` 和 `install_profile` 传相同的 `profile`（cuda128 或 cuda134）与 `engineVersion`（如 0.5.25）。安装、更新和回退都需要单独授权并传 `confirm=true`。用 `list_jobs` 和 `inspect_environment` 复核实际版本。上述操作仅管理引擎。
+用 `open_studio` 传 `page="environment"` 可以直达环境中心。AI 帮助配置时，先读 `inspect_environment` 的 `runtime`，按需传 `checkUpdates=true`。用 `setup_plan` 和 `install_profile` 传相同的 `profile`（cuda128 或 cuda134）与 `engineVersion`（如 0.6.1）。安装、更新和回退都需要单独授权并传 `confirm=true`。用 `list_jobs` 和 `inspect_environment` 复核实际版本。上述操作仅管理引擎。
 
 ## 新机器只装需要的组件
 
@@ -168,7 +168,7 @@ codex mcp add shotweave -- (Get-Command node.exe).Source (Resolve-Path dist/main
 - **导演记忆** 按本镜、同参考、场次和角色匹配已有观察。保留项和调整项写回项目。全局经验由用户逐条确认，可移除。禁用全局库的项目不读取共享经验。
 - **拍前检查与拍法推荐** 检查中英文台词、时长、实发音色、原文锁定与构图约束。推荐文生、首尾帧、多参考、动作引导或连续拍摄。保留指定参数。
 - **跨镜接戏** 追踪同场前镜和共用参考的前次出镜，回看真正的剪辑出点，检查道具、光向和收势。
-- **自动审片** 新拍片在本地抽样检查极暗、静止、变化和声音电平，最长 120 秒。旧片按需检查。点击时间点看原片。表演、音色与语义由当前接入的 AI 或人复看，不会静默另开模型或上传全片。
+- **自动审片** 新拍片在本地抽样检查极暗、静止、变化和声音电平，最长 120 秒。原生 24 fps 视频还会标记运动中每隔四帧反复出现的近似帧。点击时间点看原片，确认是否有卡顿。工作台不会自动删帧。旧片按需检查，表演、音色与语义由当前接入的 AI 或人复看。
 - **保留有效部分** 对比候选改了什么，支持记录可用剪点。观察与人工审核分开。人工记录不会被 AI 覆盖。
 - **智能补拍** 默认关闭。在项目内设每镜 1–3 次和总分钟数。只有智能补拍计入这轮额度，失败占次数。选「建议补拍」版本，核对保留项，预览实发原文。一次只改提示词或种子，沿用原参考与生成条件。重复出现同类问题时停止。新片只进候选。
 

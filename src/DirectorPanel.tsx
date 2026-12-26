@@ -319,6 +319,7 @@ function Screen({
                 {[
                   ...scan.black.map((t) => ['极暗', t] as const),
                   ...scan.holds.map((t) => ['静止', t] as const),
+                  ...(scan.cadence?.frames ?? []).map((f: number) => ['近似帧', f / 24] as const),
                   ...scan.peaks.map((t) => ['变化', t] as const),
                 ].map(([k, t]) => (
                   <button key={k + t} onClick={() => seek(t)}>

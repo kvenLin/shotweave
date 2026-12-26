@@ -195,3 +195,28 @@ test('Single speaker repair preserves stage directions, spoken text and language
   assert.deepEqual(l.holds, [0])
   assert.equal(l.peaks[0], 1.17)
 })
+
+test('Cadence review distinguishes recurring near-repeats in motion from deliberate pauses', async (t) => {
+  const { sampleCadence, sampleLuma } = await actionFixture(t)
+  const series = (skip) => {
+    let n = 0
+    return Array.from({ length: 48 }, (_, f) => {
+      if (!skip(f)) n++
+      const frame = Buffer.alloc(64 * 36, 90)
+      frame.fill(120 + (n % 2) * 28 + (f % 2), 0, 256)
+      return frame
+    })
+  }
+  const periodic = series((f) => f % 4 === 3)
+  const result = sampleCadence(Buffer.concat(periodic))
+  assert.equal(result.period, 4)
+  assert.equal(result.count, 11)
+  assert(result.frames.length === 3 && result.frames.every((f) => f % 4 === 3))
+  for (const skip of [() => true, () => false, (f) => f === 19, (f) => f > 7 && f < 28]) {
+    assert.equal(sampleCadence(Buffer.concat(series(skip))), null)
+  }
+  assert.deepEqual(
+    sampleLuma(Buffer.concat(periodic), 4),
+    sampleLuma(Buffer.concat(periodic.filter((_, i) => i % 4 === 0))),
+  )
+})

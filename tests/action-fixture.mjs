@@ -38,7 +38,7 @@ export async function actionFixture(t, saved = {}) {
         export {shotLook} from './studio/prompts'
         export {shelf} from './studio/base'
         export {allowance,coaching,retakeDraft,readTime,spokenText,nextRetake,takeDialogue,sameLines} from './studio/practice'
-        export {sampleLuma} from './studio/screening'
+        export {sampleLuma,sampleCadence} from './studio/screening'
       `,
       resolveDir: process.cwd(),
     },

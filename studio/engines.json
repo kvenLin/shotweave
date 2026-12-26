@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.6.1",
+    "build": "cuda128",
+    "size": 611104359,
+    "sha256": "03174e30bbf4fbf157ab88ae984ef118a860dedfffa8f027107a8287f8ef5776"
+  },
+  {
+    "version": "0.6.1",
+    "build": "cuda134",
+    "size": 485543112,
+    "sha256": "eaf963b01386ad2d49f3e07035a7bedd369d617e4195a7fb362415fee385b076"
+  },
+  {
     "version": "0.5.25",
     "build": "cuda128",
     "size": 607675862,

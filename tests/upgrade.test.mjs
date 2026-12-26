@@ -87,14 +87,14 @@ function workspace(t, name, port) {
 }
 const randomPort = () => 30000 + Math.floor(Math.random() * 25000)
 
-test('A retiring service can refuse one health probe without replaying any command', async (t) => {
+test('A retiring service can refuse several health probes without replaying any command', async (t) => {
   const calls = []
   const server = http.createServer((req, res) => {
     calls.push(req.method + ' ' + req.url)
-    if (calls.length === 1) res.writeHead(400)
+    if (calls.length <= 3) res.writeHead(400)
     res.end(
       JSON.stringify(
-        calls.length === 1
+        calls.length <= 3
           ? { error: '镜织正在切换版本，请稍后重试' }
           : { app: 'shotweave', pid: process.pid, version, busy: false },
       ),
@@ -116,7 +116,7 @@ test('A retiring service can refuse one health probe without replaying any comma
     timeout: 10000,
   })
   assert.equal(result.stdout.trim(), url)
-  assert.deepEqual(calls, ['GET /ping', 'GET /ping'])
+  assert.deepEqual(calls, Array(4).fill('GET /ping'))
 })
 
 test('Concurrent clients avoid a foreign port and reuse the same workspace across port preferences', async (t) => {

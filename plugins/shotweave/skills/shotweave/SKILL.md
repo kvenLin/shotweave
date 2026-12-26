@@ -65,7 +65,7 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 用户希望查看引擎时用 `open_studio` 传 page=environment。先读 `inspect_environment` 返回的 runtime、budget 和 profile。managed 模式无需启动 Tela Studio，bridge.disabled 为真代表未启用外部接入。核对 runtime.executable、active 和 CUDA 分支，已有模型继续按原目录使用。单独升级引擎不可改动模型、预算和项目。
 
 1. 用户要求查更新时，传 `checkUpdates=true` 获取官方正式版。联网失败时可用 runtime.available 中的已登记版本。
-2. 用 `setup_plan` 传 profile 为 cuda128 或 cuda134，并传 engineVersion，例如 0.5.25。核对体积和安装位置。仅安装引擎时不要提交 fl、nv 或 ref_nv。
+2. 用 `setup_plan` 传 profile 为 cuda128 或 cuda134，并传 engineVersion。首次安装可选 runtime.stable，已有工作台沿用 runtime.build 和当前版本，升级时选择约定的目标版本。核对体积和安装位置。仅安装引擎时不要提交 fl、nv 或 ref_nv。
 3. 在用户明确同意且已授权安装后，用相同参数与 `confirm=true` 调用 `install_profile`，用 `list_jobs` 跟进，再复查 `inspect_environment`。切回已安装版本走同一入口。模型缺失时另行确认安装。
 
 ## 统一调度

@@ -26,7 +26,7 @@ async function localJson(url: string, options: RequestInit = {}) {
 }
 
 // Never forward the workspace token to a server found by port scanning.
-async function current(retry = true): Promise<Service | null> {
+async function current(retries = 4): Promise<Service | null> {
   const t = read<Address | null>(ticket, null)
   if (!t) return null
   guard(
@@ -42,12 +42,13 @@ async function current(retry = true): Promise<Service | null> {
     // before closing the old connection. Re-read the ticket on the next probe.
     // Only retry this read-only probe. Never replay a submitted tool call.
     if (
-      retry &&
+      retries > 0 &&
       ((e as { status?: number }).status === 400 ||
         ['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(code || ''))
     ) {
-      await delay(90)
-      return current(false)
+      // A concurrent startup can span multiple probes on a busy machine.
+      await delay(90 * (5 - retries))
+      return current(retries - 1)
     }
     if (code === 'ECONNREFUSED') return null
     // A different program may have taken a stale port. Don't replace a slow, live service.
@@ -55,7 +56,7 @@ async function current(retry = true): Promise<Service | null> {
     throw e
   }
   if (health.app !== 'shotweave' || health.pid !== t.pid) {
-    if (retry && read<Address | null>(ticket, null)?.pid !== t.pid) return current(false)
+    if (retries > 0 && read<Address | null>(ticket, null)?.pid !== t.pid) return current(retries - 1)
     guard(!alive(t.pid), '工作台端口与记录不一致')
     return null
   }

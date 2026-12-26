@@ -177,7 +177,7 @@ const engineVersion = z
   .string()
   .regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/)
   .optional()
-  .describe('独立 Tela 正式版本，例如 0.5.25。仅用于 cuda128 或 cuda134。')
+  .describe('独立 Tela 正式版本，例如 0.6.1。仅用于 cuda128 或 cuda134。')
 export const profile = set([
   'pose',
   'ref',

@@ -16,6 +16,7 @@ export type Screening = {
   peaks: number[]
   black: number[]
   holds: number[]
+  cadence?: { period: number; count: number; frames: number[] } | null
   peakDbfs?: number
   rmsDbfs?: number
   quiet: { start: number; end: number }[]
@@ -23,20 +24,21 @@ export type Screening = {
 }
 
 // Sample the decoded movie, not the planned frames. These are review locations, never approval scores.
-export function sampleLuma(buffer: Buffer) {
-  const stride = w * h
+export function sampleLuma(buffer: Buffer, step: 1 | 4 = 1) {
+  const stride = w * h,
+    interval = stride * step
   const changes: { at: number; delta: number }[] = [],
     black: number[] = [],
     holds: number[] = []
   let run = 0
-  for (let start = 0; start + stride <= buffer.length; start += stride) {
+  for (let start = 0; start + stride <= buffer.length; start += interval) {
     let brightness = 0,
       delta = 0
     for (let i = start; i < start + stride; i++) {
       brightness += buffer[i]
-      if (start) delta += Math.abs(buffer[i] - buffer[i - stride])
+      if (start) delta += Math.abs(buffer[i] - buffer[i - interval])
     }
-    const at = round(start / stride / fps)
+    const at = round(start / interval / fps)
     if (brightness / stride < 5 && black.length < 8) black.push(at)
     if (start) {
       if (delta / stride >= 0.25) changes.push({ at, delta: delta / stride })
@@ -54,10 +56,45 @@ export function sampleLuma(buffer: Buffer) {
   }
 }
 
+// A repeated low-change frame is only a review cue when bracketed by
+// movement. Ignore intentional isolated hits, quiet holds and hard cuts.
+export function sampleCadence(buffer: Buffer) {
+  const stride = w * h
+  const changes = [0]
+  for (let i = stride; i + stride <= buffer.length; i += stride) {
+    let total = 0
+    for (let k = i; k < i + stride; k++) total += Math.max(0, Math.abs(buffer[k] - buffer[k - stride]) - 6)
+    changes.push(total / stride)
+  }
+  const matches: number[] = []
+  for (let f = 2; f + 1 < changes.length; f++) {
+    const low = Math.min(changes[f - 1], changes[f + 1])
+    if (low > 0.15 && Math.max(changes[f - 1], changes[f + 1]) < 18 && changes[f] < low * 0.065)
+      matches.push(f)
+  }
+  const runs = matches.filter((f, i) => matches[i - 1] === f - 4 || matches[i + 1] === f + 4)
+  if (runs.length < 5 || runs.length < matches.length * 0.7) return null
+  const phase = [0, 1, 2, 3]
+    .map((k) => runs.filter((f) => f % 4 === k))
+    .sort((a, b) => b.length - a.length)[0]
+  if (phase.length < 5 || phase.length < runs.length * 0.8) return null
+  const frames = phase
+    .sort((a, b) => changes[b - 1] - changes[a - 1])
+    .slice(0, 3)
+    .sort((a, b) => a - b)
+  return { period: 4, count: phase.length, frames }
+}
+
 export async function scan(p: Project, s: Shot, a: Asset, signal?: AbortSignal): Promise<Screening> {
   const src = mediaPath(p, a.id)
   const meta = await inspect(src)
   const checked = Math.min(a.duration, 120)
+  // Never resample before checking for repeated frames. Converting from
+  // another rate can itself produce regular duplicates.
+  const native24 = [meta.fps, meta.nominalFps].every((v) => {
+    const [num, den] = String(v).split('/').map(Number)
+    return den > 0 && num === 24 * den
+  })
   const { stdout } = await exec(
     cfg.ffmpeg,
     [
@@ -69,12 +106,14 @@ export async function scan(p: Project, s: Shot, a: Asset, signal?: AbortSignal):
       '-t',
       String(checked),
       '-vf',
-      'fps=6,scale=64:36,format=gray',
+      native24 ? 'scale=64:36:flags=area,format=gray' : 'fps=6,scale=64:36,format=gray',
+      '-fps_mode',
+      'passthrough',
       '-f',
       'rawvideo',
       'pipe:1',
     ],
-    { encoding: 'buffer', maxBuffer: 4 * 1024 ** 2, timeout: 40000, windowsHide: true, signal },
+    { encoding: 'buffer', maxBuffer: 8 * 1024 ** 2, timeout: 40000, windowsHide: true, signal },
   )
   guard(stdout.length >= w * h, '无法解码视频')
   const brief: Screening = {
@@ -83,10 +122,12 @@ export async function scan(p: Project, s: Shot, a: Asset, signal?: AbortSignal):
     sound: meta.sound,
     warnings: [],
     quiet: [],
-    ...sampleLuma(stdout),
+    ...sampleLuma(stdout, native24 ? 4 : 1),
+    cadence: native24 ? sampleCadence(stdout) : null,
   }
   if (brief.black.length) brief.warnings.push('发现极暗画面，确认是否为转场')
   if (brief.holds.length) brief.warnings.push('画面连续约一秒变化很小，核实是否为有意停顿')
+  if (brief.cadence) brief.warnings.push('运动中多次每隔 4 帧出现相邻画面近似，建议原速复看节奏')
   if (a.duration > checked) brief.warnings.push('自动分析仅覆盖前 120 秒')
   if (!meta.sound && s.dialogue.trim()) brief.warnings.push('对白镜头缺少音轨')
   if (meta.sound) {
@@ -109,7 +150,10 @@ export async function screen(p: Project, s: Shot, take: string, start = 0, libra
   guard(a?.kind === 'video' && !a.archived && s.takes.includes(take), '请指定本镜未归档的候选')
   guard(start < a.duration, '复看起点越界')
   const end = Math.min(a.duration, start + 10)
-  const result = a.screening && !a.screening.incomplete ? a.screening : await scan(p, s, a)
+  const result =
+    a.screening && !a.screening.incomplete && a.screening.cadence !== undefined
+      ? a.screening
+      : await scan(p, s, a)
   const boundary = result.quiet
     .flatMap((x) => [x.start, x.end])
     .filter((t) => t > start + 0.08 && t < end - 0.08)
