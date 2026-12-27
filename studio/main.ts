@@ -132,7 +132,11 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
     '仅允许来自本机工作台的请求',
   )
   const { pathname: route, searchParams: q } = new URL(req.url || '/', url)
-  guard(!retiring, '镜织正在切换版本，请稍后重试')
+  if (retiring) {
+    // Older clients may keep probing this socket while server.close() drains it.
+    res.setHeader('Connection', 'close')
+    throw Error('镜织正在切换版本，请稍后重试')
+  }
   if (route === '/handoff' && req.method === 'POST') {
     guard(
       !req.headers.origin &&

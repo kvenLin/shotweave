@@ -87,14 +87,15 @@ function workspace(t, name, port) {
 }
 const randomPort = () => 30000 + Math.floor(Math.random() * 25000)
 
-test('A retiring service can refuse several health probes without replaying any command', async (t) => {
+async function probeHandoff(t, name, refuse) {
   const calls = []
   const server = http.createServer((req, res) => {
     calls.push(req.method + ' ' + req.url)
-    if (calls.length <= 3) res.writeHead(400)
+    const refused = refuse(req, calls.length)
+    if (refused) res.writeHead(400)
     res.end(
       JSON.stringify(
-        calls.length <= 3
+        refused
           ? { error: '镜织正在切换版本，请稍后重试' }
           : { app: 'shotweave', pid: process.pid, version, busy: false },
       ),
@@ -103,7 +104,7 @@ test('A retiring service can refuse several health probes without replaying any 
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
-  const home = path.join(working, 'probe')
+  const home = path.join(working, name)
   fs.mkdirSync(home)
   const url = 'http://127.0.0.1:' + server.address().port
   fs.writeFileSync(
@@ -116,7 +117,23 @@ test('A retiring service can refuse several health probes without replaying any 
     timeout: 10000,
   })
   assert.equal(result.stdout.trim(), url)
+  return calls
+}
+
+test('A retiring service can refuse several health probes without replaying any command', async (t) => {
+  const calls = await probeHandoff(t, 'probe', (_, attempt) => attempt <= 3)
   assert.deepEqual(calls, Array(4).fill('GET /ping'))
+})
+
+test('A late health probe leaves the retiring HTTP connection before retrying the same port', async (t) => {
+  // Simulate an already accepted connection that can only return 400 during handoff.
+  // A new connection to the same port reaches the replacement service.
+  let retiring
+  const calls = await probeHandoff(t, 'old-connection', (req) => {
+    retiring ??= req.socket
+    return req.socket === retiring
+  })
+  assert.deepEqual(calls, ['GET /ping', 'GET /ping'])
 })
 
 test('Concurrent clients avoid a foreign port and reuse the same workspace across port preferences', async (t) => {

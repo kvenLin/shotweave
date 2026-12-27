@@ -35,7 +35,9 @@ async function current(retries = 4): Promise<Service | null> {
   )
   let health
   try {
-    health = await localJson(t.url + '/ping')
+    // A retiring server can still respond on a previously accepted keep-alive socket.
+    // Drop it after each probe so the next one reaches the current owner of the port.
+    health = await localJson(t.url + '/ping', { headers: { Connection: 'close' } })
   } catch (e) {
     const code = (e as { cause?: NodeJS.ErrnoException }).cause?.code
     // During handoff the old PID can still answer an in-flight /ping with HTTP 400
