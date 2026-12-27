@@ -76,7 +76,12 @@ async function discover() {
       'analyze_motion',
       'prepare_motion',
       'inspect_motion',
+      'inspect_video',
       'inspect_pose',
+      'generate_music',
+      'inspect_music',
+      'edit_music',
+      'create_mv_shots',
     ])
       assert(m.tools[name], name)
     assert.deepEqual(Object.keys(server.tools).sort(), Object.keys(m.tools).sort())
@@ -130,6 +135,8 @@ try {
     'delete_takes',
     'rename_project',
     'project_history',
+    'leave_mv',
+    'music_wave',
   ])
     assert(!tools.some((t) => t.name === name), name + ' must remain a human UI action')
   assert(
@@ -152,6 +159,10 @@ try {
     ratio: '2.39:1',
     shots: [{ title: '递信', dialogue: '甲：终于等到你了。' }],
   })
+  assert.equal((await call('open_studio', { page: 'music', show: false })).url, app + '/?page=music')
+  const music = await call('inspect_music', { project })
+  assert.equal(music.master, '')
+  assert.equal(typeof music.ace.installed, 'boolean')
   const preview = await call('inspect_prompt', { project, shot })
   const { video } = preview
   assert.equal(video.mode, 'reference')

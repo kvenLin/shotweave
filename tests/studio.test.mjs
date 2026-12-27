@@ -66,11 +66,13 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       'get_project',
       'get_direction',
       'inspect_frame',
+      'inspect_video',
       'analyze_motion',
       'inspect_motion',
       'inspect_pose',
       'inspect_transition',
       'inspect_voice',
+      'inspect_music',
       'inspect_prompt',
       'assess_shots',
       'get_cast',
@@ -98,6 +100,8 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
           'import_film',
           'request_image',
           'generate_shot',
+          'generate_music',
+          'create_mv_shots',
           'capture_reference',
           'prepare_motion',
           'repair_transition',
@@ -114,6 +118,8 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       'save_characters',
       'publish_global',
       'manage_asset',
+      'leave_mv',
+      'music_wave',
       'manage_image_task',
       'config',
       'rights',
@@ -955,6 +961,46 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
           }
           const black = await makeVideo('black.mp4', 'color=size=128x72:rate=24:duration=1')
           const white = await makeVideo('white.mp4', 'color=white:size=128x72:rate=24:duration=1', false)
+          await t.test(
+            'inspect_video serves independent native frames, timestamps and audio without a guide',
+            async () => {
+              const initial = (await ai('get_project', { project })).rev
+              const view = async (args) => {
+                const result = await client.callTool({
+                  name: 'inspect_video',
+                  arguments: { project, ...args },
+                })
+                assert.equal(result.isError, undefined, result.content[0].text)
+                const [metadata, ...media] = result.content
+                const page = JSON.parse(metadata.text)
+                assert.equal(page.revision, initial)
+                assert.equal(page.frames.length, media.filter((x) => x.type === 'image').length)
+                return { page, media }
+              }
+              const first = await view({ ...next, take: black.id })
+              assert.equal(first.page.sourceFrames, 24)
+              assert.equal(first.page.next, 12)
+              assert.equal(first.media[0].mimeType, 'image/jpeg')
+              assert.equal(first.media.at(-1).mimeType, 'audio/wav')
+              assert.equal(first.page.audio.start, 0)
+              const last = await view({ take: black.id, offset: first.page.next })
+              assert.equal(last.page.next, undefined)
+              assert.equal(last.media.length, 12)
+              assert.deepEqual(
+                [...first.page.frames, ...last.page.frames],
+                Array.from({ length: 24 }, (_, i) => i),
+              )
+              const detail = await view({ asset: white.id, start: 0.25, end: 0.375, format: 'png' })
+              assert.deepEqual(detail.page.frames, [6, 7, 8])
+              assert.equal(detail.page.times[0], 0.25)
+              assert.equal(detail.page.hasAudio, false)
+              assert.equal(detail.media.length, 3)
+              assert.equal(detail.media[1].mimeType, 'image/png')
+              assert.equal(Buffer.from(detail.media[1].data, 'base64').toString('ascii', 1, 4), 'PNG')
+              await assert.rejects(ai('inspect_video', { ...ref, take: white.id }), /本镜/)
+              assert.equal((await ai('get_project', { project })).rev, initial)
+            },
+          )
           const preview = async (args) => {
             const result = await client.callTool({
               name: 'inspect_transition',

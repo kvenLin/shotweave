@@ -16,6 +16,11 @@ export async function lease(dir: string, purpose: string, waitMs = 0): Promise<L
     .update('/' + purpose)
     .digest('hex')
     .slice(0, 32)
+  return namedLease(key, waitMs)
+}
+// A second studio may use a different home or model path on the same GPU.
+export const gpuLease = () => namedLease('local-generator-v1', 0)
+async function namedLease(key: string, waitMs: number): Promise<Lease | null> {
   const address = (process.platform === 'win32' ? '\\\\.\\pipe\\' : '\0') + 'shotweave-' + key
   const until = Date.now() + waitMs
   for (;;) {

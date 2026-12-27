@@ -4,10 +4,17 @@
 
 同一镜头的历史样片可能早于现在的台词。逐版看 takeDialogue.lines 和 listenFor，核实重复称呼次数与原语言。对老版本做对照时按该版实际发送的台词评片，另行说明它和当前分镜的区别。
 
-- 先锁定任务返回的候选 ID。取 `get_direction({project,shot,screen:{take,start:0}})`。按 report 的 times 对应后续画面，原声只覆盖这一窗。有 next 就将它作为下次 start。MCP 将报告直接放在首个文本块，后接图像、可用的 WAV。自动标出的黑场、静止、画面变化峰和低声区只帮助定位。动作用 inspect_motion，微表情补查 inspect_frame，跨剪点用 inspect_transition。
+- 先锁定任务返回的候选 ID。取 `get_direction({project,shot,screen:{take,start:0}})`。按 report 的 times 对应后续画面，原声只覆盖这一窗。有 next 就将它作为下次 start。MCP 将报告直接放在首个文本块，后接图像、可用的 WAV。自动标出的黑场、静止、画面变化峰和低声区只帮助定位。连续动作、口型或微表情用 inspect_video，单帧补查用 inspect_frame，已绑定引导的双片对照用 inspect_motion，跨剪点用 inspect_transition。
 - 先听再看。按实际发声时间逐字数清重复称呼，确认谁在说，是否换了人、吃字或抢话。听起来像哭不代表脸上没有笑。检查发声前、重音中、合嘴后和下个剪点，尤其是短暂的露齿、鼻翼或嘴角提起。先排除正常发音。对话戏看是否在触发之前已经做出反应。
 - 记录 lesson 时，issue 选 expression、speaker、timing、identity、continuity、motion 或 other。at 取原片证据秒数，keep 写这条值得留下的部分，adjust 写下一条唯一要改变的因素。人工选用、试拍观察、避坑与人工收录分开。不要把一条样片的经验推成所有演员的规律。
 - 例如欲言又止时抿嘴显得像笑，可试让下颌放松、嘴唇微分，先听住再垂眼。若称呼首音仍露齿，复核实际音节，再看起幅表情，别只叠加否定词。连续呼唤出现换声时，核实为同一人后可试一个对白标签，保留每次呼唤、原语言、气口及对手的沉默。多角色或有动作穿插时不能机械拼接。首尾帧模式没有音色输入，仍须试听。
+
+## 逐帧审片
+
+1. 普通候选用 `inspect_video({project,take,start,end,fps:12})` 定位。未绑定的项目视频将 take 换成 asset。仅供风格分析的参考片单独看，禁止为了审片绑定动作引导或提交生成。没有视频素材时不要推断动作。
+2. 精审时移除 fps。按秒指定区间，或改用从零开始的 startFrame 和 endFrame，包含起点、不含终点。只知道问题秒数时可传 at 附近定位，focus 对应本页图片。PNG 细查可传 `format:'png',shortSide:512`。图片为缩放预览。前后各多看几个原生帧，避免把姿势接近当成接触。
+3. inspect_video 的 next 是采样偏移，续页传 offset=next，移除 at，保留区间、帧率、清晰度等其余条件。逐帧检查完整区间时从 offset 0 读到无 next。核对图片数、frames 与 times。只在有音频块且能试听时报告听感。原声只在首页或定位时提供，最多 10 秒，超出部分用 inspect_voice 从 audio.next 接着听。
+4. 分别定位出招、首次接触、受力、分离和落地。记录发生先后、持续秒数、双脚是否打滑、前后遮挡及声音落点。对话戏核对发声、唇形、停顿和反应。用实际 times 作差，避免把变帧率或慢镜误判成动作拖沓。说明哪些是可见事实、哪些是对力度和自然度的判断，哪些因遮挡无法确定。
 
 ## 先剪后补
 

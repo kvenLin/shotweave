@@ -1,0 +1,62 @@
+import { z } from 'zod'
+
+const id = z.string().uuid()
+const revision = z.number().int().positive()
+const project = { project: id, revision }
+const position = z.number().min(0).max(3600)
+const gain = z.number().min(0).max(1)
+const bpm = z.number().min(40).max(240)
+const lyrics = z.string().max(24000)
+const visual = z
+  .string()
+  .trim()
+  .max(1000)
+  .regex(/^[^<>|\r\n\u3400-\u9fff]*$/, '请使用单行英文画面描述')
+export const musicRequest = z.object({
+  ...project,
+  name: z.string().trim().min(1).max(80).optional().describe('可选的项目内候选名，不参与生成'),
+  caption: z.string().trim().min(1).max(1600),
+  lyrics: lyrics.max(12000).default(''),
+  duration: z.number().int().min(2).max(600),
+  seed: z.number().int().min(0).max(4294967295).optional(),
+  bpm: bpm.int().optional(),
+})
+export const musicEdit = z.object({
+  ...project,
+  master: id.optional().describe('本项目主音频 ID。更换时使用新音频的歌词和 BPM，重置音轨及结构'),
+  gain: gain.min(0.01).optional(),
+  sourceGain: gain.optional().describe('所有视频原声的混合系数，默认 0'),
+  guide: z.boolean().optional().describe('独立 Tela 以主音乐切片作为 --audio 输入。无口型同步保证'),
+  lyrics: lyrics.optional().describe('原创或授权文本，支持 LRC 时间和 [Verse]、[Chorus] 段落'),
+  bpm: bpm.optional(),
+  offset: position.max(60).optional(),
+  beats: z.number().int().min(1).max(64).optional(),
+  split: z.enum(['beats', 'lyrics', 'sections']).optional(),
+  visual: visual.optional(),
+  sections: z
+    .array(
+      z.strictObject({
+        at: position,
+        label: z.string().trim().min(1).max(60),
+        english: visual.optional(),
+      }),
+    )
+    .max(300)
+    .optional(),
+  tracks: z
+    .array(
+      z.strictObject({
+        asset: id,
+        at: position,
+        gain,
+        muted: z.boolean(),
+      }),
+    )
+    .max(8)
+    .optional(),
+})
+export const musicApply = z.object({
+  ...project,
+  mode: z.enum(['text', 'frames', 'reference']).default('text'),
+  image: id.optional().describe('首帧或多参考的起始图片，之后可逐镜编辑'),
+})

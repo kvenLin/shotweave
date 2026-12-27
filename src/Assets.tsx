@@ -25,6 +25,7 @@ import { asset, type Project, type Asset, type Character } from '../studio/types
 import { assetFilter, linked, bindingOf } from '../studio/prep'
 import { useStudio, media, Empty, UploadButton, Badge, ReviewBar, pad, status, Field } from './ui'
 import { Overlay } from './Overlay'
+import { FrameReview } from './FrameReview'
 import { Find } from './Board'
 import { names, RequestPicture, ImageLink } from './ImageDesk'
 import type { Casting } from '../studio/casting'
@@ -119,6 +120,7 @@ function Catalog({
     [limit, more] = useState(36)
   const byShot = useMemo(() => new Map(p.shots.map((v) => [v.id, new Set(linked(p, v))])), [p])
   const selected = asset(p, preview)
+  const reviewPlayer = useRef<HTMLVideoElement>(null)
   const fixed = choice?.kind && choice.kind !== 'extra' ? choice.kind : ''
   const list = assetFilter(p, p.assets, {
     query: q,
@@ -133,6 +135,8 @@ function Catalog({
       return (
         !p.cast?.some((c) => c.audio === a.id || c.portrait === a.id) &&
         p.music !== a.id &&
+        !p.mv?.tracks.some((t) => t.asset === a.id) &&
+        p.mv?.previous.music !== a.id &&
         ![...byShot.values()].some((ids) => ids.has(a.id))
       )
     if (scope === 'generated') return !!a.recipe
@@ -257,7 +261,7 @@ function Catalog({
             ) : selected.kind === 'audio' ? (
               <audio controls src={media(p, selected.id)} />
             ) : (
-              <video controls src={media(p, selected.id)} />
+              <video controls ref={reviewPlayer} src={media(p, selected.id)} />
             )}
           </div>
           <small>
@@ -267,6 +271,7 @@ function Catalog({
               .filter(Boolean)
               .join('、') || '暂无'}
           </small>
+          <FrameReview key={selected.id} p={p} source={selected} player={reviewPlayer} />
           {selected.recipe && (
             <details>
               <summary>生成原文</summary>

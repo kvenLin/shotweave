@@ -1,6 +1,6 @@
 ---
 name: shotweave-director
-description: 用镜织 MCP 为电影、剧情短片编剧和设计分镜，安排试拍、真人调度、H3 原声对白、情绪表演、剪辑与成片复核。处理画面油腻、动作僵硬、台词念法、听者反应、跳帧、道具穿帮和原声异常。单纯安装或导出无需使用。
+description: 用镜织 MCP 为电影、剧情短片编剧和设计分镜，安排试拍、真人调度、H3 原声对白、情绪表演、原创 MV 节拍与时间轴、剪辑与成片复核。无需动作引导即可逐帧审片，分析动作流畅度、受力和口型。处理画面油腻、动作僵硬、台词念法、听者反应、跳帧、道具穿帮和原声异常。单纯安装或导出无需使用。
 ---
 
 # 镜织短片导演
@@ -12,6 +12,12 @@ description: 用镜织 MCP 为电影、剧情短片编剧和设计分镜，安�
 - 编剧时先确定人物今天必须做的选择、观众何时看懂，以及结尾哪个动作改变开头的意思。分镜注明每镜新增的信息和进出镜的道具状态。
 - 获准拍摄后，按风险选人物近景、运动镜、空间远景试拍，可复用正片候选。先试最难的一镜，按构图、身份、音色和动作需要逐镜选择参考方式。先看连起来是否可信，再铺开。
 - 粗剪时先静音核对因果和接戏，再带声看情绪与节奏。穿帮先找可用区间。交付前在实际导出文件里复查切点、专名、声音和署名。
+
+## 原创 MV 的拍摄与复核
+
+先试听主音乐，标出进入、换段、停顿和最后一个落点。读 `inspect_music` 的歌词时间、段落、节拍、已占用帧数和待追加镜头。把每段的主体、空间和动作写进 visual 或 sections 的 english。为副歌保留一个能看出变化的动作。用 `edit_shot` 丰富分镜，避免把歌词直接填成对白。无时间戳的歌词与估算 BPM 需要听感核对。
+
+普通文生或首帧用 FL2VA，需要多参考时选 Ref2VA。检查 `inspect_prompt` 的 video.music.start、end 与 guide，单位为 24 fps 帧，右端不含。主音乐切片只提供音频输入，不保证演唱口型同步。涉及对白、音色、双采、续拍、潜变量或重绘时关闭引导。前后两镜先看取用边界，再听剪辑台上的连续主音乐和分轨，核对有无重播、漏拍、相位叠加。分镜备注、看片建议和人工审核分别保留。
 
 ## 接手旧片和自动复看
 
@@ -62,6 +68,12 @@ description: 用镜织 MCP 为电影、剧情短片编剧和设计分镜，安�
 **示例**　把以下动作写进单人镜头的 `english`，按实际场景调整。对白另填 `dialogue`。
 
 > She is folding a napkin when a key turns off screen left. Her eyes move to the door first. Her chin follows as her fingertips release the fold. The loose corner settles. Stay beside her at eye level, keeping the nearer eye in focus. Soft window light stays constant throughout.
+
+## 无需动作引导的逐帧审片
+
+普通候选、单图直出和参考视频均可独立评片。已在项目中时用 inspect_video 传 project 和 take 或 asset。先看 screen 的上下文和原声，8 或 12 fps 找动作区间，随后省略 fps 读原生帧。用 start/end 秒或 startFrame/endFrame 帧号，右端不含。按 next 传 offset 翻页，移除首次定位参数 at。逐帧委托读完整个指定范围，未覆盖的部分如实说明。
+
+检查蓄力、接触或闪避、受力反应、重心转移和收势。分别记下 frames 与 times，时间差用实际时间戳计算。对照不同帧率的视频时按动作事件对齐。动作引导只在已授权的引导拍摄中使用。仅供分析的素材不得绑定到生成请求。详见[逐帧审片](references/performance-review.md)。
 
 ## 有原片的动作戏
 

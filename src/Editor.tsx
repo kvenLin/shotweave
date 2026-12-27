@@ -3,6 +3,7 @@ import { reviewLabels } from '../studio/acting'
 import { MotionStatus } from './Motion'
 import {
   useState,
+  useMemo,
   useRef,
   useEffect,
   useLayoutEffect,
@@ -35,11 +36,14 @@ import {
   Check,
   AudioLines,
 } from 'lucide-react'
-import { asset, tc, frame, duration, type Shot } from '../studio/types'
+import { asset, tc, frame, duration, type Asset, type Shot } from '../studio/types'
 import { samplingLabel } from '../studio/video'
-import { useStudio, media, pad, num, ReviewBar, UploadButton, Add, Badge, Empty } from './ui'
+import { sourceLevel, sequenceFrames, cutFrames, lyricLines } from '../studio/music'
+import { useLayers } from './MusicLayers'
+import { api, useStudio, media, pad, num, ReviewBar, UploadButton, Add, Badge, Empty } from './ui'
 import { Generator } from './Generator'
 import { Compare } from './Compare'
+import { FrameReview } from './FrameReview'
 import { ManageTakes, takeLabel, useTakeRemoval, versionNote } from './TakeManager'
 import { usePreviewAudio } from './usePreviewAudio'
 import type { transition } from '../studio/transition'
@@ -324,24 +328,27 @@ function Inspector({
                     跳至末帧
                   </button>
                 </div>
-                <div className="row" key={s.volume}>
+                <div className="row" key={s.volume + ':' + sourceLevel(p, s)}>
                   <Volume2 />
-                  <span>原声</span>
+                  <span>{sourceLevel(p, s) ? '原声' : '原声已静音'}</span>
                   <input
                     type="range"
                     className="grow"
                     min={0}
                     max={100}
-                    defaultValue={s.volume * 100}
+                    disabled={!sourceLevel(p, s)}
+                    defaultValue={sourceLevel(p, s) ? s.volume * 100 : 0}
                     onInput={(e) => {
-                      if (video.current) video.current.volume = +e.currentTarget.value / 100
+                      if (video.current)
+                        video.current.volume = (sourceLevel(p, s) * +e.currentTarget.value) / 100
                       e.currentTarget.nextElementSibling!.textContent = e.currentTarget.value + '%'
                     }}
                     onPointerUp={(e) => cut({ volume: +e.currentTarget.value / 100 })}
                     onKeyUp={(e) => cut({ volume: +e.currentTarget.value / 100 })}
                   />
-                  <small>{Math.round(s.volume * 100)}%</small>
+                  <small>{sourceLevel(p, s) ? Math.round(s.volume * 100) : 0}%</small>
                 </div>
+                <FrameReview key={a.id} p={p} source={a} player={video} />
                 <TransitionReview key={p.id + s.id + p.rev} pause={() => video.current?.pause()} />
               </>
             )}
@@ -379,27 +386,36 @@ function Inspector({
     </aside>
   )
 }
-function Wave({ file }: { file: string }) {
+export function Wave({ file, audio, horizon }: { file: string; audio?: Asset; horizon?: number }) {
+  const { p } = useStudio()
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     if (!file) return
     let live = true
-    fetch(file)
-      .then((r) => r.arrayBuffer())
-      .then((b) => new OfflineAudioContext(1, 1, 24000).decodeAudioData(b))
-      .then((data) => {
+    const source: Promise<Float32Array> = audio
+      ? api('music_wave', { project: p.id, asset: audio.id }).then((values: number[]) =>
+          Float32Array.from(values, (x) => x / 255),
+        )
+      : fetch(file)
+          .then((r) => r.arrayBuffer())
+          .then((b) => new OfflineAudioContext(1, 1, 24000).decodeAudioData(b))
+          .then((data) => data.getChannelData(0))
+    source
+      .then((arr) => {
         if (!live) return
         const target = canvas.current!,
           g = target.getContext('2d')!,
-          arr = data.getChannelData(0),
           w = target.width
+        const visible = audio && horizon ? (arr.length * horizon) / audio.duration : arr.length
         g.clearRect(0, 0, w, target.height)
         g.fillStyle = '#6bc6b4'
         for (let x = 0; x < w; x += 3) {
           let peak = 0
-          for (let k = Math.floor((x / w) * arr.length); k < ((x + 3) / w) * arr.length; k += 12)
+          const first = Math.floor((x / w) * visible)
+          if (first >= arr.length) break
+          for (let k = first; k < Math.min(arr.length, ((x + 3) / w) * visible); k += audio ? 1 : 12)
             peak = Math.max(peak, Math.abs(arr[k] || 0))
-          const h = Math.max(1, Math.min(27, peak * 75))
+          const h = Math.max(1, Math.min(27, peak * (audio ? 40 : 75)))
           g.fillRect(x, 15 - h / 2, 2, h)
         }
       })
@@ -407,7 +423,7 @@ function Wave({ file }: { file: string }) {
     return () => {
       live = false
     }
-  }, [file])
+  }, [file, p.id, audio?.id, audio?.duration, horizon])
   return <canvas ref={canvas} height={30} width={2048} />
 }
 // Even an identical seek can flush the decoder. Keep the prepared first frame on promotion.
@@ -421,7 +437,8 @@ function cue(v: HTMLVideoElement, at: number) {
 }
 
 export function Editor() {
-  const { p, s, show, select, act, notify, panel } = useStudio()
+  const { p, s, show, select, act, notify, panel, go } = useStudio()
+  const openMusic = () => (p.mv ? go('音乐 MV') : show('配乐'))
   const [zoom, setZoom] = useState(1),
     [time, setTime] = useState(0),
     [muted, mute] = useState(false),
@@ -433,14 +450,23 @@ export function Editor() {
     stage = useRef<HTMLDivElement>(null)
   const focus = useRef<HTMLButtonElement>(null)
   const routeAudio = usePreviewAudio()
+  const layers = useLayers(p, p.mv?.tracks ?? [], muted)
   const pending = useRef<{ id: string; take: string; at: number; resume: boolean } | null>(null)
   const index = p.shots.indexOf(s)
   const upcoming = p.shots[index + 1]
-  const total = p.shots.reduce((n, v) => n + duration(v), 0)
-  const start = p.shots.slice(0, index).reduce((n, v) => n + duration(v), 0)
+  const lengthOf = (item: Shot) => (p.mv ? cutFrames(item) / 24 : duration(item))
+  const total = p.mv ? sequenceFrames(p.shots) / 24 : p.shots.reduce((n, v) => n + duration(v), 0)
+  const start = p.mv
+    ? sequenceFrames(p.shots.slice(0, index)) / 24
+    : p.shots.slice(0, index).reduce((n, v) => n + duration(v), 0)
   const clock = start + Math.max(0, Math.min(time - s.trimIn, duration(s)))
   const a = asset(p, s.take)
   const song = asset(p, p.music)
+  const lyrics = useMemo(
+    () => (p.mv?.lyrics && song ? lyricLines(p.mv.lyrics, song.duration) : []),
+    [p.mv?.lyrics, song?.duration],
+  )
+  const line = lyrics.findLast((l) => l.at <= clock)
   const shots = p.shots.filter(
     (x) => filter === '全部' || (filter === '已通过' ? x.review === 'approved' : x.review !== 'approved'),
   )
@@ -456,17 +482,27 @@ export function Editor() {
     const el = music.current,
       v = video.current
     if (!el || !el.duration || !v || v.seeking || v.readyState < 3) return
-    const wanted = (start + Math.max(0, v.currentTime - s.trimIn)) % el.duration
+    const at = start + Math.max(0, v.currentTime - s.trimIn)
+    layers.sync(at, !v.paused)
+    if (p.mv && at >= el.duration) {
+      el.pause()
+      return
+    }
+    const wanted = p.mv ? at : at % el.duration
     const delta = Math.abs(el.currentTime - wanted)
-    if (Math.min(delta, el.duration - delta) > 0.16) el.currentTime = wanted
+    if (p.mv ? delta > 0.08 : Math.min(delta, el.duration - delta) > 0.16) el.currentTime = wanted
     if (!v.paused && el.paused) el.play().catch(() => {})
+  }
+  function pauseMusic() {
+    music.current?.pause()
+    layers.pause()
   }
   function stop() {
     play(false)
-    music.current?.pause()
+    pauseMusic()
   }
   function resume(v: HTMLVideoElement) {
-    routeAudio(v, standby.current, music.current)
+    routeAudio(v, standby.current, music.current, ...layers.all())
     v.play().catch((error) => {
       if (video.current !== v || error.name === 'AbortError') return
       stop()
@@ -508,11 +544,11 @@ export function Editor() {
   function setAt(n: number) {
     let offset = 0
     for (const [i, item] of p.shots.entries()) {
-      if (offset + duration(item) > n || i === p.shots.length - 1) {
+      if (offset + lengthOf(item) > n || i === p.shots.length - 1) {
         jump(i, running, item.trimIn + n - offset)
         return
       }
-      offset += duration(item)
+      offset += lengthOf(item)
     }
   }
   function drop(e: DragEvent, to: Shot) {
@@ -531,10 +567,10 @@ export function Editor() {
   })
   useLayoutEffect(() => {
     const v = video.current
-    if (v) v.volume = Math.min(1, s.volume)
+    if (v) v.volume = Math.min(1, s.volume * sourceLevel(p, s))
     if (music.current) music.current.volume = Math.min(p.musicGain, 1)
-    if (v && !v.paused) routeAudio(v, standby.current, music.current)
-  }, [s.id, s.take, s.volume, p.musicGain, p.music])
+    if (v && !v.paused) routeAudio(v, standby.current, music.current, ...layers.all())
+  }, [s.id, s.take, s.volume, p.musicGain, p.music, p.mv])
   useLayoutEffect(() => {
     const v = standby.current
     if (!v) return
@@ -551,7 +587,7 @@ export function Editor() {
     if (!v) return stop()
     const cleanup = cue(v, at)
     if (move?.resume && !panel) {
-      if (v.readyState < 3 || v.seeking) music.current?.pause()
+      if (v.readyState < 3 || v.seeking) pauseMusic()
       resume(v)
     } else stop()
     return () => {
@@ -565,7 +601,7 @@ export function Editor() {
   useEffect(() => {
     if (panel) {
       video.current?.pause()
-      music.current?.pause()
+      pauseMusic()
     }
   }, [panel])
   useEffect(() => {
@@ -610,6 +646,8 @@ export function Editor() {
     running,
     panel,
     p.music,
+    p.mv,
+    muted,
     index,
     upcoming?.id,
     upcoming?.take,
@@ -621,7 +659,7 @@ export function Editor() {
     onClick: toggle,
     onPlay: () => play(true),
     onPlaying: songSync,
-    onWaiting: () => music.current?.pause(),
+    onWaiting: pauseMusic,
     onPause: ({ currentTarget: v }) => {
       if (!pending.current && v.paused && !v.ended) stop()
     },
@@ -739,7 +777,8 @@ export function Editor() {
               <UploadButton shot={s.id} />
             </Empty>
           )}
-          {song && <audio ref={music} loop muted={muted} src={media(p, song.id)} />}
+          {song && <audio ref={music} loop={!p.mv} muted={muted} src={media(p, song.id)} />}
+          {layers.nodes}
         </div>
         <div className="transport">
           <div className="tc">
@@ -802,9 +841,9 @@ export function Editor() {
             <h2>时间线</h2>
             <small>{p.shots.length} 镜</small>
             <span className="divider" />
-            <button className="link" onClick={() => show('配乐')}>
+            <button className="link" onClick={openMusic}>
               <Music2 />
-              {song ? '调整配乐' : '添加配乐'}
+              {p.mv ? 'MV 音轨与分镜' : song ? '调整配乐' : '添加配乐'}
             </button>
           </div>
           <div className="row">
@@ -865,12 +904,12 @@ export function Editor() {
                     {...drag(item)}
                     className={item === s ? 'selected' : ''}
                     style={{
-                      width: (duration(item) / total) * 100 + '%',
+                      width: (lengthOf(item) / total) * 100 + '%',
                       backgroundImage: item.take ? 'url(' + media(p, item.take, true) + ')' : '',
                     }}
                     onClick={(e) => {
                       const r = e.currentTarget.getBoundingClientRect()
-                      jump(i, running, item.trimIn + (duration(item) * (e.clientX - r.left)) / r.width)
+                      jump(i, running, item.trimIn + (lengthOf(item) * (e.clientX - r.left)) / r.width)
                       e.currentTarget.blur()
                     }}
                   >
@@ -878,13 +917,18 @@ export function Editor() {
                   </button>
                 ))}
               </div>
-              <button className={'bgm ' + (song ? 'has' : '')} onClick={() => show('配乐')}>
+              <button className={'bgm ' + (song ? 'has' : '')} onClick={openMusic}>
                 {song ? (
                   <>
-                    <Wave file={media(p, song.id)} />
+                    <Wave
+                      file={media(p, song.id)}
+                      audio={p.mv ? song : undefined}
+                      horizon={p.mv ? total : undefined}
+                    />
                     <span>
                       <Music2 />
-                      {song.name}　{Math.round(p.musicGain * 100)}%
+                      {line?.text || song.name}　{Math.round(p.musicGain * 100)}%{' '}
+                      {p.mv && ' · ' + p.mv.bpm + ' BPM · ' + (p.mv.tracks.length + 1) + ' 轨'}
                     </span>
                   </>
                 ) : (

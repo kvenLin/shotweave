@@ -12,6 +12,9 @@ function samples(wav: Buffer) {
 }
 
 const rate = 24000
+export function previewSeconds(data: string) {
+  return Math.floor(samples(Buffer.from(data, 'base64')).length / 2) / rate
+}
 const frame = 960
 const db = (energy: number) => +Math.max(-96, 10 * Math.log10(energy)).toFixed(1)
 

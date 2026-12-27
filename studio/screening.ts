@@ -192,7 +192,7 @@ export async function screen(p: Project, s: Shot, take: string, start = 0, libra
       review: s.takeReviews?.[take],
       draft: retakeDraft(p, s, take),
       instructions:
-        '原片抽帧依 times 排列。先听原声，再看脸与动作。用 inspect_frame 补查缺口，按 next 查余段。用 record_take_review 记录证据和唯一调整。不代审。',
+        '原片抽帧依 times 排列。先听原声，再看脸与动作。按 next 查余段。动作、口型或卡顿用 inspect_video 传 take 和起止秒数，省略 fps 连看原生帧，无需引导。单帧用 inspect_frame。用 record_take_review 记录证据和唯一调整。不代审。',
     },
     images,
     audio,

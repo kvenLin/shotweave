@@ -1,14 +1,14 @@
 {
   "name": "shotweave",
-  "version": "0.29.0",
-  "description": "在本地视频工作台编写剧本、生成分镜、导演 MiniMax H3 对白、逐条评片、导出和导入成片，准备各平台封面。投稿由本人发起。",
+  "version": "0.31.0",
+  "description": "在本地视频工作台编写剧本、创作本地 ACE 音乐与 MV、生成分镜、导演 MiniMax H3 对白、逐条评片、导出和导入成片，准备各平台封面。投稿由本人发起。",
   "author": { "name": "kvenLin", "url": "https://github.com/kvenLin" },
   "homepage": "https://github.com/kvenLin/shotweave",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "镜织 · ShotWeave",
-    "shortDescription": "用本机 MiniMax H3 拍摄、审片和剪辑短片",
+    "shortDescription": "用本机 MiniMax H3 拍摄、逐帧审片和剪辑短片",
     "longDescription": "与 Codex 协作写剧本、画分镜、准备定妆和音色。人物表演优先用多参考和原生大画幅，由镜织管理独立 Tela 引擎，复用本地模型和 NVIDIA 显卡。可搜索管理项目，按项目查看任务与操作记录，在时间线上逐条对比、退回修改。通过人工审核并明确发起导出后才合成。适用于 Windows 和 Node.js 22.19 或更高版本。",
     "developerName": "kvenLin",
     "category": "Productivity",

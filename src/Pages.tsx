@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import { FrameReview } from './FrameReview'
 import { Plus, WandSparkles, Check, ArrowRight, NotebookPen, PenTool } from 'lucide-react'
 import { useStudio, Modal, Field, Badge, ReviewBar, UploadButton, media } from './ui'
 import { asset, ratios, type Asset } from '../studio/types'
@@ -36,8 +37,9 @@ export function Welcome() {
   )
 }
 export function Create() {
-  const { act, go, show, state } = useStudio()
+  const { act, go, show, state, page } = useStudio()
   const [privateCast, isolate] = useState(false)
+  const [musicProject, blank] = useState(page === '音乐 MV')
   const [title, name] = useState(''),
     [ratio, frame] = useState('9:16'),
     [idea, describe] = useState('')
@@ -62,7 +64,11 @@ export function Create() {
           ))}
         </div>
       </Field>
-      <Field name="故事创意" hint="先保存创意，交给 Codex 完善。也可每行写一个镜头，本地自动拆分。">
+      <label className="switch">
+        <input type="checkbox" checked={musicProject} onChange={(e) => blank(e.target.checked)} />
+        空白 MV 项目 · 先选音乐，再按节拍拆镜
+      </label>
+      <Field name="故事创意" hint="非 MV 项目可每行写一个镜头，本地自动拆分。">
         <textarea
           rows={6}
           value={idea}
@@ -82,8 +88,16 @@ export function Create() {
           className="primary"
           disabled={!title.trim()}
           onClick={async () => {
-            if (await act('create_project', { title, ratio, idea, privateCast })) {
-              go('剧本')
+            if (
+              await act('create_project', {
+                title,
+                ratio,
+                idea,
+                privateCast,
+                ...(musicProject ? { shots: [] } : {}),
+              })
+            ) {
+              go(musicProject ? '音乐 MV' : '剧本')
               show('')
             }
           }}
@@ -248,12 +262,13 @@ export function Script() {
 }
 export function AssetInfo({ a }: { a: Asset }) {
   const { p, s, show, go } = useStudio()
+  const reviewPlayer = useRef<HTMLVideoElement>(null)
   const src = media(p, a.id)
   return (
     <Modal title="素材详情" wide>
       <div className="assetView">
         {a.kind === 'video' ? (
-          <video src={src} controls />
+          <video ref={reviewPlayer} src={src} controls />
         ) : a.kind === 'audio' ? (
           <audio src={src} controls />
         ) : (
@@ -263,6 +278,7 @@ export function AssetInfo({ a }: { a: Asset }) {
       <div className="row">
         <strong className="ell">{a.name}</strong>
         <Badge value={a.review} />
+        <FrameReview key={a.id} p={p} source={a} player={reviewPlayer} />
       </div>
       {s && (
         <button

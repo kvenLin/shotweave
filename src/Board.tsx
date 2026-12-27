@@ -23,7 +23,8 @@ import { ActingEditor } from './ActingEditor'
 import { assess } from '../studio/assessment'
 import { assessmentPlan, filmAssessment, pendingAssessment } from '../studio/assessment-requests'
 import { bindingOf } from '../studio/prep'
-import { asset, type Shot, type RequestNote } from '../studio/types'
+import { asset, duration, tc, type Shot, type RequestNote } from '../studio/types'
+import { musicSpan, sequenceFrames } from '../studio/music'
 import { useStudio, media, pad, Empty, Field, Modal, Add } from './ui'
 import { CopyText } from './Generator'
 import { ImageLink } from './ImageDesk'
@@ -134,7 +135,13 @@ export function Board() {
             <h1>
               分镜表{' '}
               <em>
-                {p.shots.length} 镜 · {Number(p.shots.reduce((a, x) => a + x.seconds, 0).toFixed(2))} 秒
+                {p.shots.length} 镜 ·{' '}
+                {Number(
+                  (p.mv ? sequenceFrames(p.shots) / 24 : p.shots.reduce((a, x) => a + x.seconds, 0)).toFixed(
+                    2,
+                  ),
+                )}{' '}
+                秒
               </em>
             </h1>
           </div>
@@ -234,7 +241,7 @@ export function Board() {
                   <span className="grow">
                     <strong>{s.title}</strong>
                     <small>
-                      {Number(s.seconds.toFixed(2))} s　
+                      {Number((p.mv ? duration(s) : s.seconds).toFixed(2))} s　
                       {{ frames: '首尾帧', reference: '多参考', text: '文生' }[s.mode]}
                     </small>
                   </span>
@@ -312,6 +319,7 @@ export function Board() {
 }
 export function EditShot() {
   const { p, s, act, show } = useStudio()
+  const span = musicSpan(p, s)
   const [v, set] = useState({
     title: s.title,
     seconds: s.seconds,
@@ -351,8 +359,14 @@ export function EditShot() {
           value={v.seconds}
           onChange={(e) => set({ ...v, seconds: +e.target.value })}
         />
-        秒
+        {span ? '生成秒数' : '秒'}
       </div>
+      {span && (
+        <small>
+          MV 剪辑位置　{tc(span.start / 24)} – {tc(span.end / 24)}　·　{span.end - span.start}{' '}
+          帧。生成时长可保留余量，实际入出点在剪辑台调整。
+        </small>
+      )}
       {(['description', 'dialogue', 'english', 'notes'] as const).map((key, i) => (
         <Field
           key={key}
@@ -588,7 +602,9 @@ export function ShotHeader() {
       <div className="row">
         <span className="mono">{pad(p.shots.indexOf(s) + 1)}</span>
         <h2 className="ell">{s.title}</h2>
-        <small>{Number(s.seconds.toFixed(2))}s</small>
+        <small>
+          {Number((p.mv ? duration(s) : s.seconds).toFixed(2))}s{p.mv ? ' · 剪辑' : ''}
+        </small>
       </div>
       <div className="row">
         <button className="link" onClick={() => show('编辑分镜')}>

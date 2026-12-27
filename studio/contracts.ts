@@ -1,5 +1,6 @@
 import { topics, facialActions, scales, moves, skinStates, reviewLabels } from './acting'
 import { qualities } from './video'
+import { musicRequest, musicEdit, musicApply } from './music-schemas'
 import { phases } from './action-timing'
 import { z } from 'zod'
 import { channels, coverSizes, coverSlots, biliRatios, type CoverRatio } from './publication'
@@ -369,12 +370,13 @@ const inboxName = z.string().trim().min(1).max(160)
 export const tools = {
   open_studio: tool(
     'read',
-    '启动镜织并返回地址。项目管理用 page=projects，按项目或全部查看任务与操作记录用 page=queue，独立引擎、安装或升级用 page=environment。',
+    '启动镜织并返回地址。原创音乐与 MV 用 page=music，项目管理用 page=projects，按项目或全部查看任务与操作记录用 page=queue，独立引擎、安装或升级用 page=environment。',
     z.object({
       show: z.boolean().default(true),
       page: z
         .enum([
           'script',
+          'music',
           'board',
           'prepare',
           'generate',
@@ -409,7 +411,7 @@ export const tools = {
   ),
   list_projects: tool(
     'read',
-    '列出已授权项目和当前项目 casting。每个项目的 rights 分别用 generate_image 和 generate_video 表示图片生成和视频生成权限。',
+    '列出已授权项目和当前项目 casting。每个项目的 rights 使用 generate_image、generate_video 和 generate_music 区分图片、视频和本地音乐生成权限。',
     z.object({}),
   ),
   list_films: tool(
@@ -645,6 +647,34 @@ export const tools = {
     'CPU 检测同一人物在动作引导与候选中的关节，预览姿态校正和移动遮罩。上排引导、中排原候选、下排为拟送 H3 的底片和遮罩。低置信度时请缩短范围或补定位。不会生成视频。',
     z.object({ ...sid, pose, quality: set(qualities).default('standard'), center: frame.optional() }),
   ),
+  inspect_video: tool(
+    'read',
+    '逐帧审片，独立读取项目视频，不需动作引导。take 或 asset 二选一。默认按原生帧顺序，省略 fps 可逐帧精审，8 或 12 fps 快看。秒或帧区间二选一，含起点、不含终点。图片依 frames 和 times 排列。续页传 offset=next 并移除 at，保留其余参数。',
+    z.object({
+      ...ver,
+      take: key.optional().describe('项目内视频候选 ID，可配合 shot 校验归属'),
+      asset: key.optional().describe('项目视频素材 ID，无需已选片或绑定镜头'),
+      shot: key.optional(),
+      start: z.number().nonnegative().optional().describe('原片起点，单位秒'),
+      end: z.number().positive().optional().describe('原片终点，单位秒，不包含该时间点'),
+      startFrame: z.number().int().nonnegative().optional().describe('原生帧号，从 0 开始'),
+      endFrame: z.number().int().positive().optional().describe('结束原生帧号，不含该帧'),
+      fps: z.number().min(0.1).max(60).optional().describe('抽样帧率，不补帧。省略保留全部原生帧'),
+      at: z
+        .number()
+        .nonnegative()
+        .optional()
+        .describe('首次定位到指定秒数附近的一页，与非零 offset 互斥，续页时移除此项'),
+      format: z.enum(['jpeg', 'png']).default('jpeg').describe('PNG 避免预览缩放后的有损压缩，单页可能更少'),
+      shortSide: z.number().int().min(96).max(720).default(320).describe('预览短边上限，长边最多 1280 像素'),
+      includeAudio: z
+        .boolean()
+        .default(true)
+        .describe('首页或按 at 定位时附原声，最多 10 秒，后续用 inspect_voice 续听'),
+      pageSize: z.number().int().min(1).max(12).default(12),
+      offset: z.number().int().nonnegative().default(0).describe('所选区间内的采样偏移，续页传上次的 next'),
+    }),
+  ),
   inspect_frame: tool(
     'read',
     '查看项目内图片或视频指定秒的预览帧，核对眼神、手势和口型，不改变审核结果。',
@@ -660,6 +690,26 @@ export const tools = {
       seconds: z.number().min(0.25).max(10).default(6),
       levels: z.boolean().optional().describe('附加电平和低声区间，辅助查停顿。时间为原片秒数，需试听确认。'),
     }),
+  ),
+  inspect_music: tool(
+    'read',
+    '读取本机 ACE 状态与当前 MV 时间轴、歌词标记和待追加分镜。不会启动模型。传 asset 可用 CPU 估算节拍。',
+    z.object({ ...pid, asset: key.optional() }),
+  ),
+  generate_music: tool(
+    'generate_music',
+    '用本机 ACE Music Flash 排队创作一首原创音乐。歌词留空为器乐。list_jobs 跟踪，成功后用 inspect_voice 试听。仅追加候选，不代替用户审核。',
+    musicRequest,
+  ),
+  edit_music: tool(
+    'write',
+    '设置 MV 主音乐、附加轨、歌词、BPM、第一拍 offset 秒、每镜 beats 拍和结构。先 get_project，数组整体替换，保留省略项。不能代审。',
+    musicEdit,
+  ),
+  create_mv_shots: tool(
+    'write',
+    '先 inspect_music 预览，再按同一 revision 从现有画面末尾追加 MV 分镜。主音乐需人工通过。后续按 edit_shot、inspect_prompt、generate_shot 拍摄。',
+    musicApply,
   ),
   create_project: tool(
     'write',
@@ -910,6 +960,7 @@ export const configSchema = z
     cache: z.string().min(2),
     exports: z.string().min(2),
     tela: z.string(),
+    ace: z.string().trim().max(500),
     ffmpeg: z.string().min(1),
     python: z.string(),
     port: z.number().int().min(1024).max(65535),
@@ -1084,6 +1135,8 @@ export const uiOnly = {
     z.strictObject({ ...pid, revision: z.number().int(), batch: z.string().min(1).max(80) }),
     z.strictObject({ ...pid, revision: z.number().int(), shot: key, request: key }),
   ]),
+  music_wave: z.strictObject({ ...pid, asset: key }),
+  leave_mv: z.strictObject({ ...pid, revision: z.number().int() }),
   switch_project: z.object({ ...pid, fromCover: z.boolean().optional() }),
   project_history: z.strictObject({ project: key.optional() }),
   rename_project: z.strictObject({ ...projectSelection, title }),

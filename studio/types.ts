@@ -1,4 +1,11 @@
-export const projectScopes = ['read', 'write', 'generate_image', 'generate_video', 'export'] as const
+export const projectScopes = [
+  'read',
+  'write',
+  'generate_image',
+  'generate_video',
+  'generate_music',
+  'export',
+] as const
 export type ProjectScope = (typeof projectScopes)[number]
 export type Scope = ProjectScope | 'install'
 export const scopeLabels: Record<Scope, string> = {
@@ -6,6 +13,7 @@ export const scopeLabels: Record<Scope, string> = {
   write: '编辑',
   generate_image: '图片生成',
   generate_video: '视频生成',
+  generate_music: '本地音乐生成',
   export: '明确要求后导出',
   install: '安装',
 }
@@ -27,9 +35,10 @@ export function hasRight(rights: readonly ProjectScope[] | undefined, scope: Sco
 
 export type Review = 'pending' | 'approved' | 'changes'
 export type Media = 'image' | 'audio' | 'video'
-export type Action = 'image' | 'video' | 'enhance' | 'repair' | 'export' | 'install'
+export type Action = 'image' | 'music' | 'video' | 'enhance' | 'repair' | 'export' | 'install'
 export const jobScope = {
   image: 'generate_image',
+  music: 'generate_music',
   video: 'generate_video',
   enhance: 'generate_video',
   repair: 'generate_video',
@@ -89,6 +98,7 @@ export type RequestNote = {
   closed?: boolean
 }
 export type Asset = {
+  ace?: import('./music').MusicSource
   screening?: import('./screening').Screening
   retake?: RetakeRecord
   enhancement?: import('./video').EnhancementInfo
@@ -140,6 +150,7 @@ export type Asset = {
   seed?: number
 }
 export type Shot = {
+  mv?: import('./music').MusicCue
   acting?: import('./contracts').Acting | null
   tuning?: import('./contracts').Tuning
   motion?: import('./motion').Motion
@@ -224,6 +235,7 @@ export type Project = {
   scriptNote: string
   music: string
   musicGain: number
+  mv?: import('./music').MusicTimeline
   rights: ProjectScope[]
   exports: Film[]
 }
@@ -252,6 +264,7 @@ export type Job = {
   batch?: { id: string; index: number; count: number }
   enhancement?: import('./video').EnhancementInfo
   gpu?: { used: number; total: number; load: number }
+  music?: { session?: string; bpm?: number; peakMiB?: number; seconds?: number; released?: boolean }
   download?: { bytes: number; total: number; rate: number }
   elapsedSeconds?: number
   etaSeconds?: number
@@ -267,6 +280,7 @@ export type Config = {
   cache: string
   exports: string
   tela: string
+  ace?: string
   ffmpeg: string
   python: string
   port: number
@@ -316,7 +330,7 @@ export function takeNumber(s: Shot, id: string) {
   return s.takeNumbers?.[id] ?? s.takes.length - s.takes.indexOf(id)
 }
 export function duration(s: Shot) {
-  return s.take ? Math.max(0, s.trimOut - s.trimIn) : s.seconds
+  return s.take ? Math.max(0, s.trimOut - s.trimIn) : s.mv ? (s.mv.end - s.mv.start) / 24 : s.seconds
 }
 export function tc(v: number) {
   const f = Math.max(0, Math.floor(v * 24 + 0.0001))
@@ -360,6 +374,19 @@ export function blocks(p: Project) {
       b.push('镜头 ' + (i + 1) + ' 缺少有效视频')
     else if (s.review !== 'approved' || a.review !== 'approved') b.push('镜头 ' + (i + 1) + ' 需人工确认选片')
   })
-  if (p.music && asset(p, p.music)?.review !== 'approved') b.push('配乐待确认')
+  const master = asset(p, p.music)
+  if (p.mv) {
+    if (!master || master.kind !== 'audio' || master.archived || master.review !== 'approved')
+      b.push('MV 主音乐待确认')
+    else if (
+      p.shots.reduce((n, s) => n + Math.round(duration(s) * 24), 0) > Math.ceil(master.duration * 24 - 1e-6)
+    )
+      b.push('画面长于主音乐，请缩短剪辑或更换主音乐')
+    for (const t of p.mv.tracks) {
+      const a = asset(p, t.asset)
+      if (!t.muted && t.gain > 0 && (!a || a.kind !== 'audio' || a.archived || a.review !== 'approved'))
+        b.push('附加音轨待确认 · ' + (a?.name || '素材缺失'))
+    }
+  } else if (p.music && master?.review !== 'approved') b.push('配乐待确认')
   return b
 }

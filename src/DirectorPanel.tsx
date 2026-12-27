@@ -5,6 +5,7 @@ import { allowance, coaching, issueNames, lessonFor, retakeDraft, takeDialogue }
 import type { Lesson } from '../studio/contracts'
 import type { screen } from '../studio/screening'
 import { Field, Modal, media, useStudio } from './ui'
+import { FrameReview } from './FrameReview'
 import './director.css'
 
 const tabs = ['拍前检查', '自动审片', '导演记忆', '智能补拍'] as const
@@ -267,6 +268,7 @@ function Screen({
       <div className="coach-split">
         <div>
           <video ref={video} controls preload="metadata" src={media(p, a.id)} />
+          <FrameReview key={a.id} p={p} source={a} player={video} />
           {spoken && spoken.lines.length > 0 && (
             <div>
               <small>本版实发台词 · 请对照原声</small>

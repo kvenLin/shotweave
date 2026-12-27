@@ -22,6 +22,8 @@ import { captureHistory, finishTake } from './continuation'
 
 import { defaultQuality, videoModel, videoSize, splitPlan, splitBlock, type VideoInfo } from './video'
 import { inspect } from './media'
+import { musicSpan, audioAsset, songFrames } from './music'
+import { prepareMusicGuide } from './music-media'
 import { version } from './lifecycle'
 import { telaProgress } from './progress'
 import { posePlan, type Pose } from './pose'
@@ -47,6 +49,20 @@ export function videoInfo(
   const continuity = c && planContinuity(p, { ...s, steps: sampler.steps }, c, options?.latent)
   const frames = continuity?.renderFrames ?? framesFor(s)
   const framePlan = controlPlan(p, s, frames, !!c || !!pose)
+  const music = musicSpan(p, s)
+  if (music?.guide) {
+    const master = audioAsset(p, music.master)
+    guard(master.review === 'approved', '请先人工确认用于引导的主音乐')
+    guard(music.start < songFrames(master.duration), '本镜起点超出主音乐')
+    guard(
+      cfg.engine !== 'mcp' && !c && !pose && !options?.latent && !split,
+      '音乐切片引导仅支持独立引擎常规单采。使用续拍、潜变量、重绘或桥接前请关闭引导',
+    )
+    guard(
+      !s.dialogue.trim() && !s.refs.some((id) => asset(p, id)?.kind === 'audio'),
+      '对白或音色参考镜头请关闭主音乐引导，避免替换对白音轨',
+    )
+  }
   const inference = resolveInference(options, cfg, continuity, !!split, !!framePlan.control, !!pose)
   if (continuity?.mode === 'extend' && continuity.latent) {
     const source = asset(p, continuity.take)?.generation
@@ -65,6 +81,7 @@ export function videoInfo(
     )
   return {
     ...modelInfo,
+    music,
     inference,
     revision: p.rev,
     sampling: sampler,
@@ -135,6 +152,18 @@ export async function connect(timeout = 4000) {
     return JSON.parse(data)
   }
 }
+export async function waitForBridge(ctx: Run) {
+  if (cfg.engine !== 'mcp' && cfg.engine !== 'auto') return
+  const call = await connect(1800).catch(() => null)
+  if (!call) {
+    guard(cfg.engine !== 'mcp', '无法核实 Tela 桥接任务，请检查桥接状态')
+    return
+  }
+  while ((await call('task_status')).running) {
+    ctx.report(0.02, '等待 Tela 完成当前任务')
+    await wait(2000, undefined, { signal: ctx.signal })
+  }
+}
 export async function bridgeInfo() {
   try {
     const call = await connect(1800)
@@ -179,6 +208,11 @@ export function recipe(
       '重绘前请先预览并提交最新 revision 和原文',
     )
   const info = videoInfo(p, original, quality, c, opts.pose, opts.inference)
+  if (info.music?.guide)
+    guard(
+      opts.revision === p.rev && opts.expectedPrompt !== undefined,
+      '请先预览音乐入点并提交最新 revision 与 expectedPrompt',
+    )
   if (info.inference)
     guard(
       opts.revision === p.rev && opts.expectedPrompt !== undefined,
@@ -215,6 +249,7 @@ export function recipe(
   return {
     ...info,
     lockedRefs: opts.lockedRefs,
+    musicFile: info.music?.guide ? mediaPath(p, info.music.master) : undefined,
     controlFile: info.framePlan?.control && mediaPath(p, info.framePlan.control.asset),
     prompt,
     refs,
@@ -345,10 +380,13 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     references.push({ role: 'history', asset: r.take, sha256 })
     if (r.origin) await readHistory(r.origin.project, r.take, r.origin.data, sha256, work, ctx)
   }
+  if (r.musicFile && r.music)
+    references.push({ role: 'music', asset: r.music.master, sha256: await hash(r.musicFile, ctx.signal) })
   if (r.lockedRefs)
     guard(JSON.stringify(r.lockedRefs) === JSON.stringify(references), '原片参考文件内容已改变，停止补拍')
   ctx.video?.({ references })
   const local =
+    r.musicFile ||
     r.inference ||
     r.split ||
     r.framePlan?.control ||
@@ -454,7 +492,12 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
     '-o',
     r.inference?.latent ? tensorFile(work, false) : dest,
   ]
-  args.push('--audio', 'generate')
+  if (r.musicFile && r.music?.guide) {
+    const help = await probe(exe, ['--help'])
+    guard(help.includes('--audio forced|generate|none|<path>'), '当前 Tela 不支持外部音轨，请关闭音乐引导')
+    await prepareMusicGuide(r.musicFile, r.music.start, r.frames!, work, ctx)
+    args.push('--audio', 'guide.wav')
+  } else args.push('--audio', 'generate')
   if (r.split) {
     guard(valid('selflift'), '请先在环境中心安装双采权重（selflift）')
     const help = await probe(exe, ['--help'])
@@ -553,6 +596,7 @@ async function renderVideo(r: Recipe, work: string, ctx: Run) {
         r.continuity,
         references.map((v) => [v.role, v.sha256]),
         r.origin?.data?.sha256,
+        ...(r.music?.guide ? [r.music.start] : []),
       ]),
     )
     .digest('hex')

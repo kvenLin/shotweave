@@ -58,6 +58,7 @@ export function planRetake(p: Project, s: Shot, r: Retake, quality?: string, cur
     'frames',
     'steps',
     'sampling',
+    'music',
     'split',
     'framePlan',
     'engine',
@@ -67,7 +68,9 @@ export function planRetake(p: Project, s: Shot, r: Retake, quality?: string, cur
   ] as const)
     guard(JSON.stringify(old[key]) === JSON.stringify(video[key]), '基准参数已变化，请复核 ' + key)
   guard(
-    old.references && JSON.stringify(old.references.map((v) => v.asset)) === JSON.stringify(shot.refs),
+    old.references &&
+      JSON.stringify(old.references.map((v) => v.asset)) ===
+        JSON.stringify([...shot.refs, ...(video.music?.guide ? [video.music.master] : [])]),
     '参考素材或顺序已变化',
   )
   guard(

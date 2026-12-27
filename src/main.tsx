@@ -2,7 +2,8 @@ import { DirectorPanel } from './DirectorPanel'
 import { MotionDesk } from './Motion'
 import { Films } from './Films'
 import { version } from '../package.json'
-import { LibraryBig } from 'lucide-react'
+import { LibraryBig, Music2 } from 'lucide-react'
+import { MusicDesk } from './MusicDesk'
 import { Hints, useQuestion } from './Overlay'
 import { Board, Notes, EditShot } from './Board'
 import { Prepare } from './Prepare'
@@ -146,6 +147,7 @@ function App() {
     }
     const routes: Record<string, Page> = {
       script: '剧本',
+      music: '音乐 MV',
       board: '分镜',
       prepare: '素材准备',
       generate: '视频生成',
@@ -159,6 +161,7 @@ function App() {
     keepFilms.current = ''
     if (stay) return
     if (Object.hasOwn(routes, key)) go(routes[key])
+    else if (p.mv && !p.shots.some((s) => s.take)) go('音乐 MV')
     else if (!p.shots.some((s) => s.take)) go('剧本')
     else go('剪辑')
   }, [p?.id, !!state])
@@ -183,6 +186,8 @@ function App() {
     if (fromCover) keepFilms.current = args.project
     const result = await read(name, { ...version, ...args })
     if (fromCover && !result) keepFilms.current = ''
+    if (result && name === 'create_project' && args.shots?.length === 0)
+      entry.current = new URLSearchParams({ page: 'music' })
     await refresh()
     if (result && msg) notify(msg)
     return result
@@ -200,6 +205,7 @@ function App() {
   const target = p && asset(p, aid)
   const icon = {
     剧本: <FileText />,
+    '音乐 MV': <Music2 />,
     分镜: <Layers />,
     素材准备: <Images />,
     视频生成: <Video />,
@@ -310,6 +316,8 @@ function App() {
           <Welcome />
         ) : page === '剧本' ? (
           <Script key={p.id} />
+        ) : page === '音乐 MV' ? (
+          <MusicDesk key={p.id} />
         ) : page === '分镜' ? (
           <Board />
         ) : s && page === '素材准备' ? (

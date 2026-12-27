@@ -42,6 +42,7 @@ const labels = {
   exports: '导出目录',
   ffmpeg: 'FFmpeg 程序',
   python: '超分 Python',
+  ace: 'ACE Music CLI',
 }
 const size = (v: number) => (v > 1e9 ? (v / 1e9).toFixed(2) + ' GB' : (v / 1e6).toFixed(1) + ' MB')
 type Info = Awaited<ReturnType<typeof diagnostics>> & { bridge: Awaited<ReturnType<typeof bridgeInfo>> }
@@ -322,7 +323,12 @@ export function Settings() {
           {(Object.keys(labels) as (keyof typeof labels)[]).map((k, i) => (
             <div className={i < 4 ? 'path directory-path' : 'path'} key={k}>
               <span>{labels[k]}</span>
-              <input aria-label={labels[k]} value={c[k]} onChange={(e) => change(k, e.target.value)} />
+              <input
+                aria-label={labels[k]}
+                value={c[k] ?? ''}
+                placeholder={k === 'ace' ? '自动查找 acemusic.exe' : undefined}
+                onChange={(e) => change(k, e.target.value)}
+              />
               <button
                 data-hint="选择路径"
                 aria-label="选择路径"
@@ -398,7 +404,8 @@ export function Settings() {
                 图片生成包括定妆照、参考图、首尾帧和封面。「立即生成」使用 ChatGPT 账号额度，「交给
                 MCP」只登记待办。
                 <br />
-                视频生成允许 AI 提交拍摄、续拍、超分和接戏修复任务。两项都需要开启读取权限。
+                视频生成允许 AI 提交拍摄、续拍、超分和接戏修复任务。音乐生成只用本机 ACE
+                Flash，需要单独开启。各项都需要读取权限。
               </small>
               <Field
                 name="本项目的全局库权限"

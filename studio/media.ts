@@ -3,6 +3,8 @@ import path from 'node:path'
 import { cfg, exec, guard, mediaPath, id, now, ensure, run, dirOf, type Run } from './base'
 import { type Asset, type Media, type Project, blocks, duration, asset } from './types'
 import { hash, python, model, entry, ffprobe } from './environment'
+import { musicMix } from './music-media'
+import { sourceLevel } from './music'
 
 export const types: Record<string, string> = {
   '.mp4': 'video/mp4',
@@ -16,6 +18,8 @@ export const types: Record<string, string> = {
   '.mp3': 'audio/mpeg',
   '.m4a': 'audio/mp4',
   '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.flac': 'audio/flac',
 }
 const ff = (...a: string[]) => ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...a]
 const simple: Run = { signal: new AbortController().signal, report() {} }
@@ -105,7 +109,7 @@ export async function inspect(src: string, mp4Only = false) {
   return {
     width: +video?.width || 0,
     height: +video?.height || 0,
-    duration: Number(video?.duration || data.format.duration) || 0,
+    duration: Number(video?.duration) || Number(data.format.duration) || Number(audio?.duration) || 0,
     sound: !!audio,
     audioDuration: Number(audio?.duration) || 0,
     audioCodec: audio?.codec_name,
@@ -124,12 +128,13 @@ export async function ingest(
   ctx = simple,
 ): Promise<Asset> {
   const ext = path.extname(name).toLowerCase()
-  guard(Object.hasOwn(types, ext), '支持 PNG、JPG、WebP、MP4、MOV、WebM、MP3、M4A、OGG 和 WAV')
+  guard(Object.hasOwn(types, ext), '支持 PNG、JPG、WebP、MP4、MOV、WebM、MP3、M4A、OGG、Opus、FLAC 和 WAV')
   const kind = types[ext].split('/')[0] as Media
   guard(fs.statSync(src).isFile(), '请选择媒体文件')
   const uid = id(),
     dir = dirOf(p.id)
   const info = await inspect(src)
+  if (kind === 'audio' && info.audioDuration > 0) info.duration = info.audioDuration
   guard(kind === 'audio' ? info.sound : info.width > 0, '无法识别媒体内容')
   if (kind === 'image')
     guard(
@@ -219,12 +224,13 @@ export async function render(p: Project, size: number, work: string, ctx: Run) {
       part = 'shot-' + i + '.mkv'
     guard(n >= 1, '镜头需要至少一帧')
     const args = ff('-ss', String(s.trimIn), '-t', String(secs), '-i', src)
-    if (!info.sound) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000')
+    const keepSound = info.sound && sourceLevel(p, s) > 0
+    if (!keepSound) args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000')
     args.push(
       '-map',
       '0:v:0',
       '-map',
-      info.sound ? '0:a:0' : '1:a:0',
+      keepSound ? '0:a:0' : '1:a:0',
       '-vf',
       'fps=24,scale=' +
         w +
@@ -265,7 +271,8 @@ export async function render(p: Project, size: number, work: string, ctx: Run) {
   fs.writeFileSync(listFile, 'ffconcat version 1.0\n' + list.join('\n') + '\n')
   ctx.report(0.94, '写入 MP4 并核对音画时长')
   const args = ff('-f', 'concat', '-safe', '1', '-i', listFile)
-  if (p.music) {
+  if (p.mv) args.push(...musicMix(p, total))
+  else if (p.music) {
     args.push(
       '-stream_loop',
       '-1',
@@ -317,6 +324,7 @@ export async function render(p: Project, size: number, work: string, ctx: Run) {
     result.width === w &&
       result.height === h &&
       result.sound &&
+      (!p.mv || (result.frames === total && Math.abs(result.audioDuration - total / 24) < 1 / 24)) &&
       Math.abs(result.duration - total / 24) < 0.08,
     '输出时长或音轨异常，请核对素材后重新导出',
   )

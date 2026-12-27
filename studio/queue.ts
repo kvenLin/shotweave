@@ -16,7 +16,9 @@ import {
   dirOf,
   type Run,
 } from './base'
-import { generate, recipe, videoInfo } from './tela'
+import { generate, recipe, videoInfo, waitForBridge } from './tela'
+import { composeMusic, reserveGenerator } from './ace'
+import { sameMusicGuide } from './music'
 import { cleanLatents, storeLatent } from './latent'
 import { assess } from './assessment'
 import { scan } from './screening'
@@ -75,7 +77,9 @@ export function choose(p: Project, s: Shot, aid: string) {
   s.take = aid
   const saved = s.savedCuts?.[aid]
   s.trimIn = saved?.trimIn ?? 0
-  s.trimOut = saved?.trimOut ?? Math.floor((a.duration + 0.001) * 24) / 24
+  const available = Math.floor((a.duration + 0.001) * 24)
+  const frames = p.mv && s.mv ? Math.min(available, s.mv.end - s.mv.start) : available
+  s.trimOut = saved?.trimOut ?? frames / 24
   s.volume = saved?.volume ?? s.volume
   s.review = 'pending'
 }
@@ -131,6 +135,8 @@ export function enqueue(
     guard(!problems.length, problems.join(' · '))
     guard(!jobs.some((j) => j.project === pid && pending(j)), '请等待该项目的队列完成')
     spec = { revision: p.rev, size: opts.size }
+  } else if (action === 'music') {
+    guard(p && !s, '音乐生成需要项目')
   } else if (action !== 'install') {
     guard(s && p, '找不到镜头')
     if (action === 'repair') {
@@ -160,6 +166,7 @@ export function enqueue(
         : spec.continuity
           ? '连续长镜头'
           : {
+              music: 'ACE 原创音乐',
               video: '生成视频',
               enhance: action === 'enhance' ? upscalers[spec.upscaler as keyof typeof upscalers] : '超分',
               repair: '接戏修复',
@@ -184,6 +191,7 @@ export function enqueue(
     message: '等待执行',
     progress: 0,
     recipe: spec,
+    music: action === 'music' ? {} : undefined,
     enhancement: action === 'enhance' ? spec : undefined,
     retryOf,
     video:
@@ -247,7 +255,8 @@ export function retry(job: string) {
   const r = j.recipe
   if (j.action === 'video') {
     guard(
-      r.fingerprint === assess(p, s).fingerprint &&
+      sameMusicGuide(p, s, j.video?.music) &&
+        r.fingerprint === assess(p, s).fingerprint &&
         (r.shotSeed ?? r.seed) === s.seed &&
         (r.shotSteps ?? r.steps) === s.steps &&
         r.mode === s.mode &&
@@ -293,6 +302,7 @@ function monitor(j: Job) {
     const [used, total, load] = row.split('\n')[0].split(',').map(Number)
     if (j.state === 'running' && total && [used, total, load].every(Number.isFinite)) {
       j.gpu = { used, total, load }
+      if (j.music) j.music.peakMiB = Math.max(j.music.peakMiB ?? 0, used)
       if (j.video) j.video.devicePeakMiB = Math.max(j.video.devicePeakMiB ?? 0, used)
       notify()
     }
@@ -346,7 +356,9 @@ export async function pump() {
   }
   j.state = 'running'
   j.started = now()
-  const meter = ['video', 'enhance'].includes(j.action) ? monitor(j) : undefined
+  let releaseGpu: (() => void) | undefined
+  const generating = ['video', 'enhance', 'music', 'repair'].includes(j.action)
+  let meter: ReturnType<typeof monitor> | undefined
   report(0.01, '准备中')
   persist()
   let work = ''
@@ -368,12 +380,43 @@ export async function pump() {
       return p
     }
     let p = checkedProject()
+    if (generating) {
+      releaseGpu = await reserveGenerator(ctx, j.action === 'music', checkedProject)
+      if (j.action === 'music') await waitForBridge(ctx)
+      p = checkedProject()
+      meter = monitor(j)
+    }
     if (j.action === 'install') {
       await install(j.recipe.profile, ctx, j.recipe.engineVersion)
     } else {
       guard(p, '项目已移走')
       work = ensure(path.join(cfg.cache, 'jobs', j.id))
-      if (j.action === 'export') {
+      if (j.action === 'music') {
+        const song = await composeMusic(
+          j.recipe,
+          work,
+          ctx,
+          (fields) => {
+            Object.assign(j.music!, fields)
+            persist()
+          },
+          checkedProject,
+        )
+        p = checkedProject()!
+        const audio = await ingest(p, song.file, 'original.wav', ctx)
+        try {
+          p = checkedProject()!
+          audio.ace = song.source
+          const title = song.source.caption.split(/[。！？.!?\n]/, 1)[0].trim() || song.source.caption
+          audio.name = 'ACE · ' + (song.source.name || (title.length > 48 ? title.slice(0, 47) + '…' : title))
+          addMedia(p, audio)
+          j.result = audio.id
+          j.music!.seconds = audio.duration
+        } catch (error) {
+          fs.rmSync(path.join(dirOf(p.id), audio.file), { force: true })
+          throw error
+        }
+      } else if (j.action === 'export') {
         guard(p.rev === j.recipe.revision, '项目有更新，请复核并重新导出')
         const output = await render(structuredClone(p), j.recipe.size, work, ctx)
         p = checkedProject()!
@@ -398,6 +441,15 @@ export async function pump() {
           }, cap.seconds * 1000)
         }
         const checkSource = (project: Project) => {
+          if (j.action === 'video' && (j.video?.music?.guide || project.mv?.guide)) {
+            const shot = project.shots.find((v) => v.id === j.shot)
+            guard(
+              shot &&
+                sameMusicGuide(project, shot, j.video?.music) &&
+                assess(project, shot).fingerprint === j.recipe.fingerprint,
+              '主音乐、剪点或镜头已变化，请重新预览',
+            )
+          }
           if (j.retake) {
             const source = project.shots.find((v) => v.id === j.shot)
             guard(
@@ -572,11 +624,13 @@ export async function pump() {
     j.message =
       j.action === 'export'
         ? '已导出'
-        : j.action === 'install'
-          ? '安装完成'
-          : j.recipe.motionSource
-            ? '已回填动作候选，待对照选用'
-            : '已回填，可审阅'
+        : j.action === 'music'
+          ? '已回填原创音乐候选，请试听后选择'
+          : j.action === 'install'
+            ? '安装完成'
+            : j.recipe.motionSource
+              ? '已回填动作候选，待对照选用'
+              : '已回填，可审阅'
   } catch (e) {
     j.state = signal.aborted ? 'cancelled' : 'failed'
     j.message = expired
@@ -587,6 +641,15 @@ export async function pump() {
   } finally {
     clearTimeout(deadline)
     clearInterval(meter)
+    releaseGpu?.()
+    if (work && (j.action === 'music' || j.video?.music?.guide)) {
+      try {
+        fs.rmSync(path.join(work, j.action === 'music' ? 'original.wav' : 'guide.wav'), { force: true })
+      } catch {
+        j.message += ' · 临时音频待清理'
+      }
+    }
+    if (j.music?.released === false) j.message += ' · 请核对 ACE 服务及显存是否释放'
     if (work && j.recipe.inference?.latent) {
       try {
         cleanLatents(work)

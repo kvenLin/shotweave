@@ -1,3 +1,4 @@
+import { musicSpan } from '../studio/music'
 import { DirectorLink } from './DirectorPanel'
 import { useState, useRef } from 'react'
 import {
@@ -90,6 +91,7 @@ export function Production() {
     report.errors.push('请移除动作点、固定帧与结构控制后再使用连续镜头')
   const director = direction(p, view)
   const spec = takePrompt(p, v, continuity, plan)
+  const span = musicSpan(p, v)
   const prompt = view.prompt === ' ' ? '' : spec.prompt
   const changed = !!editing,
     conflict = changed && revision !== p.rev
@@ -151,6 +153,17 @@ export function Production() {
         <ShotHeader />
         <div className="scroll work-body">
           <NoteLink />
+          {span && (
+            <div className="notice row wrap">
+              <span>
+                主音乐 {(span.start / 24).toFixed(2)}–{(span.end / 24).toFixed(2)} 秒
+                {span.guide ? ' · H3 切片引导，不保证口型同步' : ' · 按剪辑时间对齐'}
+              </span>
+              <button className="link" onClick={() => go('音乐 MV')}>
+                调整音乐
+              </button>
+            </div>
+          )}
           <DirectorLink disabled={changed} />
           <div className="row">
             <div className="row">

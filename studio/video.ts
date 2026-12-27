@@ -69,11 +69,12 @@ export function splitPlan(mode: string | undefined, steps: number, size: string)
   return { mode, firstSteps, secondSteps, firstSize, finalSize: size }
 }
 export type VideoInfo = ReturnType<typeof videoModel> & {
+  music?: import('./music').MusicSpan
   inference?: import('./contracts').Inference
   latent?: { frames: number; segments: number; bytes: number; sha256: string; mediaSha256: string }
   performance?: { input: string; renderMs: number; decodeMs?: number; stitchMs?: number; gpuMiB?: number }
   revision?: number
-  references?: { asset: string; sha256: string; role: 'reference' | 'control' | 'history' }[]
+  references?: { asset: string; sha256: string; role: 'reference' | 'control' | 'history' | 'music' }[]
   peakGiB?: number
   devicePeakMiB?: number
   elapsedSeconds?: number

@@ -12,6 +12,7 @@ type Task = LocalJob | Picture
 const people = { agent: 'AI', human: '用户', worker: '工作台' }
 const kinds = {
   video: '视频生成',
+  music: '音乐生成',
   image: '图片',
   enhance: '超分',
   export: '导出',
@@ -27,7 +28,7 @@ function phase(t: Task) {
 }
 
 function JobRow({ j, owner }: { j: LocalJob; owner: string }) {
-  const { act, p, show, go, select } = useStudio()
+  const { act, p, show, go, select, inspect } = useStudio()
   return (
     <article className={'queue-job ' + j.state}>
       <small>
@@ -63,6 +64,23 @@ function JobRow({ j, owner }: { j: LocalJob; owner: string }) {
           <RefreshCw />
           按当前预算重试
         </button>
+      )}
+      {j.action === 'music' && j.music && (
+        <>
+          <small>
+            {j.music.seconds && j.music.seconds + ' 秒 · '}
+            {j.music.bpm && j.music.bpm + ' BPM · '}
+            {j.music.peakMiB ? '峰值采样 ' + j.music.peakMiB + ' MiB' : ''}
+            {j.music.released === true ? ' · 已释放显存' : j.music.released === false ? ' · 待核对显存' : ''}
+          </small>
+          {p?.id === j.project &&
+            j.state === 'done' &&
+            p.assets.some((a) => a.id === j.result && !a.archived) && (
+              <button className="link" onClick={() => inspect(j.result!)}>
+                试听音乐候选 <ChevronRight />
+              </button>
+            )}
+        </>
       )}
       {j.action === 'export' && j.state === 'done' && (
         <div className="row">

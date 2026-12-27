@@ -41,6 +41,7 @@ import { inputs, tools, uiOnly, type ToolName } from './contracts'
 import { ImageWorker } from './image-worker'
 import { coaching, allowance, nextRetake, takeDialogue } from './practice'
 import { screen } from './screening'
+import { inspectVideo } from './video-review'
 import { planRetake } from './retake'
 import {
   asset,
@@ -95,6 +96,9 @@ import { preferReferences, videoModel } from './video'
 import { comparePerformance } from './inference'
 import { bridgeInfo, videoInfo } from './tela'
 import { ingest, still, listen } from './media'
+import { inspectAce } from './ace'
+import { editMusic, planMusic, audioAsset } from './music'
+import { analyzeBeat, musicWave } from './music-media'
 import { reference, selected, transition } from './transition'
 import { analyzeMotion, prepareMotion, inspectMotion, discard } from './motion-media'
 import { motionLinked } from './motion'
@@ -216,7 +220,8 @@ function newProject(a: any) {
     scriptNote: '',
     music: '',
     musicGain: 0.14,
-    rights: [...projectScopes],
+    // Existing grants and newly created projects both require an explicit opt-in for music.
+    rights: projectScopes.filter((scope) => scope !== 'generate_music'),
     ...(a.privateCast ? { shareGlobal: false } : {}),
     exports: [],
   }
@@ -570,6 +575,14 @@ export async function invoke(
         guard(!jobs.some(pending) && !imageWorker.busy && !publisher.busy, '请先等待队列完成再更换运行配置')
       for (const field of ['data', 'models', 'cache', 'exports'])
         if (a[field]) guard(path.isAbsolute(a[field]), '请使用绝对路径')
+      if (a.ace)
+        guard(
+          path.isAbsolute(a.ace) &&
+            !/^[\\/]{2}/.test(a.ace) &&
+            path.basename(a.ace).toLowerCase() === 'acemusic.exe' &&
+            fs.statSync(a.ace, { throwIfNoEntry: false })?.isFile(),
+          '请选择本机已安装的 acemusic.exe',
+        )
       const old = { ...cfg }
       const reservation = a.data && a.data !== old.data ? await reserveData(a.data) : undefined
       if (
@@ -806,6 +819,13 @@ export async function invoke(
       checks: assess(p, shot),
     }
   }
+  if (name === 'inspect_video') {
+    const rev = current.rev
+    const result = await inspectVideo(current, a)
+    checkRev(current, rev)
+    if (agent) auth('read', current)
+    return result
+  }
   if (name === 'inspect_transition') {
     const rev = current.rev
     const result = await transition(current, a.shot, a)
@@ -864,6 +884,7 @@ export async function invoke(
       fs.rmSync(temp, { force: true })
     }
   }
+  if (name === 'music_wave') return musicWave(current, a.asset)
   if (name === 'inspect_frame' || name === 'inspect_voice') {
     const frame =
       name === 'inspect_voice'
@@ -914,6 +935,7 @@ export async function invoke(
       assessments: current.shots.map((s) => assess(current, s)).filter((x) => x.attention || x.stale),
       idea: current.idea,
       script: current.script,
+      music: current.mv ? { master: current.music, timeline: current.mv } : undefined,
       feedback: current.scriptNote,
       look: current.look,
       inbox: inbox(current),
@@ -1026,6 +1048,8 @@ export async function invoke(
           )
           guard(
             p.music !== item.id &&
+              !p.mv?.tracks.some((t) => t.asset === item.id) &&
+              p.mv?.previous.music !== item.id &&
               !p.shots.some(
                 (v) =>
                   v.take === item.id ||
@@ -1201,6 +1225,63 @@ export async function invoke(
       extra = { reviewedAt: s.takeReviews[a.take].at }
       break
     }
+    case 'inspect_music': {
+      const [ace, estimate] = await Promise.all([inspectAce(), a.asset ? analyzeBeat(p, a.asset) : undefined])
+      checkRev(current, rev)
+      if (agent) auth('read', current)
+      // Long songs can exceed the per-plan shot limit. Keep the edit and service
+      // status available so that callers can adjust the split without losing work.
+      const song = { revision: rev, ace, estimate, master: p.music, gain: p.musicGain, timeline: p.mv }
+      if (!p.mv) return song
+      try {
+        return { ...song, plan: planMusic(p) }
+      } catch (error) {
+        return { ...song, planError: (error as Error).message }
+      }
+    }
+    case 'generate_music': {
+      const { project, revision, ...options } = a
+      return { job: enqueue(actor, 'music', p, undefined, options) }
+    }
+    case 'edit_music': {
+      const { project, revision, ...changes } = a
+      editMusic(p, changes)
+      break
+    }
+    case 'leave_mv': {
+      guard(p.mv, '当前项目未启用 MV')
+      p.music = p.mv.previous.music
+      p.musicGain = p.mv.previous.gain
+      p.mv = undefined
+      p.scriptReview = 'pending'
+      break
+    }
+    case 'create_mv_shots': {
+      guard(p.mv && audioAsset(p, p.music).review === 'approved', '请先在工作台试听并人工确认主音乐')
+      const image = a.image && asset(p, a.image)
+      guard(
+        a.mode === 'text'
+          ? !a.image
+          : image?.kind === 'image' && !image.archived && image.review !== 'changes',
+        '请为首帧或多参考选择当前项目的可用图片，文生模式无需图片',
+      )
+      const plan = planMusic(p)
+      guard(plan.shots.length, '已有画面覆盖整首歌曲，请先核对剪辑或使用空白 MV 项目')
+      const created = plan.shots.map(({ master, start, end, section, lyric, cue, ...fields }) => {
+        const shot = mkShot({
+          ...fields,
+          ...(a.mode === 'text' ? {} : { mode: a.mode, refs: [a.image] }),
+          tuning: { timing: 'cover', cues: cue ? [cue] : [] },
+        })
+        shot.mv = { master, start, end, section, lyric }
+        refCheck(p, shot)
+        return shot
+      })
+      p.shots.push(...created)
+      p.scriptReview = 'pending'
+      extra = { shots: created.map((v) => v.id) }
+      break
+    }
     case 'inspect_prompt': {
       guard(!a.inference || (!a.image && !a.target && !a.retake), 'Tela 选项只用于视频，智能补拍沿用原设置')
       if (a.retake) {
@@ -1320,6 +1401,7 @@ export async function invoke(
     }
     case 'edit_project': {
       const { project, revision, ...changes } = a
+      guard(!p.mv || (a.music === undefined && a.musicGain === undefined), '请在音乐 MV 页调整主音轨')
       guard(!a.music || asset(p, a.music)?.kind === 'audio', '无效的配乐')
       if (Object.keys(changes).some((k) => changes[k] !== p[k as keyof Project])) p.scriptReview = 'pending'
       Object.assign(p, changes)

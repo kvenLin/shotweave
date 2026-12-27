@@ -1,11 +1,11 @@
 ---
 name: shotweave
-description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、拆镜、配图、生成原声视频、响应审片意见、提取接戏参考、检查镜头连续性、修复局部音画、调整剪点、按明确要求导出、将剪好的视频加入作品库、准备分平台封面。
+description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、拆镜、配图、生成原声视频、用本机 ACE Music 创作原创歌曲和 MV、对项目视频逐帧审片、响应审片意见、提取接戏参考、检查镜头连续性、修复局部音画、调整剪点、按明确要求导出、将剪好的视频加入作品库、准备分平台封面。
 ---
 
 # 镜织协作
 
-每次生成前先用 `list_projects` 核对目标项目的 `rights`。除 `read` 外，生成定妆照、参考图、首尾帧或封面需要 `generate_image`，生成视频、续拍、超分、局部重绘或接戏修复需要 `generate_video`。两项独立。缺少对应权限时，提示用户在「设置 → AI 接入 → 项目权限」中开启「图片生成」或「视频生成」。不能通过外部工具先生成再导入来绕过限制。已有素材的导入仍需 `write`。
+每次生成前先用 `list_projects` 核对目标项目的 `rights`。除 `read` 外，生成定妆照、参考图、首尾帧或封面需要 `generate_image`，生成视频、续拍、超分、局部重绘或接戏修复需要 `generate_video`，本机 ACE 原创音乐需要 `generate_music`。三项独立，音乐生成默认关闭。缺少权限时，提示用户在「设置 → AI 接入 → 项目权限」中开启相应项目权限。不能通过外部工具先生成再导入来绕过限制。已有素材的导入仍需 `write`。
 
 拍摄、评片与补拍自动使用[导演手册](../shotweave-director/SKILL.md)。跨会话接手时读 pending_work 的 unreviewedTakes、retakeQueue 和 directorBudget。查 get_direction 的 coach 复用适合本镜的经验，核对实发参考和前镜出点。生成后在当前委托范围内主动逐条用 get_direction 的 shot、screen.take 看画面并听原声，record_take_review 记录 lesson。先选已有候选或建议裁剪。只有获准且预算已开，才按[补拍步骤](../shotweave-director/references/performance-review.md)提交单一变量。不得代用户开启、刷新预算、发布全局经验、审核或导出。
 
@@ -14,6 +14,14 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 用户要整理某个分镜的视频时，打开 `page=edit`，引导在该镜的「管理版本」预览和勾选。全选未选用版本会保留当前选片。手动删除当前选片后需重新选片或拍摄。其余版本编号不变，仍有引用的媒体保留。项目和版本删除都只在工作台确认，MCP 不提供删除工具。
 
 创作或重拍时读取[镜织短片导演](../shotweave-director/SKILL.md)，或调用 get_direction 获取同版手册、每镜实际音色和候选观察。用 inspect_voice 直接试听已生成视频，再用 record_take_review 记录每条视频的取舍。人工审核与这些建议独立。
+
+## 原创音乐与 MV
+
+1. 用 `open_studio(page="music")`。先看 `list_projects`、`pending_work`、`get_cast` 和 `get_project`。整首从零开始时可用 `create_project` 传 `shots: []`。用 `inspect_music` 读本机 ACE 状态和时间轴，不启动模型。只处理原创或已获授权的音乐及词稿。
+2. 用户指定本机 ACE 创作且项目有权限时，用 `generate_music` 传 project、revision、caption、duration 和可选 name、lyrics、bpm、seed。留空歌词用于器乐。只提交一次，用 `list_jobs` 跟踪。也可把已有音频放入项目 inbox 后用 `attach_media` 导入。用 `inspect_voice` 试听，用户在工作台通过审核。已有任务先等待，不能自行停掉外部服务或并发加载另一个模型。
+3. 用 `edit_music` 选择主音乐 master，设置 lyrics、bpm、offset、beats、sections、tracks、visual 和 split。先核对项目最新版本，更换主音乐会重置时间轴。可传 asset 给 `inspect_music` 估算节拍，核对 plan、planError 和时间，按同一 revision 调用 `create_mv_shots` 从已有画面末尾追加。逐镜 `edit_shot` 补画面和动作，保留人工剪点。
+4. 引导默认关闭。独立 H3 常规单采可启用 guide，按 `inspect_prompt` 返回的 video.music 检查主音乐与帧范围，传相同 revision、expectedPrompt 和参数给 `generate_shot`。对白、音色、双采、潜变量、续拍、重绘和桥接先关闭引导。禁止承诺演唱口型同步。
+5. 剪辑按 24 fps 对齐，主音乐只混一次，附加轨按秒进入。剪点或顺序变化后重新核对引导。每轨和视频的人工审核、导出确认沿用工作台门槛。检查生成原声时要与最终 MV 混音区分。
 
 ## 真人分镜
 
@@ -28,6 +36,12 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 - 多参考可设 pins，例如 [{"frame":36,"image":"项目图片 ID"}]。整段姿态控制选 model=int8，control 示例为 {"asset":"本项目视频 ID","kind":"pose","extract":"pair","strength":1,"start":0,"end":0.75}。固定帧与姿态局部重绘的 pins 用途不同。先确认已有权重和预算。
 - 明确获准比较候选时，generate_shot 传 revision、expectedPrompt 和 seeds 数组。按返回的 jobs 逐一复看并记录，不替用户切换版本或审核。「剪辑 → 同帧对比」支持盲看和分别听原声。
 - 超分走 generate_shot(kind=enhance)，upscaler 可选 sr、relay、seedvr、refvsr。最后一种还需 referenceImages 和 detailPrompt。先查所选原片，不串联超分。下载、导出继续分别确认。
+
+## 无需动作引导的逐帧审片
+
+- 普通候选及未绑定镜头的项目视频用只读 `inspect_video`。候选传 `project,take`，素材传 `project,asset`。不要为审片创建动作引导、调用 prepare_motion 或把视频交给生成模型。
+- 先用 screen 听原声、看项目背景。对高速动作、口型、短暂变形、卡顿和剪点，用 `fps: 8` 或 `12` 快看，再省略 fps 复核关键区间的原生帧。用户要求全程逐帧时从 offset 0 连续读完全部页。可用 start/end 秒数或 startFrame/endFrame 零基帧号，右端不含。
+- 按 frames 和 times 对应原片，续页传 offset=next，保留原区间与取样参数，移除仅用于定位的 at。需要时设 format 为 png。按[逐帧审片](../shotweave-director/references/performance-review.md)记录证据，标明覆盖区间和听到的原声。仅已获准用原片引导拍摄时才按下节绑定。
 
 ## 原片动作与角色一致性
 
