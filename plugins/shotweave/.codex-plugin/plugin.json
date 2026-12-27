@@ -1,7 +1,7 @@
 {
   "name": "shotweave",
-  "version": "0.31.1",
-  "description": "在本地视频工作台编写剧本、创作本地 ACE 音乐与 MV、生成分镜、导演 MiniMax H3 对白、逐条评片、导出和导入成片，准备各平台封面。投稿由本人发起。",
+  "version": "0.32.0",
+  "description": "在本地视频工作台编写剧本、按用途选用 ChatGPT Sound 或本机 ACE 创作音频与 MV、生成分镜、导演 MiniMax H3 对白、逐条评片、导出和导入成片，准备各平台封面。投稿由本人发起。",
   "author": { "name": "kvenLin", "url": "https://github.com/kvenLin" },
   "homepage": "https://github.com/kvenLin/shotweave",
   "skills": "./skills/",
@@ -9,7 +9,7 @@
   "interface": {
     "displayName": "镜织 · ShotWeave",
     "shortDescription": "用本机 MiniMax H3 拍摄、逐帧审片和剪辑短片",
-    "longDescription": "与 Codex 协作写剧本、画分镜、准备定妆和音色。人物表演优先用多参考和原生大画幅，由镜织管理独立 Tela 引擎，复用本地模型和 NVIDIA 显卡。可搜索管理项目，按项目查看任务与操作记录，在时间线上逐条对比、退回修改。通过人工审核并明确发起导出后才合成。适用于 Windows 和 Node.js 22.19 或更高版本。",
+    "longDescription": "与 Codex 协作写剧本、画分镜、准备定妆和音色。可为配乐、音效、环境声和演唱自动选择 ChatGPT Sound 或本机 ACE，两项生成权限单独开启。人物表演优先用多参考和原生大画幅，由镜织管理独立 Tela 引擎，复用本地模型和 NVIDIA 显卡。可搜索管理项目，按项目查看任务与操作记录，在时间线上逐条对比、退回修改。通过人工审核并明确发起导出后才合成。适用于 Windows 和 Node.js 22.19 或更高版本。",
     "developerName": "kvenLin",
     "category": "Productivity",
     "brandColor": "#0C8669",

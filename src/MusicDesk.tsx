@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Save,
   Trash2,
-  WandSparkles,
 } from 'lucide-react'
 import { asset, tc, type Asset, type Mode } from '../studio/types'
 import {
@@ -29,6 +28,8 @@ import {
 import { Badge, Field, ReviewBar, UploadButton, media, useStudio } from './ui'
 import { Wave } from './Editor'
 import { useLayers } from './MusicLayers'
+import { AudioComposer, type AudioForm } from './AudioComposer'
+import { audioLabels } from '../studio/audio-route'
 import './music.css'
 
 type Status = Awaited<ReturnType<typeof import('../studio/ace').inspectAce>>
@@ -61,7 +62,7 @@ function Slider({ label, value, onChange }: { label: string; value: number; onCh
 // Drafts survive navigation inside the tab, never localStorage, user settings or another project.
 type Session = {
   draft?: Draft
-  form?: { name: string; caption: string; lyrics: string; duration: number; seed: string; tempo: string }
+  form?: AudioForm
 }
 const sessions = new Map<string, Session>()
 function projectSession(id: string) {
@@ -70,135 +71,6 @@ function projectSession(id: string) {
   sessions.set(id, value)
   if (sessions.size > 8) sessions.delete(sessions.keys().next().value!)
   return value
-}
-
-function Compose({ ace, busy, session }: { ace?: Status; busy: boolean; session: Session }) {
-  const { p, act, show } = useStudio()
-  const [name, title] = useState(session.form?.name ?? '')
-  const [caption, describe] = useState(session.form?.caption ?? ''),
-    [lyrics, write] = useState(session.form?.lyrics ?? ''),
-    [duration, length] = useState(session.form?.duration ?? 30)
-  const [seed, random] = useState(session.form?.seed ?? ''),
-    [tempo, bpm] = useState(session.form?.tempo ?? ''),
-    [sending, send] = useState(false)
-  useEffect(() => {
-    session.form = { name, caption, lyrics, duration, seed, tempo }
-  }, [session, name, caption, lyrics, duration, seed, tempo])
-  const disabled =
-    !ace ||
-    ace.error ||
-    (ace.service ? !ace.service.warming && (!ace.service.local || !ace.service.ready) : !ace.installed)
-  return (
-    <form
-      className="mv-compose stack"
-      onSubmit={async (e) => {
-        e.preventDefault()
-        if (sending || busy || disabled || !caption.trim()) return
-        send(true)
-        try {
-          await act(
-            'generate_music',
-            {
-              project: p.id,
-              name: name.trim() || undefined,
-              caption,
-              lyrics,
-              duration,
-              seed: seed === '' ? undefined : +seed,
-              bpm: tempo === '' ? undefined : +tempo,
-            },
-            '已加入本机队列，完成后在左侧试听候选',
-          )
-        } finally {
-          send(false)
-        }
-      }}
-    >
-      <header>
-        <h2>
-          <WandSparkles /> 创作音乐
-        </h2>
-        <small>ACE Music V1 Flash</small>
-      </header>
-      <Field name="候选名称 · 可选">
-        <input
-          maxLength={80}
-          value={name}
-          onChange={(e) => title(e.target.value)}
-          placeholder="例如，晨光 · 木琴版"
-        />
-      </Field>
-      <Field name="音乐描述" hint="描述风格、乐器、节奏和人声。仅使用原创或已获授权的内容。">
-        <textarea
-          required
-          rows={4}
-          maxLength={1600}
-          value={caption}
-          onChange={(e) => describe(e.target.value)}
-          placeholder="清晨的水面，竹木打击乐与柔和的电钢琴，轻盈而有推进感，纯器乐"
-        />
-      </Field>
-      <Field name="原创歌词 · 可选" hint="留空生成器乐。段落标签会随候选保留，选为主音乐后可添加时间。">
-        <textarea
-          rows={7}
-          maxLength={12000}
-          value={lyrics}
-          onChange={(e) => write(e.target.value)}
-          placeholder={'[Verse]\n在这里写下主歌\n\n[Chorus]\n在这里写下副歌'}
-        />
-      </Field>
-      <div className="mv-params">
-        <Field name="目标秒数">
-          <input
-            required
-            type="number"
-            min={2}
-            max={600}
-            value={duration || ''}
-            onChange={(e) => length(+e.target.value)}
-          />
-        </Field>
-        <Field name="BPM">
-          <input
-            type="number"
-            min={40}
-            max={240}
-            placeholder="自动"
-            value={tempo}
-            onChange={(e) => bpm(e.target.value)}
-          />
-        </Field>
-        <Field name="随机种子">
-          <input
-            type="number"
-            min={0}
-            max={4294967295}
-            placeholder="随机"
-            value={seed}
-            onChange={(e) => random(e.target.value)}
-          />
-        </Field>
-      </div>
-      <div className="row wrap">
-        <small>与 H3 串行执行，首次加载可能需要几分钟。</small>
-        <button className="primary" disabled={!!disabled || busy || sending || !caption.trim()}>
-          <Music2 />
-          {busy ? '音乐任务进行中' : '加入生成队列'}
-        </button>
-      </div>
-      {disabled && ace && (
-        <div className="notice">
-          {ace.error ||
-            (ace.service
-              ? '当前服务不是可用的本地 Flash。'
-              : '未找到 acemusic.exe。可指定安装路径，或先导入音乐。')}
-          <button type="button" className="link" onClick={() => show('工作目录')}>
-            工作目录设置
-          </button>
-        </div>
-      )}
-    </form>
-  )
 }
 
 function Mixer({
@@ -430,7 +302,9 @@ function SongPlayer({
             ? mv.bpm + ' BPM · 每 ' + mv.beats + ' 拍'
             : item.ace
               ? 'ACE Flash · ' + (item.ace.bpm ?? '—') + ' BPM'
-              : '导入音频'}
+              : item.sound
+                ? 'ChatGPT Sound · ' + audioLabels[item.sound.kind]
+                : '导入音频'}
         </small>
       </div>
       {lines.length > 0 && (
@@ -875,7 +749,7 @@ type Draft = { mv: MusicTimeline; gain: number; saved: string }
 export function MusicDesk() {
   const { p, act, read, state, show, go, ask } = useStudio()
   const candidates = p.assets.filter((a) => a.kind === 'audio' && !a.archived)
-  const latest = state.jobs.find((j) => j.project === p.id && j.action === 'music')
+  const latest = state.jobs.find((j) => j.project === p.id && (j.action === 'music' || j.action === 'sound'))
   const busy = !!latest && ['running', 'queued'].includes(latest.state)
   const [choice, choose] = useState(p.mv ? p.music : (candidates[0]?.id ?? ''))
   const [time, position] = useState(0)
@@ -930,7 +804,7 @@ export function MusicDesk() {
     position(0)
   }
   const variation = async () => {
-    const song = item?.ace
+    const song = item?.ace ?? item?.sound
     if (!song) return
     if (
       (session.form?.caption || session.form?.name || session.form?.lyrics) &&
@@ -944,7 +818,9 @@ export function MusicDesk() {
     session.form = {
       name: song.name ?? '',
       caption: song.caption,
-      lyrics: song.lyrics,
+      provider: item?.sound ? 'sound' : 'ace',
+      kind: item?.sound?.kind ?? (item?.ace?.lyrics ? 'vocals' : 'instrumental'),
+      lyrics: item?.ace?.lyrics ?? '',
       duration: song.duration,
       seed: '',
       tempo: song.bpm ? String(Math.round(song.bpm)) : '',
@@ -970,7 +846,7 @@ export function MusicDesk() {
               : ace
                 ? '未检测到 CLI'
                 : '检查中…'
-  const title = item ? (main ? '主音乐与时间轴' : '试听候选') : '创作音乐'
+  const title = item ? (main ? '主音乐与时间轴' : '试听候选') : '创作音频'
   return (
     <div className="flow mv">
       <aside className="mv-rail">
@@ -998,7 +874,7 @@ export function MusicDesk() {
           >
             <span>
               {busy
-                ? 'ACE · ' + percentage(latest.progress)
+                ? (latest.action === 'sound' ? 'Sound · ' : 'ACE · ') + percentage(latest.progress)
                 : latest.state === 'done'
                   ? '试听最新候选'
                   : '查看音乐任务'}
@@ -1008,7 +884,9 @@ export function MusicDesk() {
           </button>
         )}
         <div className="scroll grow mv-list">
-          {!candidates.length && <small>导入自己的音乐，或用本机 ACE 创作。音频将保存到项目素材库。</small>}
+          {!candidates.length && (
+            <small>导入已有音频，或选用 Sound 与本机 ACE。生成的候选会保存在项目中。</small>
+          )}
           {candidates.map((a) => (
             <button
               className={'mv-entry ' + (choice === a.id ? 'picked' : '')}
@@ -1019,7 +897,7 @@ export function MusicDesk() {
               <span className="grow">
                 <strong className="ell">{a.name}</strong>
                 <small>
-                  {p.mv && a.id === p.music ? '主音乐 · ' : a.ace ? 'ACE · ' : ''}
+                  {p.mv && a.id === p.music ? '主音乐 · ' : a.ace ? 'ACE · ' : a.sound ? 'Sound · ' : ''}
                   {seconds(a.duration)}
                 </small>
               </span>
@@ -1100,7 +978,7 @@ export function MusicDesk() {
             <p className="notice error">主音乐设置已更新。请先保留草稿内容，再撤销修改以读取新版本。</p>
           )}
           <div hidden={!!item}>
-            <Compose key={version} ace={ace} busy={busy} session={session} />
+            <AudioComposer key={version} ace={ace} session={session} />
           </div>
           {item && (
             <div className="stack">
@@ -1113,6 +991,19 @@ export function MusicDesk() {
                 position={position}
                 lines={preview.plan?.lines}
               />
+              {item.sound && (
+                <details className="mv-info">
+                  <summary>
+                    ChatGPT Sound · {audioLabels[item.sound.kind]} · {item.sound.duration} 秒 · 种子{' '}
+                    {item.sound.seed ?? '随机'}
+                  </summary>
+                  <p>{item.sound.caption}</p>
+                  <small>{item.sound.continuation ? '已保留续作文件' : '仅保存了 WAV'}</small>
+                  <button className="link" onClick={variation}>
+                    载入创作记录
+                  </button>
+                </details>
+              )}
               {item.ace && (
                 <details className="mv-info">
                   <summary>

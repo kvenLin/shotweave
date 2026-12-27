@@ -13,6 +13,7 @@ const people = { agent: 'AI', human: '用户', worker: '工作台' }
 const kinds = {
   video: '视频生成',
   music: '音乐生成',
+  sound: 'ChatGPT Sound',
   image: '图片',
   enhance: '超分',
   export: '导出',
@@ -50,7 +51,9 @@ function JobRow({ j, owner }: { j: LocalJob; owner: string }) {
         {['running', 'queued'].includes(j.state) && (
           <button
             className="icon"
-            data-hint="取消"
+            data-hint={
+              j.action === 'sound' && j.state === 'running' ? '停止本机接收，云端可能继续运行' : '取消'
+            }
             aria-label="取消"
             onClick={() => act('cancel_job', { job: j.id })}
           >
@@ -59,6 +62,23 @@ function JobRow({ j, owner }: { j: LocalJob; owner: string }) {
         )}
       </div>
       <TaskStatus j={j} />
+      {j.action === 'sound' && p?.id === j.project && j.sound?.recoverable && j.state === 'failed' && (
+        <button
+          className="link"
+          onClick={() => act('recover_sound', { project: p.id, job: j.id }, '已提交原任务查询，不会重新生成')}
+        >
+          <RefreshCw />
+          查询原任务
+        </button>
+      )}
+      {j.action === 'sound' &&
+        p?.id === j.project &&
+        j.state === 'done' &&
+        p.assets.some((a) => a.id === j.result && !a.archived) && (
+          <button className="link" onClick={() => inspect(j.result!)}>
+            试听 Sound 候选 <ChevronRight />
+          </button>
+        )}
       {(j.state === 'failed' || j.state === 'cancelled') && (j.action === 'enhance' || j.video) && (
         <button className="link" onClick={() => act('retry_job', { job: j.id }, '已重新加入队列')}>
           <RefreshCw />
@@ -315,7 +335,7 @@ export function Queue({
         {!audit && (
           <div className="row wrap history-machine">
             <small>
-              本机队列{paused ? '已暂停取新任务' : '串行执行'} · 共 {queued} 项排队
+              {paused ? '已暂停取新任务' : '本机串行 · Sound 可并行'} · 共 {queued} 项排队
             </small>
             {current && p && <ImageLink />}
             <button className="link" onClick={() => act('config', { paused: !paused })}>

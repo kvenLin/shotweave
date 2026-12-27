@@ -18,6 +18,8 @@
 
 仅工作台的「立即生成」走 studio/image-worker.ts 和 studio/codex-image.ts。MCP 处理已授权的可领取任务，勿重复执行工作台正在生成的图片。调试使用隔离数据目录，默认测试不得消耗生图额度。
 
+音频选路统一用 studio/audio-route.ts。AI 先用 inspect_music 确认用途、时长、用户指定与授权。generate_music 仅本机 ACE，generate_sound 仅已登录的 ChatGPT Sound。分开授权、各自排队，提交后不能跨工具重试。recover_sound 只查询原任务。保留人工审核，禁止记录私有回执、下载地址或提交续作文件。自动化测试使用模拟连接。
+
 角色复用以 studio/casting.ts 和 casting 返回值为准。先查有效项目权限和最新索引，再用 import_global 的 matchScript 补空位。只给真正缺少的定妆或音色准备候选，不替用户确认。授权或目录变更后重读项目，不缓存全局库权限。
 
 素材绑定以 studio/prep.ts 为准，保留旧版 refs 的读取能力。拍前规则写入 studio/assessment.ts，生成前请保持前端预览与服务端原文一致。作品重命名和归档只更新记录。原始媒体、已选素材与人工意见不得被自动覆盖。

@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { build } from 'esbuild'
 
 // Exercise actual action contracts and queue assembly without a server or inference.
-export async function actionFixture(t, saved = {}) {
+export async function actionFixture(t, saved = {}, soundRpc) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'shotweave-action-'))
   t.after(() => {
     assert.equal(path.dirname(home), path.resolve(os.tmpdir()))
@@ -36,7 +36,11 @@ export async function actionFixture(t, saved = {}) {
         export {prepareMusicGuide,musicMix,estimateBeat} from './studio/music-media'
         export {serviceState,composeMusic,reserveGenerator,inspectAce,gpuIdle} from './studio/ace'
         export {render,inspect} from './studio/media'
-        export {pump} from './studio/queue'
+        export {pump,cancel,recover,queueView} from './studio/queue'
+        export {selectAudio} from './studio/audio-route'
+        export {parseSound,soundInput,receiveSound} from './studio/sound'
+        export {connectSound} from './studio/codex-sound'
+        ${soundRpc ? "export {setRpc} from './studio/codex-session'" : ''}
         export {gpuLease} from './studio/lease'
         export {projectSummaries} from './studio/project-manager'
         export {addMedia, choose} from './studio/queue'
@@ -54,11 +58,33 @@ export async function actionFixture(t, saved = {}) {
     platform: 'node',
     format: 'cjs',
     bundle: true,
+    // Only the account boundary is stubbed. Never launch Codex for a Sound test.
+    plugins: soundRpc
+      ? [
+          {
+            name: 'offline-codex',
+            setup(builder) {
+              builder.onLoad({ filter: /[\\/]codex-session\.ts$/ }, () => ({
+                contents: `
+            let rpc
+            export function setRpc(fn){ rpc=fn }
+            export async function codexSession(feature,problem,signal,work) {
+              if(feature!=='sound'||!rpc) throw Error('Unexpected Codex session')
+              return work('',(method,params)=>rpc(method,params,signal))
+            }
+          `,
+                loader: 'js',
+              }))
+            },
+          },
+        ]
+      : [],
     loader: { '.md': 'text' },
     outfile,
     define: { 'process.env.SHOTWEAVE_HOME': JSON.stringify(home) },
   })
   const api = createRequire(import.meta.url)(outfile)
+  if (soundRpc) api.setRpc(soundRpc)
   api.switchData()
   return api
 }

@@ -4,6 +4,7 @@ export const projectScopes = [
   'generate_image',
   'generate_video',
   'generate_music',
+  'generate_sound',
   'export',
 ] as const
 export type ProjectScope = (typeof projectScopes)[number]
@@ -14,6 +15,7 @@ export const scopeLabels: Record<Scope, string> = {
   generate_image: '图片生成',
   generate_video: '视频生成',
   generate_music: '本地音乐生成',
+  generate_sound: 'ChatGPT Sound 云端音频',
   export: '明确要求后导出',
   install: '安装',
 }
@@ -35,10 +37,11 @@ export function hasRight(rights: readonly ProjectScope[] | undefined, scope: Sco
 
 export type Review = 'pending' | 'approved' | 'changes'
 export type Media = 'image' | 'audio' | 'video'
-export type Action = 'image' | 'music' | 'video' | 'enhance' | 'repair' | 'export' | 'install'
+export type Action = 'image' | 'music' | 'sound' | 'video' | 'enhance' | 'repair' | 'export' | 'install'
 export const jobScope = {
   image: 'generate_image',
   music: 'generate_music',
+  sound: 'generate_sound',
   video: 'generate_video',
   enhance: 'generate_video',
   repair: 'generate_video',
@@ -98,6 +101,7 @@ export type RequestNote = {
   closed?: boolean
 }
 export type Asset = {
+  sound?: import('./audio-route').SoundSource
   ace?: import('./music').MusicSource
   screening?: import('./screening').Screening
   retake?: RetakeRecord
@@ -247,6 +251,7 @@ export type RetakeRecord = {
   estimated: number
 }
 export type Job = {
+  sound?: { kind: import('./audio-route').SoundBrief['kind']; seconds?: number; recoverable?: boolean }
   retake?: RetakeRecord
   id: string
   project: string

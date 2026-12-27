@@ -89,7 +89,14 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       assert.equal(annotations.idempotentHint, reads.has(name), name)
       assert.equal(
         annotations.openWorldHint,
-        ['install_profile', 'inspect_environment', 'setup_plan'].includes(name),
+        [
+          'install_profile',
+          'inspect_environment',
+          'setup_plan',
+          'inspect_music',
+          'generate_sound',
+          'recover_sound',
+        ].includes(name),
         name,
       )
       if (
@@ -101,6 +108,8 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
           'request_image',
           'generate_shot',
           'generate_music',
+          'generate_sound',
+          'recover_sound',
           'create_mv_shots',
           'capture_reference',
           'prepare_motion',

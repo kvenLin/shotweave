@@ -108,7 +108,20 @@ import { showInExplorer } from './explorer'
 import { deliverCovers, deliverFilm } from './film-delivery'
 import { publisher } from './publisher'
 import { CoverImages } from './cover-images'
-import { enqueue, choose, queueView, retry, pending, cancel, pump, addMedia } from './queue'
+import {
+  enqueue,
+  choose,
+  queueView,
+  retry,
+  pending,
+  cancel,
+  pump,
+  addMedia,
+  resumeSound,
+  recheckSound,
+} from './queue'
+import { selectAudio, aceReady, type Intent } from './audio-route'
+import { inspectSound } from './codex-sound'
 import { studioAddress } from './lifecycle'
 
 export function desktop(program: string, args: string[]) {
@@ -221,7 +234,7 @@ function newProject(a: any) {
     music: '',
     musicGain: 0.14,
     // Existing grants and newly created projects both require an explicit opt-in for music.
-    rights: projectScopes.filter((scope) => scope !== 'generate_music'),
+    rights: projectScopes.filter((scope) => scope !== 'generate_music' && scope !== 'generate_sound'),
     ...(a.privateCast ? { shareGlobal: false } : {}),
     exports: [],
   }
@@ -612,6 +625,7 @@ export async function invoke(
         throw e
       }
       imageWorker.recheck()
+      recheckSound()
       log(actor, '修改设置', Object.keys(a).join(' / '))
       setImmediate(pump)
       return { ok: true }
@@ -624,6 +638,7 @@ export async function invoke(
       if (!matched) commit(p)
       activate(p.id)
       imageWorker.recheck()
+      recheckSound()
       log(actor, '创建项目', p.title, p.id)
       return {
         project: p.id,
@@ -736,6 +751,7 @@ export async function invoke(
       guard(!imageWorker.busy, '当前项目正在生图，请完成后再切换，以免中断任务')
     activate(current.id)
     imageWorker.recheck()
+    recheckSound()
     return true
   }
   if (name === 'get_project')
@@ -1226,12 +1242,42 @@ export async function invoke(
       break
     }
     case 'inspect_music': {
-      const [ace, estimate] = await Promise.all([inspectAce(), a.asset ? analyzeBeat(p, a.asset) : undefined])
+      const intent: Intent | undefined = a.intent
+      const local = !agent || hasRight(p.rights, 'generate_music')
+      const online = !agent || hasRight(p.rights, 'generate_sound')
+      const check =
+        online &&
+        (a.checkSound ??
+          (!!intent && intent.provider !== 'ace' && intent.kind !== 'vocals' && intent.duration <= 180))
+      const [ace, estimate, sound] = await Promise.all([
+        inspectAce(),
+        a.asset ? analyzeBeat(p, a.asset) : undefined,
+        check ? inspectSound() : undefined,
+      ])
       checkRev(current, rev)
       if (agent) auth('read', current)
       // Long songs can exceed the per-plan shot limit. Keep the edit and service
       // status available so that callers can adjust the split without losing work.
-      const song = { revision: rev, ace, estimate, master: p.music, gain: p.musicGain, timeline: p.mv }
+      const access = {
+        ace: { allowed: local, ready: aceReady(ace) },
+        sound: { allowed: online, ready: sound?.ready },
+      }
+      const route = intent ? selectAudio(intent, access) : undefined
+      if (route?.provider === 'sound' && route.ready && !sound) {
+        route.ready = false
+        route.reason = '尚未检测 Sound 连接。请带 intent 重新检查，或传 checkSound=true。'
+      }
+      const song = {
+        revision: rev,
+        ace,
+        estimate,
+        master: p.music,
+        gain: p.musicGain,
+        timeline: p.mv,
+        access,
+        sound,
+        route,
+      }
       if (!p.mv) return song
       try {
         return { ...song, plan: planMusic(p) }
@@ -1243,6 +1289,14 @@ export async function invoke(
       const { project, revision, ...options } = a
       return { job: enqueue(actor, 'music', p, undefined, options) }
     }
+    case 'generate_sound': {
+      guard(p.id !== 'global', 'Sound 需要具体项目')
+      guard(a.kind === 'instrumental' || a.bpm === undefined, '只有纯音乐可指定 BPM')
+      const { project, revision, ...brief } = a
+      return { job: enqueue(actor, 'sound', p, undefined, brief), provider: 'sound' }
+    }
+    case 'recover_sound':
+      return resumeSound(p, a.job, actor)
     case 'edit_music': {
       const { project, revision, ...changes } = a
       editMusic(p, changes)
@@ -1543,7 +1597,10 @@ export async function invoke(
   Object.assign(current, p)
   commit(current)
   if (direct) void imageWorker.enqueue(direct)
-  if (name === 'rights') imageWorker.recheck()
+  if (name === 'rights') {
+    imageWorker.recheck()
+    recheckSound()
+  }
   if (name === 'manage_image_task' && a.action === 'cancel') imageWorker.cancel(a.task)
   log(actor, name, (s ? s.title : p.title) + (a.decision ? ' · ' + a.decision : ''), p.id)
   const report = [

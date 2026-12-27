@@ -1,6 +1,6 @@
 import { topics, facialActions, scales, moves, skinStates, reviewLabels } from './acting'
 import { qualities } from './video'
-import { musicRequest, musicEdit, musicApply } from './music-schemas'
+import { musicRequest, musicEdit, musicApply, audioIntent, soundRequest } from './music-schemas'
 import { phases } from './action-timing'
 import { z } from 'zod'
 import { channels, coverSizes, coverSlots, biliRatios, type CoverRatio } from './publication'
@@ -411,7 +411,7 @@ export const tools = {
   ),
   list_projects: tool(
     'read',
-    '列出已授权项目和当前项目 casting。每个项目的 rights 使用 generate_image、generate_video 和 generate_music 区分图片、视频和本地音乐生成权限。',
+    '列出已授权项目和当前项目 casting。rights 中 generate_image、generate_video、generate_music（本地 ACE）、generate_sound（ChatGPT Sound）独立授权。',
     z.object({}),
   ),
   list_films: tool(
@@ -693,8 +693,23 @@ export const tools = {
   ),
   inspect_music: tool(
     'read',
-    '读取本机 ACE 状态与当前 MV 时间轴、歌词标记和待追加分镜。不会启动模型。传 asset 可用 CPU 估算节拍。',
-    z.object({ ...pid, asset: key.optional() }),
+    '读取 MV、候选和 ACE 状态。传 intent={kind,duration,provider:"auto"} 按用途、时长、授权和连接检查推荐 route.tool。checkSound 可单查 Sound。只探测连接，不提交描述或生成。传 asset 估算节拍。',
+    z.object({
+      ...pid,
+      asset: key.optional(),
+      intent: audioIntent.optional(),
+      checkSound: z.boolean().optional(),
+    }),
+  ),
+  generate_sound: tool(
+    'generate_sound',
+    '通过本机已登录的 Codex 调用 ChatGPT Sound 制作纯音乐、环境声或音效，0.1–180 秒。先用 inspect_music 选路。仅提交描述、类别、时长、BPM 和种子。用 list_jobs 取进度，完成后 inspect_voice 试听。不要重复调用或自行换工具。',
+    soundRequest,
+  ),
+  recover_sound: tool(
+    'generate_sound',
+    '仅当 list_jobs 的 sound.recoverable 为真时，凭镜织 job 恢复原 Sound 结果。不会再生成，不能传云端任务号。',
+    z.object({ ...pid, job: key, revision: z.number().int().positive() }),
   ),
   generate_music: tool(
     'generate_music',
@@ -926,7 +941,7 @@ export const tools = {
   ),
   list_jobs: tool(
     'read',
-    '查询镜织统一队列，返回进度、阶段、视频权重、路径、预算、可用的采样步数、显卡负载与结果 ID。includeImages 同时列出等待领取和制作中的客户端图片任务。',
+    '查询镜织统一队列，返回进度、阶段、视频权重、路径、预算、可用的采样步数、显卡负载与结果 ID。Sound 与本机分别排队，sound.recoverable 表示可查询原任务。includeImages 同时列出等待领取和制作中的客户端图片任务。',
     z.object({
       job: key.optional(),
       includeImages: z.boolean().optional(),
@@ -940,7 +955,7 @@ export const tools = {
   // The project and actual required scope are resolved from the stored job in actions.ts.
   cancel_job: tool(
     'generate_video',
-    '取消 AI 提交的本地任务，按原任务类型检查权限。',
+    '取消 AI 提交的任务，按原任务类型检查权限。取消 Sound 只会停止本机接收，云端可能仍在处理。',
     z.object({ job: key }),
   ),
   export_film: tool(

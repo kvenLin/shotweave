@@ -79,6 +79,8 @@ async function discover() {
       'inspect_video',
       'inspect_pose',
       'generate_music',
+      'generate_sound',
+      'recover_sound',
       'inspect_music',
       'edit_music',
       'create_mv_shots',
@@ -163,6 +165,21 @@ try {
   const music = await call('inspect_music', { project })
   assert.equal(music.master, '')
   assert.equal(typeof music.ace.installed, 'boolean')
+  const effect = await call('inspect_music', { project, intent: { kind: 'effect', duration: 1.2 } })
+  assert.equal(effect.route.tool, 'generate_sound')
+  assert.equal(effect.route.ready, false)
+  assert.equal(effect.access.sound.allowed, false)
+  assert.equal(effect.sound, undefined)
+  await assert.rejects(
+    call('generate_sound', {
+      project,
+      revision: effect.revision,
+      kind: 'effect',
+      caption: 'single tap',
+      duration: 1.2,
+    }),
+    /ChatGPT Sound/,
+  )
   const preview = await call('inspect_prompt', { project, shot })
   const { video } = preview
   assert.equal(video.mode, 'reference')

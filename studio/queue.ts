@@ -2,6 +2,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import {
   prefs,
+  projects,
   findProject,
   ensure,
   guard,
@@ -18,6 +19,7 @@ import {
 } from './base'
 import { generate, recipe, videoInfo, waitForBridge } from './tela'
 import { composeMusic, reserveGenerator } from './ace'
+import { runSoundJob, soundProject } from './sound-worker'
 import { sameMusicGuide } from './music'
 import { cleanLatents, storeLatent } from './latent'
 import { assess } from './assessment'
@@ -51,10 +53,26 @@ const persist = () => {
 }
 export const pending = (j: Job) => j.state === 'queued' || j.state === 'running'
 let active: AbortController | undefined
+let cloud: { job: Job; controller: AbortController } | undefined
 export function recover() {
   for (const j of jobs.filter(pending)) {
     j.state = 'failed'
     j.message = '启动前任务已中断，请核对本地输出后重试'
+    if (j.action === 'sound' && j.sound) {
+      const candidate = projects.get(j.project)?.assets.find((a) => a.sound?.job === j.id)
+      if (candidate) {
+        j.result = candidate.id
+        j.progress = 1
+        j.state = 'done'
+        j.message = '已恢复 Sound 候选'
+        delete j.recipe.task
+      } else {
+        j.sound.recoverable = !!j.recipe.task && !j.recipe.recovered
+        j.message = j.sound.recoverable
+          ? '已中断，可查询原 Sound 任务'
+          : 'Sound 连接已中断，请核对原账号记录。不会自动重发。'
+      }
+    }
   }
   persist()
 }
@@ -135,8 +153,9 @@ export function enqueue(
     guard(!problems.length, problems.join(' · '))
     guard(!jobs.some((j) => j.project === pid && pending(j)), '请等待该项目的队列完成')
     spec = { revision: p.rev, size: opts.size }
-  } else if (action === 'music') {
+  } else if (action === 'music' || action === 'sound') {
     guard(p && !s, '音乐生成需要项目')
+    if (action === 'sound') spec = { brief: opts }
   } else if (action !== 'install') {
     guard(s && p, '找不到镜头')
     if (action === 'repair') {
@@ -167,6 +186,7 @@ export function enqueue(
           ? '连续长镜头'
           : {
               music: 'ACE 原创音乐',
+              sound: 'ChatGPT Sound',
               video: '生成视频',
               enhance: action === 'enhance' ? upscalers[spec.upscaler as keyof typeof upscalers] : '超分',
               repair: '接戏修复',
@@ -192,6 +212,7 @@ export function enqueue(
     progress: 0,
     recipe: spec,
     music: action === 'music' ? {} : undefined,
+    sound: action === 'sound' ? { kind: opts.kind } : undefined,
     enhancement: action === 'enhance' ? spec : undefined,
     retryOf,
     video:
@@ -219,9 +240,10 @@ export function queueView(source: Job[] = jobs, history = 120) {
   const running = source.filter((j) => j.state === 'running')
   const waiting = source.filter((j) => j.state === 'queued').reverse()
   const ended = history ? source.filter((j) => !pending(j)).slice(0, history) : []
-  let position = 0
+  let position = 0,
+    cloudPosition = 0
   return [...running, ...waiting, ...ended].map(({ recipe, ...j }) => {
-    if (j.state === 'queued') j.position = ++position
+    if (j.state === 'queued') j.position = j.action === 'sound' ? ++cloudPosition : ++position
     if (j.started)
       j.elapsedSeconds = Math.floor(
         ((j.state === 'running' ? Date.now() : Date.parse(j.updated)) - Date.parse(j.started)) / 1000,
@@ -313,18 +335,66 @@ function monitor(j: Job) {
 export function cancel(jobId: string) {
   const j = jobs.find((x) => x.id === jobId)
   guard(j && pending(j), '任务已结束')
-  if (j.state === 'running') active?.abort()
-  else {
+  if (j.state === 'running') {
+    if (j.action === 'sound') {
+      if (cloud?.job === j) cloud.controller.abort()
+    } else active?.abort()
+  } else {
     j.state = 'cancelled'
     j.updated = now()
     j.message = '已取消'
     persist()
   }
 }
+export function resumeSound(p: Project, job: string, actor: Actor) {
+  const j = jobs.find((entry) => entry.id === job && entry.project === p.id && entry.action === 'sound')
+  guard(
+    j && j.state === 'failed' && j.sound?.recoverable && j.recipe.task && j.recipe.submitted,
+    '没有可恢复的 Sound 原任务',
+  )
+  guard(actor === 'human' || j.actor === 'agent', '不能接管由用户发起的 Sound 任务')
+  guard(
+    !jobs.some((v) => v.project === p.id && v.action === 'sound' && pending(v)),
+    '请先等待当前 Sound 任务完成',
+  )
+  j.state = 'queued'
+  j.updated = now()
+  j.sound.recoverable = false
+  j.message = '等待查询原 Sound 任务'
+  persist()
+  log(actor, '查询 Sound 原任务', j.title, p.id)
+  setImmediate(pump)
+  return { job: j.id }
+}
+export function recheckSound() {
+  if (cloud) {
+    try {
+      soundProject(cloud.job)
+    } catch {
+      cloud.controller.abort()
+    }
+  }
+}
+async function pumpSound() {
+  if (cloud || cfg.paused) return
+  const job = jobs.findLast((j) => j.state === 'queued' && j.action === 'sound')
+  if (!job) return
+  const controller = new AbortController()
+  cloud = { job, controller }
+  try {
+    await runSoundJob(job, controller.signal, persist)
+  } finally {
+    cloud = undefined
+    setImmediate(pump)
+  }
+}
 export async function pump() {
-  if (active || cfg.paused) return
-  const j = jobs.findLast((job) => job.state === 'queued')
-  if (!j) return
+  if (cfg.paused) return
+  const sound = pumpSound()
+  if (active) return sound
+  const j = jobs.findLast((job) => job.state === 'queued' && job.action !== 'sound')
+  if (!j) return sound
+  void sound.catch(() => {})
   active = new AbortController()
   const signal = active.signal
   const report = (v: number, message: string) => {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { audioKinds, providers } from './audio-route'
 
 const id = z.string().uuid()
 const revision = z.number().int().positive()
@@ -20,6 +21,20 @@ export const musicRequest = z.object({
   duration: z.number().int().min(2).max(600),
   seed: z.number().int().min(0).max(4294967295).optional(),
   bpm: bpm.int().optional(),
+})
+export const audioIntent = z.strictObject({
+  provider: z.enum(providers).default('auto'),
+  kind: z.enum(audioKinds),
+  duration: z.number().min(0.1).max(600).multipleOf(0.1),
+})
+export const soundRequest = z.object({
+  ...project,
+  name: musicRequest.shape.name,
+  caption: musicRequest.shape.caption.describe('听感描述，不含剧本、个人信息或歌词。只生成非语音音频。'),
+  kind: z.enum(['instrumental', 'effect', 'ambience']).default('instrumental'),
+  duration: z.number().min(0.1).max(180).multipleOf(0.1),
+  seed: musicRequest.shape.seed,
+  bpm: musicRequest.shape.bpm,
 })
 export const musicEdit = z.object({
   ...project,

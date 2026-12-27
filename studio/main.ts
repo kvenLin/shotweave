@@ -278,7 +278,8 @@ async function mcp() {
     { name: 'shotweave', version },
     {
       instructions:
-        '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。核对目标项目 rights，生成图片或封面需 generate_image，生成视频、超分或修复接戏需 generate_video，本机 ACE 原创音乐需 generate_music。使用 open_studio(page=music)、inspect_music、edit_music、create_mv_shots。保持主音乐连续，音频引导不保证口型同步。权限不足请提示用户在「AI 接入」中开启对应项目权限。' +
+        '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。核对目标项目 rights，生成图片或封面需 generate_image，生成视频、超分或修复接戏需 generate_video。权限不足提示用户在「AI 接入」开启对应项目权限。' +
+        ' 音频用 open_studio(page=music)。先 inspect_music 传 intent={kind,duration,provider:"auto"}，按用户指定和 route.ready 选择 route.tool。纯音乐 instrumental、音效 effect 和环境声 ambience 优先 generate_sound（ChatGPT Sound，需同名项目权限），本机、演唱 vocals 或超过 180 秒的音乐选 generate_music（ACE，需独立权限）。只写必要声音描述，不传剧本或私有数据。list_jobs 跟踪，sound.recoverable 才用 recover_sound 查原任务，拦截或结果不明时不重发、不换工具。用 inspect_voice 试听，edit_music 混音、create_mv_shots 拆镜。保持主音乐连续，音频引导不保证口型同步。' +
         '优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +
         imageInstructions +
         ' 用户要把已经剪好的本地视频入库时，读取 get_project.inbox，放入 H.264 MP4 后调用 import_film。按需用 set_film_covers 设置共用或分平台封面，再查 list_films 核对。入库不授权定稿、导出或发稿。' +
@@ -298,7 +299,13 @@ async function mcp() {
       readOnlyHint: effect === 'read',
       idempotentHint: effect === 'read',
       destructiveHint: !['read', 'open', 'add'].includes(effect),
-      openWorldHint: effect === 'install' || name === 'inspect_environment' || name === 'setup_plan',
+      openWorldHint:
+        effect === 'install' ||
+        name === 'inspect_environment' ||
+        name === 'setup_plan' ||
+        name === 'generate_sound' ||
+        name === 'recover_sound' ||
+        name === 'inspect_music',
     }
     const schema = { description: t.desc, inputSchema: t.shape.shape, annotations }
     server.registerTool(name, schema, async (args: any) => {

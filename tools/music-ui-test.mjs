@@ -21,7 +21,8 @@ const ff = (...args) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', ...ar
 const error = []
 let child, browser, app, page
 async function capture(name) {
-  if (output) await page.screenshot({ path: path.join(output, 'music-' + name + '.png') })
+  if (output)
+    await page.screenshot({ path: path.join(output, 'music-' + name + '.png'), animations: 'disabled' })
 }
 try {
   fs.writeFileSync(file('config.json'), JSON.stringify({ paused: true }))
@@ -86,14 +87,23 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error' && !m.text().includes('favicon')) error.push(m.text())
   })
-  await page.route('**/*', (route) =>
-    route
-      .request()
-      .url()
-      .startsWith(app + '/')
-      ? route.continue()
-      : route.abort(),
-  )
+  let connected = false,
+    checks = 0
+  await page.route('**/*', async (route) => {
+    const req = route.request()
+    if (!req.url().startsWith(app + '/')) return route.abort()
+    if (req.url() === app + '/api' && req.method() === 'POST') {
+      const { name, args } = req.postDataJSON()
+      if (name === 'inspect_music' && args.checkSound) {
+        assert.deepEqual(Object.keys(args).sort(), ['checkSound', 'project'])
+        checks++
+        return route.fulfill({
+          json: { sound: { ready: connected, detail: connected ? '模拟连接已就绪' : '模拟连接不可用' } },
+        })
+      }
+    }
+    return route.continue()
+  })
   await page.goto(app)
   const button = (name) => page.getByRole('button', { name, exact: true })
   const fill = (name, value) => page.getByLabel(name, { exact: true }).fill(value)
@@ -110,12 +120,58 @@ try {
   await page.getByPlaceholder(/晨光 · 木琴版/).fill('本地试听')
   await page.getByPlaceholder(/清晨的水面/).fill('Original test pulse, no vocals')
   await fill('目标秒数', '8')
+  const route = page.locator('.mv-route')
+  assert.equal(await button('自动选择').getAttribute('aria-pressed'), 'true')
+  assert.match(await route.innerText(), /ChatGPT Sound/)
+  await button('用 Sound 生成').click()
+  await page.getByText('模拟连接不可用').waitFor()
+  assert.equal(checks, 1)
+  assert.equal((await state()).jobs.length, 0)
+  connected = true
+  await button('检测 Sound').click()
+  await page.getByText('模拟连接已就绪').waitFor()
+  assert.equal(checks, 2)
+  assert.match(await route.innerText(), /ChatGPT Sound/)
+  await button('演唱').click()
+  assert.match(await route.innerText(), /ACE Music Flash/)
+  await page.getByPlaceholder(/在这里写下主歌/).fill('Not part of the cloud request')
+  await button('ChatGPT Sound').click()
+  assert(await button('用 Sound 生成').isDisabled())
+  await button('自动选择').click()
+  await button('环境声').click()
+  assert.match(await route.innerText(), /Sound/)
+  await button('音效').click()
+  assert.equal(await button('音效').getAttribute('aria-pressed'), 'true')
+  await fill('目标秒数', '1.2')
+  await capture('sound')
+  assert.equal((await state()).config.paused, true)
+  await button('用 Sound 生成').click()
+  await page.locator('.mv-job').waitFor()
+  const [sound] = (await state()).jobs
+  assert.equal(sound.action, 'sound')
+  assert.equal(sound.sound.kind, 'effect')
+  assert.equal(sound.state, 'queued')
+  assert(!JSON.stringify(sound).includes('Not part of the cloud request'))
+  await ui('cancel_job', { job: sound.id })
+  await page.locator('.mv-job').filter({ hasText: '已取消' }).waitFor()
+  await button('纯音乐').click()
+  await fill('目标秒数', '181')
+  assert.match(await route.innerText(), /ACE Music Flash/)
+  await fill('目标秒数', '8')
+  await page.setViewportSize({ width: 960, height: 720 })
+  await capture('compose-compact')
+  assert(await page.locator('.mv-compose').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await page.setViewportSize({ width: 1440, height: 920 })
+  console.log('Automatic selection, pinned provider, cloud audio and local queue isolation verified')
+  await button('本机 ACE').click()
   const status = await page.locator('.mv-aside small').first().innerText()
   console.log('native availability', status)
   if (/本机可用|本机已就绪/.test(status)) assert(await button('加入生成队列').isEnabled())
   if (await button('加入生成队列').isEnabled()) {
     await button('加入生成队列').click()
-    await page.locator('.mv-job').waitFor()
+    await page.waitForFunction(async () =>
+      (await (await fetch('/state')).json()).jobs.some((j) => j.action === 'music' && j.state === 'queued'),
+    )
     const [job] = (await state()).jobs
     assert.equal(job.action, 'music')
     assert.equal(job.state, 'queued')

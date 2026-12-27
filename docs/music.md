@@ -1,12 +1,32 @@
-# 本机原创音乐与 MV
+# 原创配乐、音效与 MV
 
-适用镜织 0.31.1。可以只导入自己的音乐，也可以从装好本地模型的 ACE Music Flash 开始。请只使用原创或有相应使用权的音频、歌词与画面。用户在工作台确认歌曲和选片。生成、分镜和导出分开提交。
+适用镜织 0.32.0。可使用项目已有的音频、已连接的 ChatGPT Sound 或本机 ACE Music Flash。请只使用原创或有相应使用权的音频、歌词与画面。用户在工作台确认歌曲和选片。生成、分镜和导出分开提交。
+
+## 让 AI 选择工具
+
+在「设置 → AI 接入 → 项目权限」保留读取，按需开启「ChatGPT Sound 云端音频」「本地音乐生成」，保存设置。两个开关彼此独立，升级不会为项目添加新的生成权限。让 AI 自动选择时可同时开启两项。只允许在本机处理时，仅开启本地音乐生成，并说明本机要求。
+
+| 用途 | 自动选择 | 可接受的时长 |
+| --- | --- | --- |
+| 纯音乐、片头、过场 | 优先 ChatGPT Sound。仅本机获准或连接检查发现 Sound 不可用时，可在提交前选择已授权且可用的 ACE | Sound 每次 0.1–180 秒，步长 0.1 秒 |
+| 单次音效、连续环境声 | ChatGPT Sound | 0.1–180 秒，步长 0.1 秒 |
+| 按原创歌词演唱、超过 180 秒的配乐 | 本机 ACE Music Flash | 2–600 整秒 |
+
+指定工具时会保留选择。工具无法处理请求时，先调整目标或解决授权与连接问题。不会把歌词发送给 Sound 演唱，也不会因生成报错、被拦截或结果不明而切换服务。已完成的配乐可放在主轨，风声、脚步和碰撞声等可在附加轨调整起点、音量和淡入淡出。
+
+### 连接 ChatGPT Sound
+
+在本机 Codex 登录 ChatGPT 并启用 Sound。进入「音乐 MV → 创作」，点「检测 Sound」只检查连接，不生成音频。AI 传入适用的用途和时长时也会先检查。工作台通过本机 Codex 临时只读会话调用指定的 Sound 工具。无需在镜织中填写密钥。若发现不到工具，请确认本机 Codex 支持应用、账号可用且已启用 Sound。无法定位命令时可把 `SHOTWEAVE_CODEX` 指向 Codex 可执行文件，再重启镜织。
+
+生成会使用登录账号，可能消耗额度。Sound 会收到声音描述、用途、目标时长及可选的节拍提示与种子。项目名称、候选名、分镜、素材、歌词栏和本地路径不会自动附加。描述中请勿填写隐私信息。根据账号设置，服务可能保留音频和提示记录。
+
+同一工作台的 Sound 任务独立串行，可与本机视频任务并行。已提交的请求即使本地取消也可能在云端完成。遇到断线或长时间等待，仅当队列出现「查询原任务」时使用该按钮，不要重复提交。工作台会验证音频并保留项目内候选，收到的续作数据单独保存，不在公开文件列表中展示。
 
 ## 先做一段可以试听和剪辑的小样
 
 1. 启动当前构建，点击「新建项目」，勾选「空白 MV 项目」，选择画幅。已有项目可直接点顶部「音乐 MV」。需要从第一拍重新编排完整歌曲时，建议使用空白项目。现有项目只从最后一镜后面追加。
-2. 点击「导入音乐」，选择 WAV、FLAC、MP3、M4A、OGG 或 Opus。文件会复制进项目，原文件保持不变。也可以点「创作」，输入描述、目标秒数和可选的候选名、原创歌词、BPM、种子，再点「加入生成队列」。歌词留空用于器乐。第一次启动本机模型需要预热。
-3. 在左侧点不同候选试听。ACE 候选的「创作记录」可以把描述和原始词稿重新载入表单，种子留空，手动确认后才会提交新版本。点「设为主音乐」，听完后自行点击「审核通过」。新音乐不会自动替换主音乐，也不会自动通过。
+2. 点击「导入音乐」，选择 WAV、FLAC、MP3、M4A、OGG 或 Opus。文件会复制进项目，原文件保持不变。也可以点「创作」，选择用途和工具，填入描述与秒数。按需填写名称、歌词、BPM 和种子。确认推荐工具后点击对应的生成按钮。首次运行本机模型需要预热。
+3. 在左侧点不同候选试听。生成候选的「创作记录」可以把描述和适用的词稿重新载入表单，种子留空，手动确认后才会提交新版本。点「设为主音乐」，听完后自行点击「审核通过」。新音乐不会自动替换主音乐，也不会自动通过。
 4. 点击「估算节拍」试听核对，合适时点击「采用估算」。也可手填速度、第一拍秒数和每镜拍数。例如 120 BPM、每镜 8 拍时，常规切点相距 4 秒。点击波形定位，键盘左右方向键跳一拍。
 5. 选择按节拍、歌词行或音乐结构切镜。可在播放位置添加段落，填写段名和可选的英文画面描述。右侧的全片画面描述用作默认场景，段落描述优先。未填描述时用歌词和创意中的关键词匹配本地场景模板，没有匹配时使用纸船示范。模板是起稿辅助，逐镜核对画面是否符合歌曲。生成前可点击预览卡片听相应段落。
 6. 在混音区调节主音乐，添加需要的独立音轨。保存时间轴，点击「追加 N 镜」。这一步只写分镜。进入分镜表可以修改动作、镜头、参考、生成时长和提示词，再到「视频生成」逐镜拍摄。也可以在剪辑台导入已有视频。
@@ -43,11 +63,21 @@
 
 ## MCP 调用顺序
 
-先用 `list_projects`、`pending_work`、`get_cast` 和 `get_project` 确认当前项目及权限。`open_studio` 可传 `page="music"`。新建空白项目时传 `shots: []`。除读取外，修改需要 `write`，生成音乐另需 `generate_music`，拍摄另需 `generate_video`。项目音乐生成权限默认关闭，由用户在「AI 接入」勾选。本地插件代码更新后需重新加载相应版本，已打开的旧会话可能仍只看见原工具。
+例如，用户要 1.2 秒木门轻响，先调用 `inspect_music`，只传用途和时长，不必提交描述。
+
+```json
+{"project":"<项目 ID>","intent":{"kind":"effect","duration":1.2,"provider":"auto"}}
+```
+
+`kind` 支持 `instrumental`、`vocals`、`effect`、`ambience`。`provider` 支持 `auto`、`sound`、`ace`。检查 `route.ready`、`route.reason`。就绪后按 `route.tool` 的契约和返回的 revision 提交一次。本例应选 `generate_sound`，描述可写「木门轻轻扣上，近距离，带一点房间反射，干净收尾」。
+
+先用 `list_projects`、`pending_work`、`get_cast` 和 `get_project` 确认当前项目及权限。`open_studio` 可传 `page="music"`。新建空白项目时传 `shots: []`。除读取外，修改需要 `write`，本机 ACE 另需 `generate_music`，ChatGPT Sound 另需 `generate_sound`，拍摄另需 `generate_video`。两项音频生成权限默认关闭，由用户在「AI 接入」勾选。本地插件代码更新后需重新加载相应版本，已打开的旧会话可能仍只看见原工具。
 
 | 操作 | 主要参数和结果 |
 | --- | --- |
-| `inspect_music` | 传 project。可传项目内音频 asset 获取节拍估算。返回 ACE 状态、revision、主音乐、timeline 与 plan，计划过长时返回 planError。不会启动模型。 |
+| `inspect_music` | 传 project。可传 intent 做选路，也可单传 checkSound 验证连接，或传项目内音频 asset 估算节拍。返回 access、可用的 Sound 与 ACE 状态、revision、主音乐、timeline 与 plan。计划过长时返回 planError。不会启动生成。 |
+| `generate_sound` | 传 project、revision、caption、kind、duration，可加 name、seed，纯音乐还可加 bpm。用 `list_jobs` 跟踪，完成后用 `inspect_voice` 试听 result。 |
+| `recover_sound` | 仅当 `sound.recoverable` 为真时，传 project、最新 revision 和镜织 job 查询原任务。不会重新生成。 |
 | `generate_music` | 传 project、revision、caption、duration（2–600 整秒），可加 name、lyrics、bpm、seed。只创建一条本机任务。用 `list_jobs` 跟踪，取 result 音频 ID，`inspect_voice` 试听。已有文件可从项目 inbox 用 `attach_media` 导入。 |
 | `edit_music` | 传 project、revision 和要修改的字段。master 为项目内音频 ID。split 可选 `beats`、`lyrics`、`sections`。offset、sections[].at、tracks[].at 均为秒。数组整体替换，其他字段省略时保留。更换 master 会重置时间轴。 |
 | `create_mv_shots` | 查 `inspect_music` 预览，待用户确认主音乐后用同一 revision 和 project 提交。mode 为 `text`、`frames` 或 `reference`，后两者需要项目内图片 image。返回新增镜头 ID，不启动视频生成。 |

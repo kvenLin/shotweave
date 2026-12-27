@@ -1,11 +1,11 @@
 ---
 name: shotweave
-description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、拆镜、配图、生成原声视频、用本机 ACE Music 创作原创歌曲和 MV、对项目视频逐帧审片、响应审片意见、提取接戏参考、检查镜头连续性、修复局部音画、调整剪点、按明确要求导出、将剪好的视频加入作品库、准备分平台封面。
+description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、拆镜、配图、生成原声视频、选择 ChatGPT Sound 或本机 ACE Music 创作配乐、音效、环境声、歌曲和 MV、对项目视频逐帧审片、响应审片意见、提取接戏参考、检查镜头连续性、修复局部音画、调整剪点、按明确要求导出、将剪好的视频加入作品库、准备分平台封面。
 ---
 
 # 镜织协作
 
-每次生成前先用 `list_projects` 核对目标项目的 `rights`。除 `read` 外，生成定妆照、参考图、首尾帧或封面需要 `generate_image`，生成视频、续拍、超分、局部重绘或接戏修复需要 `generate_video`，本机 ACE 原创音乐需要 `generate_music`。三项独立，音乐生成默认关闭。缺少权限时，提示用户在「设置 → AI 接入 → 项目权限」中开启相应项目权限。不能通过外部工具先生成再导入来绕过限制。已有素材的导入仍需 `write`。
+每次生成前先用 `list_projects` 核对目标项目的 `rights`。除 `read` 外，生成定妆照、参考图、首尾帧或封面需要 `generate_image`，生成视频、续拍、超分、局部重绘或接戏修复需要 `generate_video`，本机 ACE 原创音乐需要 `generate_music`，ChatGPT Sound 云端音频需要 `generate_sound`。四项权限独立，两项音频生成权限默认关闭。缺少权限时，提示用户在「设置 → AI 接入 → 项目权限」中开启相应项目权限。不能通过外部工具先生成再导入来绕过限制。已有素材的导入仍需 `write`。
 
 拍摄、评片与补拍自动使用[导演手册](../shotweave-director/SKILL.md)。跨会话接手时读 pending_work 的 unreviewedTakes、retakeQueue 和 directorBudget。查 get_direction 的 coach 复用适合本镜的经验，核对实发参考和前镜出点。生成后在当前委托范围内主动逐条用 get_direction 的 shot、screen.take 看画面并听原声，record_take_review 记录 lesson。先选已有候选或建议裁剪。只有获准且预算已开，才按[补拍步骤](../shotweave-director/references/performance-review.md)提交单一变量。不得代用户开启、刷新预算、发布全局经验、审核或导出。
 
@@ -15,10 +15,13 @@ description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、
 
 创作或重拍时读取[镜织短片导演](../shotweave-director/SKILL.md)，或调用 get_direction 获取同版手册、每镜实际音色和候选观察。用 inspect_voice 直接试听已生成视频，再用 record_take_review 记录每条视频的取舍。人工审核与这些建议独立。
 
-## 原创音乐与 MV
+## 原创音频与 MV
 
-1. 用 `open_studio(page="music")`。先看 `list_projects`、`pending_work`、`get_cast` 和 `get_project`。整首从零开始时可用 `create_project` 传 `shots: []`。用 `inspect_music` 读本机 ACE 状态和时间轴，不启动模型。只处理原创或已获授权的音乐及词稿。
-2. 用户指定本机 ACE 创作且项目有权限时，用 `generate_music` 传 project、revision、caption、duration 和可选 name、lyrics、bpm、seed。留空歌词用于器乐。只提交一次，用 `list_jobs` 跟踪。也可把已有音频放入项目 inbox 后用 `attach_media` 导入。用 `inspect_voice` 试听，用户在工作台通过审核。已有任务先等待，不能自行停掉外部服务或并发加载另一个模型。
+1. 用 `open_studio(page="music")`。先看 `list_projects`、`pending_work`、`get_cast` 和 `get_project`。整首从零开始时可用 `create_project` 传 `shots: []`。已有音频可用 `attach_media` 从项目 inbox 导入。只处理原创或已获授权的音乐及词稿。
+2. 创作前用 `inspect_music` 传 project 和 `intent={kind,duration,provider:"auto"}`。kind 取 instrumental（纯音乐）、effect（音效）、ambience（环境声）或 vocals（演唱）。用户指定工具或要求本地处理时用 sound 或 ace 锁定。按 `route.ready`、`route.tool`、`route.reason` 决策，未就绪时解释原因，不能擅改用户条件。
+   - 纯音乐优先用 ChatGPT Sound。音效和环境声用 Sound。调用 `generate_sound` 传 project、revision、kind、caption、duration（0.1–180 秒，步长 0.1），可加 name、seed，纯音乐可加 bpm。只写必要的原创声音描述，勿传身份信息、剧本、歌词、文件或账号资料。不要另调 Sound 生成同一份音频。
+   - 演唱、指定本机或超过 180 秒的音乐用本机 ACE。仅本地获准或连接检查发现 Sound 不可用时，也可按推荐使用已获准的 ACE。`generate_music` 传 project、revision、caption、duration（2–600 整秒）和可选 name、lyrics、bpm、seed。器乐留空歌词。不能自行停掉外部服务或并发加载另一个本机模型。
+   - 提交一次后用 `list_jobs` 跟踪。仅在 `sound.recoverable` 为真时用最新 revision、project 与镜织 job 调 `recover_sound` 查询原任务。禁止因拦截、错误、取消或结果不明而重发或切换工具。用 `inspect_voice` 试听 result，保留候选和人工确认。
 3. 用 `edit_music` 选择主音乐 master，设置 lyrics、bpm、offset、beats、sections、tracks、visual 和 split。先核对项目最新版本，更换主音乐会重置时间轴。可传 asset 给 `inspect_music` 估算节拍，核对 plan、planError 和时间，按同一 revision 调用 `create_mv_shots` 从已有画面末尾追加。逐镜 `edit_shot` 补画面和动作，保留人工剪点。
 4. 引导默认关闭。独立 H3 常规单采可启用 guide，按 `inspect_prompt` 返回的 video.music 检查主音乐与帧范围，传相同 revision、expectedPrompt 和参数给 `generate_shot`。对白、音色、双采、潜变量、续拍、重绘和桥接先关闭引导。禁止承诺演唱口型同步。
 5. 剪辑按 24 fps 对齐，主音乐只混一次，附加轨按秒进入。剪点或顺序变化后重新核对引导。每轨和视频的人工审核、导出确认沿用工作台门槛。检查生成原声时要与最终 MV 混音区分。

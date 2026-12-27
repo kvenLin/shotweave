@@ -34,7 +34,7 @@ export function newTimeline(p: Project, master: string): MusicTimeline {
   return {
     previous: p.mv?.previous ?? { music: p.music, gain: p.musicGain },
     lyrics: source?.lyrics ?? '',
-    bpm: source?.bpm ?? 120,
+    bpm: source?.bpm ?? asset(p, master)?.sound?.bpm ?? 120,
     offset: 0,
     beats: 8,
     sections: [],
