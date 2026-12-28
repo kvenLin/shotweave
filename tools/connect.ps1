@@ -44,7 +44,7 @@ if ($Local) {
 }
 $install = Invoke-ShotWeaveCodex plugin add shotweave@shotweave --json | ConvertFrom-Json
 $installed = $install.installedPath
-foreach ($part in @('mcp.cjs','app\main.cjs','skills\shotweave-director\SKILL.md','skills\shotweave\SKILL.md','.mcp.json')) {
+foreach ($part in @('mcp.cjs','app\main.cjs','skills\shotweave-director\SKILL.md','skills\shotweave-relyric\SKILL.md','skills\shotweave\SKILL.md','.mcp.json')) {
     if (!(Test-Path -LiteralPath (Join-Path $installed $part) -PathType Leaf)) { throw "Missing plugin file $part." }
 }
 $workspace = Join-Path $root '.data'
@@ -72,4 +72,4 @@ if ($AuthorizeCreation) {
     & $node (Join-Path $installed 'approvals.mjs') --enable
     if ($LASTEXITCODE) { throw 'Plugin installed. Could not verify creation permissions.' }
 }
-Write-Output "ShotWeave $($install.version) installed. MCP and both skills are enabled. Open a new Codex chat."
+Write-Output "ShotWeave $($install.version) installed. MCP and all three skills are enabled. Open a new Codex chat."

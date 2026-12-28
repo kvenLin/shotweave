@@ -98,7 +98,7 @@ import { bridgeInfo, videoInfo } from './tela'
 import { ingest, still, listen } from './media'
 import { inspectAce } from './ace'
 import { editMusic, planMusic, audioAsset } from './music'
-import { analyzeBeat, musicWave } from './music-media'
+import { musicWave } from './music-media'
 import { reference, selected, transition } from './transition'
 import { analyzeMotion, prepareMotion, inspectMotion, discard } from './motion-media'
 import { motionLinked } from './motion'
@@ -120,8 +120,8 @@ import {
   resumeSound,
   recheckSound,
 } from './queue'
-import { selectAudio, aceReady, type Intent } from './audio-route'
-import { inspectSound } from './codex-sound'
+import { inspectMusic } from './music-inspect'
+import { prepareRewrite } from './relyrics/source'
 import { studioAddress } from './lifecycle'
 
 export function desktop(program: string, args: string[]) {
@@ -494,6 +494,7 @@ export async function invoke(
     case 'inspect_environment':
       return {
         ...(await diagnostics(a.checkUpdates)),
+        ace: await inspectAce(true),
         bridge:
           cfg.engine === 'mcp' || cfg.engine === 'auto'
             ? await bridgeInfo()
@@ -507,6 +508,10 @@ export async function invoke(
       }
     case 'setup_plan':
       return plan(a.profile, await resolveEngine(a.profile, a.engineVersion))
+    case 'install_relyric': {
+      if (agent) auth('install')
+      return { job: enqueue(actor, 'install', undefined, undefined, { profile: 'sheetsage2' }) }
+    }
     case 'install_profile': {
       const engineVersion = await resolveEngine(a.profile, a.engineVersion)
       if (agent) auth('install')
@@ -1241,48 +1246,20 @@ export async function invoke(
       extra = { reviewedAt: s.takeReviews[a.take].at }
       break
     }
-    case 'inspect_music': {
-      const intent: Intent | undefined = a.intent
-      const local = !agent || hasRight(p.rights, 'generate_music')
-      const online = !agent || hasRight(p.rights, 'generate_sound')
-      const check =
-        online &&
-        (a.checkSound ??
-          (!!intent && intent.provider !== 'ace' && intent.kind !== 'vocals' && intent.duration <= 180))
-      const [ace, estimate, sound] = await Promise.all([
-        inspectAce(),
-        a.asset ? analyzeBeat(p, a.asset) : undefined,
-        check ? inspectSound() : undefined,
-      ])
-      checkRev(current, rev)
-      if (agent) auth('read', current)
-      // Long songs can exceed the per-plan shot limit. Keep the edit and service
-      // status available so that callers can adjust the split without losing work.
-      const access = {
-        ace: { allowed: local, ready: aceReady(ace) },
-        sound: { allowed: online, ready: sound?.ready },
-      }
-      const route = intent ? selectAudio(intent, access) : undefined
-      if (route?.provider === 'sound' && route.ready && !sound) {
-        route.ready = false
-        route.reason = '尚未检测 Sound 连接。请带 intent 重新检查，或传 checkSound=true。'
-      }
-      const song = {
-        revision: rev,
-        ace,
-        estimate,
-        master: p.music,
-        gain: p.musicGain,
-        timeline: p.mv,
-        access,
-        sound,
-        route,
-      }
-      if (!p.mv) return song
-      try {
-        return { ...song, plan: planMusic(p) }
-      } catch (error) {
-        return { ...song, planError: (error as Error).message }
+    case 'inspect_music':
+      return inspectMusic(a, p, agent, () => {
+        const live = agent ? findProject(p.id) : collection(p.id)
+        if (agent) auth('read', live)
+        return live
+      })
+    case 'relyric_music':
+    case 'codex_relyric': {
+      const { project, revision, ...input } = a
+      const relyric = prepareRewrite(p, input)
+      return {
+        job: enqueue(actor, 'music', p, undefined, { relyric }),
+        provider: 'ace',
+        operation: input.mode,
       }
     }
     case 'generate_music': {

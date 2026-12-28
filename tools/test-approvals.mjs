@@ -16,6 +16,7 @@ export async function checkPrompts(env, cwd, project, shot) {
   ]
   const guarded = [
     ['install_profile', { profile: 'sr', confirm: true }],
+    ['install_relyric', { confirm: true }],
     ['export_film', { project, confirm: true }],
   ]
   const attempts = [...creative, ...guarded, ...guarded]
@@ -73,7 +74,7 @@ export async function checkPrompts(env, cwd, project, shot) {
     const { item } = m.params ?? {}
     if (m.method === 'turn/completed') turn.resolve(m.params.turn)
     if (m.method === 'item/completed' && item.type === 'mcpToolCall') {
-      if (item.status !== 'completed' && !['install_profile', 'export_film'].includes(item.tool))
+      if (item.status !== 'completed' && !guarded.some(([name]) => name === item.tool))
         console.error('Failed test call', item.tool, item.error)
       if (item.status === 'completed') ran.push(item.tool)
     }
@@ -105,7 +106,10 @@ export async function checkPrompts(env, cwd, project, shot) {
           ran,
           creative.map(([name]) => name),
         )
-        assert.deepEqual(prompts, ['install_profile', 'export_film', 'install_profile', 'export_film'])
+        assert.deepEqual(
+          prompts,
+          [...guarded, ...guarded].map(([name]) => name),
+        )
         console.log('Codex ran without prompts:', ran.join(', '))
         console.log('New Codex session received the authorized global role index.')
         console.log('Codex approval prompts:', prompts.join(', '))

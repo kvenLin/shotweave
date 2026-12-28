@@ -83,10 +83,24 @@ try {
   })
   page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
   page.setDefaultTimeout(8000)
+  page.on('response', async (response) => {
+    if (response.status() >= 400)
+      console.log(
+        'HTTP failure',
+        response.status(),
+        response.url(),
+        response.request().method() === 'POST' && response.url() === app + '/api'
+          ? response.request().postDataJSON()?.name
+          : '',
+        (await response.text()).slice(0, 300),
+      )
+  })
   page.on('pageerror', (e) => error.push(e.message))
   page.on('console', (m) => {
     if (m.type() === 'error' && !m.text().includes('favicon')) error.push(m.text())
   })
+  let useRewrite = false
+  const attempts = []
   let connected = false,
     checks = 0
   await page.route('**/*', async (route) => {
@@ -94,6 +108,39 @@ try {
     if (!req.url().startsWith(app + '/')) return route.abort()
     if (req.url() === app + '/api' && req.method() === 'POST') {
       const { name, args } = req.postDataJSON()
+      if (useRewrite && name === 'inspect_music' && args.source) {
+        // A deterministic guide for a synthetic pulse. No service or account required.
+        return route.fulfill({
+          json: {
+            ace: {
+              installed: true,
+              service: { local: true, ready: true },
+              transcription: { ready: true, device: 'CUDA' },
+            },
+            route: { provider: 'ace', tool: 'relyric_music', ready: true },
+            relyric: {
+              guide: {
+                bpm: 120,
+                key: 'C',
+                meter: '4/4',
+                seconds: 5,
+                basis: 'vocal',
+                slots: [
+                  { at: 0, count: 5, section: 'Verse' },
+                  { at: 2.5, count: 5, section: 'Chorus' },
+                ],
+              },
+              draft: {
+                title: '谁在点名',
+                timed: '[00:00.000]闹钟响三声\n[00:02.500]枕头替我应',
+                lyrics: '[Verse]\n闹钟响三声\n[Chorus]\n枕头替我应',
+                warnings: [],
+              },
+            },
+          },
+        })
+      }
+      if (useRewrite && ['codex_relyric', 'relyric_music'].includes(name)) attempts.push({ name, args })
       if (name === 'inspect_music' && args.checkSound) {
         assert.deepEqual(Object.keys(args).sort(), ['checkSound', 'project'])
         checks++
@@ -317,6 +364,78 @@ try {
   assert.equal(restored.music, '')
   assert.equal(restored.mv, undefined)
   assert.equal(restored.shots.length, 2)
+  await button('新建空白 MV 项目').click()
+  await page.getByPlaceholder('给故事取个名字').fill('谁在点名')
+  await page.getByLabel(/空白 MV 项目/).check()
+  await button('创建项目').click()
+  await page.waitForFunction(
+    async (original) => (await (await fetch('/state')).json()).project.id !== original,
+    project,
+  )
+  useRewrite = true
+  assert.equal((await state()).config.paused, true)
+  await button('原曲换词').click()
+  const chooseVideo = page.waitForEvent('filechooser')
+  await button('导入音频或视频').click()
+  fs.copyFileSync(file('clip.mp4'), file('闹钟响了.mp4'))
+  await (await chooseVideo).setFiles(file('闹钟响了.mp4'))
+  await button('已转谱').waitFor()
+  const source = await page.getByLabel('原曲素材').inputValue()
+  assert.equal((await state()).project.assets.find((a) => a.id === source)?.kind, 'video')
+  const brief = '让闹钟唱一首上班歌。它负责叫醒我，我负责给它放假。副歌藏一个笑点。'
+  await page.getByLabel('创作要求').fill(brief)
+  await page.getByText('已导入 1 份素材', { exact: true }).waitFor({ state: 'hidden' })
+  await page.getByLabel('创作要求').blur()
+  await capture('relyric')
+  const specDownload = page.waitForEvent('download')
+  await button('创作记录').click()
+  const spec = JSON.parse(fs.readFileSync(await (await specDownload).path(), 'utf8'))
+  assert.equal(spec['ARR-SPEC'].meta.tempo, 120)
+  assert.equal(spec['LYR-SPEC'].checks.computed.line_count, 2)
+  fs.writeFileSync(file('counts.lrc'), '[ti:private]\n[00:00.00]只作校准用\n[00:02.50]不要上传我')
+  const chooseTimes = page.waitForEvent('filechooser')
+  await button('用 LRC 校准分句').click()
+  await (await chooseTimes).setFiles(file('counts.lrc'))
+  await button('已校准 2 句').waitFor()
+  await page.setViewportSize({ width: 960, height: 720 })
+  await capture('relyric-compact')
+  for (const selector of ['.rw-source', '.rw-body', '.rw-main', '.rw-aside']) {
+    assert(await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth + 1), selector)
+  }
+  await page.setViewportSize({ width: 1440, height: 920 })
+  await button('AI 填词并生成').click()
+  await button('任务处理中…').waitFor()
+  assert.equal(attempts.length, 1)
+  assert.equal(attempts[0].name, 'codex_relyric')
+  assert.equal(attempts[0].args.brief, brief)
+  assert.equal(attempts[0].args.mode, 'auto')
+  assert.deepEqual(attempts[0].args.anchors, [
+    { at: 0, count: 5 },
+    { at: 2.5, count: 5 },
+  ])
+  assert(!JSON.stringify(attempts).includes('不要上传我'))
+  const job = (await state()).jobs.find((j) => j.music?.source === source)
+  assert.equal(job.state, 'queued')
+  assert(!JSON.stringify(job).includes(brief))
+  await ui('cancel_job', { job: job.id })
+  await button('AI 填词并生成').waitFor()
+  await button('载入词稿并编辑').click()
+  assert.match(await page.getByLabel('演唱稿').inputValue(), /枕头替我应/)
+  await page.locator('.rw-options summary').click()
+  await page.getByPlaceholder('丫鬟=丫环').fill('丫鬟=丫环')
+  await button('按谱演唱').click()
+  await button('任务处理中…').waitFor()
+  assert.equal(attempts[1].name, 'relyric_music')
+  assert.deepEqual(attempts[1].args.diction, [{ word: '丫鬟', sing: '丫环' }])
+  assert(!('brief' in attempts[1].args))
+  const sing = (await state()).jobs.find((j) => j.music?.operation === 'sing')
+  assert.equal(sing.state, 'queued')
+  await ui('cancel_job', { job: sing.id })
+  assert.equal((await state()).project.music, '')
+  await button('创作').click()
+  await button('原曲换词').click()
+  assert.match(await page.getByLabel('演唱稿').inputValue(), /枕头替我应/)
+  console.log('Relyric import, local timing, queue, custom pronunciation and draft persistence verified')
   assert.deepEqual(error, [])
   console.log('Music browser workflow passed')
 } catch (e) {

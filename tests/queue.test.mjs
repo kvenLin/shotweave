@@ -152,11 +152,15 @@ async function harness(t, overrides = {}) {
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config))
   const port = 22000 + Math.floor(Math.random() * 32000)
   const url = 'http://127.0.0.1:' + port
-  const child = spawn(process.execPath, [path.resolve('dist/main.cjs'), 'serve'], {
-    windowsHide: true,
-    env: { ...process.env, SHOTWEAVE_HOME: home, SHOTWEAVE_PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const child = spawn(
+    process.execPath,
+    ['--import', './tests/absent-ace.mjs', path.resolve('dist/main.cjs'), 'serve'],
+    {
+      windowsHide: true,
+      env: { ...process.env, SHOTWEAVE_HOME: home, SHOTWEAVE_PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    },
+  )
   t.after(async () => {
     server.close()
     server.closeAllConnections()

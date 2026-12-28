@@ -15,6 +15,7 @@ import { CopyText } from './Generator'
 import { EngineManager } from './EngineManager'
 import { precisions, videoModel } from '../studio/video'
 import { blocks, projectScopes, scopeLabels, type Config, type ProjectScope, type Job } from '../studio/types'
+import { Transcription, type AceStatus } from './music/Transcription'
 import type { diagnostics } from '../studio/environment'
 import type { bridgeInfo } from '../studio/tela'
 const setup = ['环境中心', '工作目录', 'AI 接入'] as const
@@ -45,7 +46,10 @@ const labels = {
   ace: 'ACE Music CLI',
 }
 const size = (v: number) => (v > 1e9 ? (v / 1e9).toFixed(2) + ' GB' : (v / 1e6).toFixed(1) + ' MB')
-type Info = Awaited<ReturnType<typeof diagnostics>> & { bridge: Awaited<ReturnType<typeof bridgeInfo>> }
+type Info = Awaited<ReturnType<typeof diagnostics>> & {
+  ace: AceStatus
+  bridge: Awaited<ReturnType<typeof bridgeInfo>>
+}
 export function Settings() {
   const { state, p, act, read, panel: target, show } = useStudio()
   const panel = target === '双采权重' ? '环境中心' : target
@@ -158,6 +162,7 @@ export function Settings() {
               <small>{diag.next}</small>
             </>
           )}
+          {diag && <Transcription ace={diag.ace} refresh={() => test()} />}
           {diag && <EngineManager info={diag} loading={loading} check={() => test(true)} save={save} />}
           <details className="engine-advanced">
             <summary>高级设置 · {c.engine === 'managed' ? '使用镜织独立引擎' : '自定义接入'}</summary>

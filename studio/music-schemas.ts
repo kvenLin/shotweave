@@ -36,6 +36,65 @@ export const soundRequest = z.object({
   seed: musicRequest.shape.seed,
   bpm: musicRequest.shape.bpm,
 })
+const source = id.describe('用户指定的本项目音频或带声音的视频素材 ID')
+export const anchors = z
+  .array(
+    z.strictObject({
+      at: z.number().nonnegative().max(600),
+      count: z.number().int().min(0).max(64),
+    }),
+  )
+  .min(1)
+  .max(200)
+  .optional()
+  .describe('可选。用户提供的逐行起点秒数与目标字数，空行 0 标记停唱。')
+const diction = z
+  .array(
+    z.strictObject({
+      word: z
+        .string()
+        .trim()
+        .min(1)
+        .max(16)
+        .regex(/^[\p{L}]+$/u),
+      sing: z
+        .string()
+        .trim()
+        .min(1)
+        .max(16)
+        .regex(/^[\p{L}]+$/u),
+    }),
+  )
+  .max(24)
+  .optional()
+  .describe('同字数的读音替换，仅影响演唱，保留展示词稿')
+const songFields = {
+  ...project,
+  source,
+  anchors,
+  diction,
+  name: musicRequest.shape.name,
+  seed: musicRequest.shape.seed,
+  caption: musicRequest.shape.caption
+    .optional()
+    .describe('可选，演唱与配器提示，不覆盖转谱所得速度、拍号与调性'),
+}
+export const relyricRequest = z.strictObject({
+  ...songFields,
+  mode: z.enum(['analyze', 'sing']),
+  lyrics: lyrics.trim().min(1).max(12000).optional(),
+})
+// Only the workbench may open a new Codex account session. An MCP client
+// writes its own lyrics using the skill and passes them through mode=sing.
+export const codexRelyric = z.strictObject({
+  ...songFields,
+  mode: z.enum(['draft', 'auto']),
+  brief: z.string().trim().min(1).max(1600),
+})
+export type RewriteInput =
+  | Omit<z.infer<typeof relyricRequest>, 'project' | 'revision'>
+  | Omit<z.infer<typeof codexRelyric>, 'project' | 'revision'>
+
 export const musicEdit = z.object({
   ...project,
   master: id.optional().describe('本项目主音频 ID。更换时使用新音频的歌词和 BPM，重置音轨及结构'),

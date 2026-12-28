@@ -34,6 +34,26 @@ type Selection = {
   ready: boolean
   reason: string
 }
+// A reference melody cannot be routed to Sound or to an unconditioned song.
+export function selectRelyric(
+  ace: Awaited<ReturnType<typeof import('./ace').inspectAce>>,
+  allowed: boolean,
+  cached = false,
+) {
+  const issue = !allowed
+    ? '请在「AI 接入」开启本项目的本地音乐生成权限。'
+    : !aceReady(ace)
+      ? '未检测到可用的本机 ACE Music Flash，请检查服务和 CLI。'
+      : !cached && ace.transcription?.ready === false
+        ? '请先安装或启用 MERT 与 SheetSage2 转谱环境。'
+        : ''
+  return {
+    provider: 'ace',
+    tool: 'relyric_music',
+    ready: !issue,
+    reason: issue || (cached ? '已找到本项目曲谱，可直接填词。' : '原曲由本机 ACE 转谱并演唱。'),
+  } as const
+}
 export function selectAudio(intent: Intent, available: { sound: Access; ace: Access }): Selection {
   const { kind, duration } = intent
   const { sound, ace } = available

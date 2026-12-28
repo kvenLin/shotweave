@@ -37,7 +37,11 @@ export async function actionFixture(t, saved = {}, soundRpc) {
         export {serviceState,composeMusic,reserveGenerator,inspectAce,gpuIdle} from './studio/ace'
         export {render,inspect} from './studio/media'
         export {pump,cancel,recover,queueView} from './studio/queue'
-        export {selectAudio} from './studio/audio-route'
+        export {selectAudio,selectRelyric} from './studio/audio-route'
+        export {songSheets} from './studio/relyrics/sheets'
+        export {scanScore} from './studio/relyrics/score'
+        export {anchorsFromLrc,formatDraft,suppliedDraft,singAs} from './studio/relyrics/words'
+        export {writeTurn} from './studio/relyrics/codex'
         export {parseSound,soundInput,receiveSound} from './studio/sound'
         export {connectSound} from './studio/codex-sound'
         ${soundRpc ? "export {setRpc} from './studio/codex-session'" : ''}
@@ -69,7 +73,8 @@ export async function actionFixture(t, saved = {}, soundRpc) {
             let rpc
             export function setRpc(fn){ rpc=fn }
             export async function codexSession(feature,problem,signal,work) {
-              if(feature!=='sound'||!rpc) throw Error('Unexpected Codex session')
+              if(feature==='lyrics'&&rpc?.writer)return work('isolated',rpc.writer,rpc.listen)
+              if(feature!=='sound'||typeof rpc!=='function') throw Error('Unexpected Codex session')
               return work('',(method,params)=>rpc(method,params,signal))
             }
           `,

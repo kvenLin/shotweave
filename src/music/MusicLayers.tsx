@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
-import type { MusicTrack } from '../studio/music'
-import type { Project } from '../studio/types'
-import { media } from './ui'
+import type { MusicTrack } from '../../studio/music'
+import type { Project } from '../../studio/types'
+import { media } from '../ui'
 
 // Follow one absolute project clock, never a clip-local timer or a looping element.
 export function useLayers(p: Project, tracks: MusicTrack[], muted: boolean) {

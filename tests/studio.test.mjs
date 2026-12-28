@@ -22,7 +22,7 @@ async function post(name, args = {}, headers = {}) {
   return data
 }
 test('ShotWeave integration', { timeout: 90000 }, async (t) => {
-  const child = spawn(process.execPath, [file, 'serve'], {
+  const child = spawn(process.execPath, ['--import', './tests/absent-ace.mjs', file, 'serve'], {
     env: { ...process.env, ...env },
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -83,6 +83,8 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       'list_jobs',
     ])
     assert.equal(policy.install_profile, 'install')
+    assert.equal(policy.install_relyric, 'install')
+    assert.equal(policy.relyric_music, 'add')
     assert.equal(policy.export_film, 'export')
     for (const { name, annotations } of tools) {
       assert.equal(annotations.readOnlyHint, reads.has(name), name)
@@ -91,6 +93,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
         annotations.openWorldHint,
         [
           'install_profile',
+          'install_relyric',
           'inspect_environment',
           'setup_plan',
           'inspect_music',
@@ -108,6 +111,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
           'request_image',
           'generate_shot',
           'generate_music',
+          'relyric_music',
           'generate_sound',
           'recover_sound',
           'create_mv_shots',
@@ -129,6 +133,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       'manage_asset',
       'leave_mv',
       'music_wave',
+      'codex_relyric',
       'manage_image_task',
       'config',
       'rights',

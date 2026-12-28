@@ -1,6 +1,15 @@
 import { topics, facialActions, scales, moves, skinStates, reviewLabels } from './acting'
 import { qualities } from './video'
-import { musicRequest, musicEdit, musicApply, audioIntent, soundRequest } from './music-schemas'
+import {
+  musicRequest,
+  musicEdit,
+  musicApply,
+  audioIntent,
+  soundRequest,
+  relyricRequest,
+  codexRelyric,
+  anchors,
+} from './music-schemas'
 import { phases } from './action-timing'
 import { z } from 'zod'
 import { channels, coverSizes, coverSlots, biliRatios, type CoverRatio } from './publication'
@@ -409,6 +418,11 @@ export const tools = {
     '安装清单中选定版本和缺失依赖。需要用户在环境中心开启允许 AI 安装。',
     z.object({ profile, engineVersion, confirm: z.literal(true) }),
   ),
+  install_relyric: tool(
+    'install',
+    '经用户确认，在已安装 ACE Music Flash 的本机排队安装 MERT 与 SheetSage2 转谱环境。模型权重为 CC BY-NC 4.0，需允许 AI 安装。不会生成歌曲。',
+    z.strictObject({ confirm: z.literal(true) }),
+  ),
   list_projects: tool(
     'read',
     '列出已授权项目和当前项目 casting。rights 中 generate_image、generate_video、generate_music（本地 ACE）、generate_sound（ChatGPT Sound）独立授权。',
@@ -693,10 +707,13 @@ export const tools = {
   ),
   inspect_music: tool(
     'read',
-    '读取 MV、候选和 ACE 状态。传 intent={kind,duration,provider:"auto"} 按用途、时长、授权和连接检查推荐 route.tool。checkSound 可单查 Sound。只探测连接，不提交描述或生成。传 asset 估算节拍。',
+    '读取 MV、候选和 ACE 状态。原曲换词单独传 source=项目素材 ID，可附 anchors 校准，读取转谱环境、relyric 句长和重音建议，不会启动任务。传 intent={kind,duration,provider:"auto"} 按用途、时长、授权和连接检查推荐 route.tool。checkSound 可单查 Sound。只探测连接，不提交描述或生成。传 asset 估算节拍。',
     z.object({
       ...pid,
       asset: key.optional(),
+      source: key.optional(),
+      anchors,
+      checkTranscription: z.boolean().optional().describe('仅检查本机转谱环境，传 source 时自动检查'),
       intent: audioIntent.optional(),
       checkSound: z.boolean().optional(),
     }),
@@ -715,6 +732,11 @@ export const tools = {
     'generate_music',
     '用本机 ACE Music Flash 排队创作一首原创音乐。歌词留空为器乐。list_jobs 跟踪，成功后用 inspect_voice 试听。仅追加候选，不代替用户审核。',
     musicRequest,
+  ),
+  relyric_music: tool(
+    'generate_music',
+    '用用户提供的本项目音视频换词。先 inspect_music(source)。mode=analyze 仅本地提取音轨，用 MERT 与 SheetSage2 转谱，list_jobs 成功后取 inspect_music(source).relyric.guide。按 shotweave-relyric 技能自主填词，再以 mode=sing 和完整新 lyrics 交本机 ACE 演唱。可选 anchors、diction。只追加候选，原音轨会保存在本机 ACE 曲库。',
+    relyricRequest,
   ),
   edit_music: tool(
     'write',
@@ -1150,6 +1172,7 @@ export const uiOnly = {
     z.strictObject({ ...pid, revision: z.number().int(), batch: z.string().min(1).max(80) }),
     z.strictObject({ ...pid, revision: z.number().int(), shot: key, request: key }),
   ]),
+  codex_relyric: codexRelyric,
   music_wave: z.strictObject({ ...pid, asset: key }),
   leave_mv: z.strictObject({ ...pid, revision: z.number().int() }),
   switch_project: z.object({ ...pid, fromCover: z.boolean().optional() }),

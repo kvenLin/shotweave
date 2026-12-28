@@ -269,7 +269,16 @@ export type Job = {
   batch?: { id: string; index: number; count: number }
   enhancement?: import('./video').EnhancementInfo
   gpu?: { used: number; total: number; load: number }
-  music?: { session?: string; bpm?: number; peakMiB?: number; seconds?: number; released?: boolean }
+  music?: {
+    operation?: 'draft' | 'sing' | 'analyze' | 'auto'
+    source?: string
+    phraseCount?: number
+    session?: string
+    bpm?: number
+    peakMiB?: number
+    seconds?: number
+    released?: boolean
+  }
   download?: { bytes: number; total: number; rate: number }
   elapsedSeconds?: number
   etaSeconds?: number

@@ -42,10 +42,10 @@ async function discover() {
     )
     assert.equal(
       ours.length,
-      2,
+      3,
       'Missing plugin skills: ' + JSON.stringify(skills.data.flatMap((d) => d.errors)).slice(0, 300),
     )
-    for (const name of ['shotweave', 'shotweave-director'])
+    for (const name of ['shotweave', 'shotweave-director', 'shotweave-relyric'])
       assert(ours.some((s) => s.enabled && s.name.split(':').at(-1) === name))
     const start = await request('thread/start', { cwd: profile, ephemeral: true })
     let m
@@ -79,6 +79,8 @@ async function discover() {
       'inspect_video',
       'inspect_pose',
       'generate_music',
+      'relyric_music',
+      'install_relyric',
       'generate_sound',
       'recover_sound',
       'inspect_music',
@@ -88,7 +90,7 @@ async function discover() {
       assert(m.tools[name], name)
     assert.deepEqual(Object.keys(server.tools).sort(), Object.keys(m.tools).sort())
     for (const name of Object.keys(m.tools)) {
-      const guarded = ['install_profile', 'export_film'].includes(name)
+      const guarded = ['install_profile', 'install_relyric', 'export_film'].includes(name)
       assert.equal(server.tools[name].approval_mode, guarded ? 'prompt' : 'approve', name)
     }
   })
@@ -120,7 +122,7 @@ try {
   const enabled = readConfig()
   assert(enabled.includes('# preserve me') && enabled.includes('other@other'))
   const count = Object.keys(JSON.parse(fs.readFileSync('plugins/shotweave/tool-policy.json', 'utf8'))).length
-  const enabledCount = new RegExp(count - 2 + '/' + count + '\\b')
+  const enabledCount = new RegExp(count - 3 + '/' + count + '\\b')
   assert.match(authorize('--enable'), enabledCount)
   assert.equal(readConfig(), enabled, 'Repeated grants must be idempotent')
   assert.match(authorize('--prompt'), new RegExp(' 0/' + count + '\\b'))
@@ -139,6 +141,7 @@ try {
     'project_history',
     'leave_mv',
     'music_wave',
+    'codex_relyric',
   ])
     assert(!tools.some((t) => t.name === name), name + ' must remain a human UI action')
   assert(

@@ -39,7 +39,7 @@ import {
 import { asset, tc, frame, duration, type Asset, type Shot } from '../studio/types'
 import { samplingLabel } from '../studio/video'
 import { sourceLevel, sequenceFrames, cutFrames, lyricLines } from '../studio/music'
-import { useLayers } from './MusicLayers'
+import { useLayers } from './music/MusicLayers'
 import { api, useStudio, media, pad, num, ReviewBar, UploadButton, Add, Badge, Empty } from './ui'
 import { Generator } from './Generator'
 import { Compare } from './Compare'

@@ -24,7 +24,7 @@ function command() {
 }
 
 export async function codexSession<T>(
-  feature: 'image' | 'sound',
+  feature: 'image' | 'sound' | 'lyrics',
   problem: (reason: unknown) => string,
   signal: AbortSignal,
   work: (cwd: string, rpc: Rpc, listen: Listen) => Promise<T>,
@@ -35,7 +35,7 @@ export async function codexSession<T>(
   const args = [
     ...prefix,
     'app-server',
-    ...(feature === 'image' ? ['--disable', 'plugins', '--disable', 'apps'] : []),
+    ...(feature !== 'sound' ? ['--disable', 'plugins', '--disable', 'apps'] : []),
     '--disable',
     'shell_tool',
     '--disable',

@@ -1,6 +1,10 @@
-# 原创配乐、音效与 MV
+# 配乐、原曲换词、音效与 MV
 
-适用镜织 0.32.0。可使用项目已有的音频、已连接的 ChatGPT Sound 或本机 ACE Music Flash。请只使用原创或有相应使用权的音频、歌词与画面。用户在工作台确认歌曲和选片。生成、分镜和导出分开提交。
+适用镜织 1.0.0。可使用项目已有的音频、已连接的 ChatGPT Sound 或本机 ACE Music Flash。请只使用原创或有相应使用权的音频、歌词与画面。用户在工作台确认歌曲和选片。生成、分镜和导出分开提交。
+
+## 原曲换词
+
+在「音乐 MV → 原曲换词」导入你有权改编的音视频，输入创意，点「AI 填词并生成」。也可以先转谱、编辑词稿，再用本机 ACE 演唱。[安装转谱环境、校准 LRC 和修正读音](relyric.md)。
 
 ## 让 AI 选择工具
 
@@ -76,6 +80,8 @@
 | 操作 | 主要参数和结果 |
 | --- | --- |
 | `inspect_music` | 传 project。可传 intent 做选路，也可单传 checkSound 验证连接，或传项目内音频 asset 估算节拍。返回 access、可用的 Sound 与 ACE 状态、revision、主音乐、timeline 与 plan。计划过长时返回 planError。不会启动生成。 |
+| `relyric_music` | 仅本机。先用 `inspect_music` 传 source 检查项目原曲。用 analyze 转谱，等队列完成再读 `relyric.guide`，按唱句写词，用 sing 演唱。可选 anchors 和 diction。 |
+| `install_relyric` | 用户明确确认且已允许安装时，排队准备 MERT 和 SheetSage2。 |
 | `generate_sound` | 传 project、revision、caption、kind、duration，可加 name、seed，纯音乐还可加 bpm。用 `list_jobs` 跟踪，完成后用 `inspect_voice` 试听 result。 |
 | `recover_sound` | 仅当 `sound.recoverable` 为真时，传 project、最新 revision 和镜织 job 查询原任务。不会重新生成。 |
 | `generate_music` | 传 project、revision、caption、duration（2–600 整秒），可加 name、lyrics、bpm、seed。只创建一条本机任务。用 `list_jobs` 跟踪，取 result 音频 ID，`inspect_voice` 试听。已有文件可从项目 inbox 用 `attach_media` 导入。 |

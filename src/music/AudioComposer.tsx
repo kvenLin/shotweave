@@ -7,9 +7,9 @@ import {
   selectAudio,
   type AudioKind,
   type Provider,
-} from '../studio/audio-route'
-import type { SoundStatus } from '../studio/codex-sound'
-import { Field, useStudio } from './ui'
+} from '../../studio/audio-route'
+import type { SoundStatus } from '../../studio/codex-sound'
+import { Field, useStudio } from '../ui'
 
 export type AudioForm = {
   name: string
@@ -22,7 +22,7 @@ export type AudioForm = {
   provider: Provider
 }
 type Props = {
-  ace?: Awaited<ReturnType<typeof import('../studio/ace').inspectAce>>
+  ace?: Awaited<ReturnType<typeof import('../../studio/ace').inspectAce>>
   session: { form?: AudioForm }
 }
 const icons = { instrumental: Music2, vocals: Mic2, effect: Waves, ambience: Radio }

@@ -1,6 +1,6 @@
 # 镜织 · ShotWeave
 
-在 Windows 上用 Codex 和本地 MiniMax H3 一起拍短片。让 AI 写分镜、准备素材、试拍和补拍，你在同一条时间线上看片、挑版本、剪辑和导出。
+用 Codex 和本地 MiniMax H3 在 Windows 上拍短片。写分镜、试拍、补拍，在时间线上挑版本、剪辑和导出。也可以从一首歌开始，换词、演唱，再按节拍做成 MV。
 
 [下载 Windows 便携版](https://github.com/kvenLin/shotweave/releases/latest/download/ShotWeave-Windows-x64.zip) · [安装 Codex 插件](#安装-codex-插件) · [使用指南](docs/guide.md) · [发布记录](https://github.com/kvenLin/shotweave/releases)
 
@@ -11,9 +11,18 @@
 - **剧本与分镜**　从一句创意拆出镜头，逐镜查看实际提示词、调整首尾帧、留备注给 AI。
 - **角色与素材**　跨项目复用已确认的定妆照和音色。缺图时可用 Codex 内置 ImageGen 生成候选，选定后回填。
 - **原创音频与 MV**　在「音乐 MV → 创作」让 AI 按用途、时长、权限和连接情况选择 ChatGPT Sound 或本机 ACE Music Flash。也可指定工具或导入自己的音乐。试听候选、混入环境声和音效，按歌词与节拍拆镜，导出时主音乐跨镜连续播放。[音频工作流与授权](docs/music.md)
+- **[原曲换词](docs/relyric.md)**　导入有权改编的音频或视频，镜织自动提取音轨，用 MERT 和 SheetSage2 转谱，Codex 按唱句填词，本机 ACE 演唱。支持 LRC 校准、读音替换和重唱。转谱模型限非商业用途。
 - **本地拍摄**　镜织管理 Tela 引擎、模型和显存预算，支持多参考、长镜头续拍、动作控制与超分。[画质设置](docs/quality.md)
 - **审片与剪辑**　普通视频也能[逐帧审片](docs/guide.md#逐帧审片)，快看动作、标记起点、并排对照、听原声和检查接戏。导演助手记录问题和补拍建议，保留已选版本。[导演手册](skills/shotweave-director/SKILL.md)
 - **封面与发布**　导入成片，按需求让 Codex 参考原片设计封面。一次核对后分发到 B站、抖音和小红书，遇到声明或验证时回到官网处理。[发布指南](docs/publishing.md)
+
+## 1.0.0 新增原曲换词
+
+在「音乐 MV → 原曲换词」选择原曲，写下人物、场景和笑点，点 **AI 填词并生成**。想先审词就点 **仅生成词稿**。新版本保存为候选，保留原来的主音乐。
+
+![原曲换词工作台 · 使用模拟词稿和测试音轨](docs/relyric.png)
+
+[安装转谱环境与使用说明](docs/relyric.md) · [原曲换词 Skill](skills/shotweave-relyric/SKILL.md)
 
 ## 快速开始
 
@@ -32,7 +41,7 @@ codex plugin add shotweave@shotweave
 
 > 打开镜织，做一部 20 秒的雨夜短片。先给我分镜和选角，确认后试拍最难的一镜，留给我审片。
 
-插件自带 MCP 和两份创作指南。安装模型、导出和对外投稿需要你确认。[更新已有插件与关联旧项目](docs/guide.md#安装-codex-插件) · [从源码运行](docs/guide.md#独立使用) · [开发与验证](docs/guide.md#开发与验证)
+插件自带 MCP 和三份创作指南，分别用于工作台操作、导演和原曲换词。安装模型、导出和对外投稿需要你确认。[更新已有插件与关联旧项目](docs/guide.md#安装-codex-插件) · [从源码运行](docs/guide.md#独立使用) · [开发与验证](docs/guide.md#开发与验证)
 
 ## 《寻找李连杰》全片动作对照
 

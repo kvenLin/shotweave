@@ -211,6 +211,7 @@ export function UploadButton({
   shot,
   label = '导入素材',
   audio = false,
+  songSource = false,
   onDone,
 }: {
   owner?: Project
@@ -218,6 +219,7 @@ export function UploadButton({
   shot?: string
   label?: string
   audio?: boolean
+  songSource?: boolean
   onDone?: (a: Asset) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
@@ -229,8 +231,16 @@ export function UploadButton({
       <input
         type="file"
         hidden
-        multiple={!audio && !task}
-        accept={task ? 'image/png,image/webp,image/jpeg' : audio ? 'audio/*' : 'image/*,audio/*,video/*'}
+        multiple={!audio && !task && !songSource}
+        accept={
+          task
+            ? 'image/png,image/webp,image/jpeg'
+            : songSource
+              ? 'audio/*,video/*'
+              : audio
+                ? 'audio/*'
+                : 'image/*,audio/*,video/*'
+        }
         ref={input}
         onChange={async (e) => {
           const files = Array.from(e.currentTarget.files || [])

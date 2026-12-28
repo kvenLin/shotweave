@@ -18,7 +18,11 @@ import {
   type Run,
 } from './base'
 import { generate, recipe, videoInfo, waitForBridge } from './tela'
-import { composeMusic, reserveGenerator } from './ace'
+import { reserveGenerator } from './ace'
+import { musicCandidate } from './music-worker'
+import { installTranscriber } from './relyrics/setup'
+import { cachedAnalysis } from './relyrics/source'
+import { rewriteTitles } from './relyrics/worker'
 import { runSoundJob, soundProject } from './sound-worker'
 import { sameMusicGuide } from './music'
 import { cleanLatents, storeLatent } from './latent'
@@ -185,12 +189,14 @@ export function enqueue(
         : spec.continuity
           ? '连续长镜头'
           : {
-              music: 'ACE 原创音乐',
+              music: spec.relyric
+                ? rewriteTitles[spec.relyric.mode as keyof typeof rewriteTitles]
+                : 'ACE 原创音乐',
               sound: 'ChatGPT Sound',
               video: '生成视频',
               enhance: action === 'enhance' ? upscalers[spec.upscaler as keyof typeof upscalers] : '超分',
               repair: '接戏修复',
-              install: '环境安装',
+              install: opts.profile === 'sheetsage2' ? '转谱环境安装' : '环境安装',
               export: '导出成片',
             }[action]) +
     ' · ' +
@@ -211,7 +217,12 @@ export function enqueue(
     message: '等待执行',
     progress: 0,
     recipe: spec,
-    music: action === 'music' ? {} : undefined,
+    music:
+      action === 'music'
+        ? spec.relyric
+          ? { operation: spec.relyric.mode, source: spec.relyric.source }
+          : {}
+        : undefined,
     sound: action === 'sound' ? { kind: opts.kind } : undefined,
     enhancement: action === 'enhance' ? spec : undefined,
     retryOf,
@@ -450,41 +461,36 @@ export async function pump() {
       return p
     }
     let p = checkedProject()
-    if (generating) {
+    const cacheOnly = !!p && j.action === 'music' && cachedAnalysis(p, j.recipe.relyric)
+    if (generating && !cacheOnly) {
       releaseGpu = await reserveGenerator(ctx, j.action === 'music', checkedProject)
       if (j.action === 'music') await waitForBridge(ctx)
       p = checkedProject()
       meter = monitor(j)
     }
     if (j.action === 'install') {
-      await install(j.recipe.profile, ctx, j.recipe.engineVersion)
+      if (j.recipe.profile === 'sheetsage2') await installTranscriber(ctx, checkedProject)
+      else await install(j.recipe.profile, ctx, j.recipe.engineVersion)
     } else {
       guard(p, '项目已移走')
       work = ensure(path.join(cfg.cache, 'jobs', j.id))
       if (j.action === 'music') {
-        const song = await composeMusic(
-          j.recipe,
+        const audio = await musicCandidate(
+          j,
           work,
           ctx,
           (fields) => {
             Object.assign(j.music!, fields)
             persist()
           },
-          checkedProject,
+          () => checkedProject()!,
+          cacheOnly,
         )
-        p = checkedProject()!
-        const audio = await ingest(p, song.file, 'original.wav', ctx)
-        try {
+        if (audio) {
           p = checkedProject()!
-          audio.ace = song.source
-          const title = song.source.caption.split(/[。！？.!?\n]/, 1)[0].trim() || song.source.caption
-          audio.name = 'ACE · ' + (song.source.name || (title.length > 48 ? title.slice(0, 47) + '…' : title))
           addMedia(p, audio)
           j.result = audio.id
           j.music!.seconds = audio.duration
-        } catch (error) {
-          fs.rmSync(path.join(dirOf(p.id), audio.file), { force: true })
-          throw error
         }
       } else if (j.action === 'export') {
         guard(p.rev === j.recipe.revision, '项目有更新，请复核并重新导出')
@@ -683,7 +689,7 @@ export async function pump() {
         )
         j.result = a.id
       }
-      commit(p)
+      if (j.action !== 'music' || j.result) commit(p)
       if (j.action === 'export') {
         for (const n of fs.readdirSync(work))
           if (/^shot-\d+\.mkv$|^master\.mp4$/.test(n)) fs.unlinkSync(path.join(work, n))
@@ -695,7 +701,13 @@ export async function pump() {
       j.action === 'export'
         ? '已导出'
         : j.action === 'music'
-          ? '已回填原创音乐候选，请试听后选择'
+          ? j.music?.operation === 'analyze'
+            ? '已转谱，可查看唱句与节拍'
+            : j.music?.operation === 'draft'
+              ? '已生成词稿，可编辑后演唱'
+              : j.music?.operation
+                ? '换词候选已生成，请试听'
+                : '已回填原创音乐候选，请试听后选择'
           : j.action === 'install'
             ? '安装完成'
             : j.recipe.motionSource
@@ -727,6 +739,9 @@ export async function pump() {
         j.message += ' · 部分临时潜变量待清理'
       }
     }
+    // No job retries can consume an AI brief. Keep only the public job status
+    // once the temporary account request has returned.
+    if (j.action === 'music' && j.recipe.relyric) delete j.recipe.relyric.brief
     active = undefined
     j.updated = now()
     persist()

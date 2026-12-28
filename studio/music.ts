@@ -8,7 +8,11 @@ export type MusicRequest = {
   seed?: number
   bpm?: number
 }
-export type MusicSource = MusicRequest & { session: string; model: 'flash' }
+export type MusicSource = MusicRequest & {
+  session: string
+  model: 'flash'
+  relyric?: import('./relyrics/words').CoverTrace
+}
 export type MusicTrack = { asset: string; at: number; gain: number; muted: boolean }
 export type Section = { at: number; label: string; english?: string }
 export type MusicTimeline = {
@@ -33,8 +37,11 @@ export function newTimeline(p: Project, master: string): MusicTimeline {
   const source = asset(p, master)?.ace
   return {
     previous: p.mv?.previous ?? { music: p.music, gain: p.musicGain },
-    lyrics: source?.lyrics ?? '',
-    bpm: source?.bpm ?? asset(p, master)?.sound?.bpm ?? 120,
+    lyrics: source?.relyric?.timed ?? source?.lyrics ?? '',
+    bpm:
+      source?.bpm && source.bpm >= 40 && source.bpm <= 240
+        ? source.bpm
+        : (asset(p, master)?.sound?.bpm ?? 120),
     offset: 0,
     beats: 8,
     sections: [],

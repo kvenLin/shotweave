@@ -4,7 +4,7 @@
 
 ## 安装 Codex 插件
 
-Windows 11 x64 用户先确认 `node --version` 至少为 22.19，且 Codex 能找到 `node`。插件包含已构建的界面、MCP 和两份创作指南，首次打开无需 npm 安装或编译。模型、CUDA、FFmpeg 和个人项目单独管理。插件安装不会自动下载模型。
+Windows 11 x64 用户先确认 `node --version` 至少为 22.19，且 Codex 能找到 `node`。插件包含已构建的界面、MCP 和三份创作指南，首次打开无需 npm 安装或编译。模型、CUDA、FFmpeg 和个人项目单独管理。插件安装不会自动下载模型。
 
 **新用户**　在 PowerShell 中执行以下两条命令，然后开一个新 Codex 对话。
 
@@ -15,7 +15,7 @@ codex plugin add shotweave@shotweave
 
 > 打开镜织，写一部 20 秒的短片。先做分镜和选角，试拍最难的一镜，听原声、看动作后给我审片。
 
-插件通过 [Codex 插件清单](../plugins/shotweave/.codex-plugin/plugin.json) 注册 `shotweave` 和两份 Skills。要指定指导内容，可以点选 `shotweave:shotweave` 或 `shotweave:shotweave-director`。MCP 连接说明和 `get_direction` 也提供导演手册。工具由当前会话的 AI 按需求调用。工作台不会在后台自行发起创作。
+插件通过 [Codex 插件清单](../plugins/shotweave/.codex-plugin/plugin.json) 注册 `shotweave` 和三份 Skills。要指定指导内容，可以点选 `shotweave:shotweave`、`shotweave:shotweave-director` 或 [`shotweave:shotweave-relyric`](relyric.md)。MCP 连接说明和 `get_direction` 也提供导演手册。工具由当前会话的 AI 按需求调用。工作台不会在后台自行发起创作。
 
 **旧版用户**　从已有工作台目录运行更新后的 `Connect-Codex.cmd`。脚本会安装 GitHub 插件，关联本目录的 `.data`，再把旧版启动器添加的同名 MCP 切换到插件。安装失败时保留原注册，检测到其他路径或自定义权限会停止迁移。安装插件前已有手动设置时，请先核对 `codex mcp get shotweave`。避免重复注册同名服务。
 
@@ -106,7 +106,7 @@ codex mcp add shotweave -- (Get-Command node.exe).Source (Resolve-Path dist/main
 | NVFP4 | `nv` | `nv` | `ref_nv` |
 | INT8 | `int8` | `int8` | `ref_int8` |
 
-- 桌面端和 MCP 共用队列。ACE 原创音乐、视频、超分、接戏修复、安装与导出按入队顺序串行执行。图片也在队列中展示，由接入的 AI 领取、制作和回填。查询时用 `list_jobs` 的 `includeImages=true` 同时查看未完成的图片。外部生成器没有提供百分比时只显示领取状态。
+- 桌面端和 MCP 共用队列。ACE 原创音乐、原曲换词、视频、超分、接戏修复、安装与导出按入队顺序串行执行。图片也在队列中展示，由接入的 AI 领取、制作和回填。查询时用 `list_jobs` 的 `includeImages=true` 同时查看未完成的图片。外部生成器没有提供百分比时只显示领取状态。
 - 每镜先用 `inspect_prompt` 看原文及 video 参数，再用 `generate_shot` 传同一 quality、expectedPrompt 和 kind。新人物多参考默认 large，常规空镜、文生与首尾帧默认 standard。可选 draft，另有 wide 提供 1536×864 和 864×1536。镜织会保存原始提示词、素材顺序、权重、种子、步数、尺寸和预算。不要在队列外执行 CLI 或另行向 Tela 提交批次。
 - 点击顶栏进度打开任务队列，或调用 `open_studio` 并传 `page="queue"`。浏览器通过 SSE 接收运行状态。AI 用 `list_jobs` 可查排队位置、阶段、耗时、实际路径、设备显存与负载。CLI 步数来自 Tela 的实时输出，总百分比按阶段估算，剩余采样时间根据多步耗时估计。MCP 路径显示桥接服务报告的阶段和进度。
 - 预算原样传给 Tela，用于指导内存调度。显卡读数包括其他应用，可能和设置不同。默认由独立引擎执行。高级设置中如选外部桥接，镜织会检查预设的预算和精度。显存不足时不自动降低预算或重复提交。
@@ -323,7 +323,7 @@ AI 先调用 `inspect_prompt`，核对 video.continuity、refs 与提示词，�
 
 - **图片生成**　允许 AI 登记、领取和回填生图任务，也控制工作台的「立即生成」和 AI 封面生成。关闭后仍可手动登记待办、查看历史或上传已有图片。已发出的请求可能仍会消耗账号额度。
 - **视频生成**　允许 AI 提交视频生成、续拍、局部重绘、超分和接戏修复。队列开始执行和回填结果时都会重新检查权限。要停止正在运行的视频任务，请在队列中取消。本人在工作台手动提交本地视频的操作不受此开关限制。
-- **本地音乐生成**　允许 AI 使用本机 ACE Music Flash 制作纯音乐或演唱，使用本机显卡。
+- **本地音乐生成**　允许 AI 使用本机 ACE Music Flash 制作纯音乐、演唱或按授权素材转谱换词。见[原曲换词](relyric.md)。工作台点选 AI 填词时使用已登录的 Codex，原音轨保存在本机。
 - **ChatGPT Sound 云端音频**　允许 AI 通过本机登录的 Codex 检查连接和生成纯音乐、音效、环境声。声音描述和生成参数会送到 Sound，可能占用账号额度。工作台的手动提交以用户在创作页点击的工具为准。
 
 两项音频权限默认关闭，升级会保留已有授权。选择或导入音乐只需编辑权限，审核由用户完成。
@@ -391,7 +391,7 @@ npm run package
 
 打包使用本机 Node.js Windows x64 和许可证，输出到 artifacts，默认不含模型、项目或 FFmpeg。通过环境中心安装媒体工具即可。关闭浏览器不会停止后台任务。默认数据入口在 .data，可在启动前设置 SHOTWEAVE_HOME 和 SHOTWEAVE_PORT，同一数据目录只运行一个服务。
 
-`npm run build` 将发布所需文件同步到 `plugins/shotweave`。每次发布需同时递增 package.json、package-lock.json 和插件清单的三段数字版本号。版本相同时会复用服务。`npm run plugin:test` 使用临时配置目录调用 Codex CLI 和 app-server，验证两份 Skills、工具发现、MCP 连接、剧本读写及人工审核限制。它还用本机模拟的 Responses 事件触发真实工具调用，检查常规操作、反复安装和导出请求的确认次数。测试不会下载模型或渲染成片。可用 `SHOTWEAVE_CODEX` 指定 Codex 可执行文件。`node tools/test-plugin.mjs kvenLin/shotweave` 从 GitHub 验证已发布版本。开发时可以运行 `./tools/connect.ps1 -Local` 使用本地市场。
+`npm run build` 将发布所需文件同步到 `plugins/shotweave`。每次发布需同时递增 package.json、package-lock.json 和插件清单的三段数字版本号。版本相同时会复用服务。`npm run plugin:test` 使用临时配置目录调用 Codex CLI 和 app-server，验证三份 Skills、工具发现、MCP 连接、剧本读写及人工审核限制。它还用本机模拟的 Responses 事件触发真实工具调用，检查常规操作、反复安装和导出请求的确认次数。测试不会下载模型或渲染成片。可用 `SHOTWEAVE_CODEX` 指定 Codex 可执行文件。`node tools/test-plugin.mjs kvenLin/shotweave` 从 GitHub 验证已发布版本。开发时可以运行 `./tools/connect.ps1 -Local` 使用本地市场。
 
 `npm test` 使用隔离目录和官方 MCP 客户端，不运行推理。若已准备好 Chrome 和独立测试工程，可按下面的方式验证真实生成与编码，需本地 GPU、可用权重与空间。脚本会写入专用测试目录，测试前在隔离工作区安装所需的独立引擎。
 

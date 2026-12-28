@@ -7,7 +7,7 @@ const plugin = 'shotweave@shotweave'
 const section = 'plugins.' + plugin + '.mcp_servers.shotweave'
 const mode = process.argv[2]
 const ordinary = new Set(['read', 'open', 'add', 'change'])
-const protectedTools = new Set(['install_profile', 'export_film'])
+const protectedTools = new Set(['install_profile', 'install_relyric', 'export_film'])
 const names = Object.keys(policy)
 const expected = Object.fromEntries(
   names.map((name) => {
@@ -48,6 +48,8 @@ async function configure(request) {
       names.length +
       ' | 安装 ' +
       getMode('install_profile') +
+      ' | 转谱安装 ' +
+      getMode('install_relyric') +
       ' | 导出 ' +
       getMode('export_film') +
       ' | 新工具 ' +

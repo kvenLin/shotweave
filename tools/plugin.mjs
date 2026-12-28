@@ -28,6 +28,9 @@ const files = [
 const pairs = files.map((f) => ['dist/' + f, 'app/' + f])
 for (const f of [
   'shotweave/SKILL.md',
+  'shotweave-relyric/SKILL.md',
+  'shotweave-relyric/agents/openai.yaml',
+  'shotweave-relyric/references/writing.md',
   'shotweave-director/SKILL.md',
   'shotweave-director/references/continuity.md',
   'shotweave-director/references/performance.md',

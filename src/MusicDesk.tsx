@@ -1,66 +1,29 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  AudioLines,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Clapperboard,
-  Clock3,
-  Disc3,
-  ListMusic,
-  Music2,
-  Plus,
-  RefreshCw,
-  Save,
-  Trash2,
-} from 'lucide-react'
-import { asset, tc, type Asset, type Mode } from '../studio/types'
-import {
-  cutFrames,
-  editMusic,
-  planMusic,
-  lyricStamp,
-  writeLrc,
-  type Lyric,
-  type MusicTimeline,
-  type MusicTrack,
-} from '../studio/music'
-import { Badge, Field, ReviewBar, UploadButton, media, useStudio } from './ui'
-import { Wave } from './Editor'
-import { useLayers } from './MusicLayers'
-import { AudioComposer, type AudioForm } from './AudioComposer'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Mic2, Check, Clapperboard, Disc3, ListMusic, Music2, Plus, RefreshCw, Save } from 'lucide-react'
+import { asset, type Asset } from '../studio/types'
+import { editMusic, planMusic, lyricLines, type MusicTimeline } from '../studio/music'
+import { ReviewBar, UploadButton, useStudio } from './ui'
+import { Mixer } from './music/Mixer'
+import { SongPlayer } from './music/SongPlayer'
+import { Timeline } from './music/Timeline'
+import { ShotPlan } from './music/ShotPlan'
+import { percentage, seconds } from './music/format'
+import { AudioComposer, type AudioForm } from './music/AudioComposer'
 import { audioLabels } from '../studio/audio-route'
-import './music.css'
+import { RelyricResult } from './music/RelyricResult'
+import { RelyricDesk } from './music/RelyricDesk'
+import { rewriteForm, type RewriteForm } from './music/relyric-form'
+import './music/music.css'
 
 type Status = Awaited<ReturnType<typeof import('../studio/ace').inspectAce>>
-const seconds = (n: number) => n.toFixed(2) + ' s'
-const percentage = (n: number) => Math.round(n * 100) + '%'
 const base = (m: MusicTimeline) => {
   const { previous, ...settings } = m
   return settings
 }
 
-function Slider({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
-  return (
-    <label className="row mv-level">
-      <small>{label}</small>
-      <input
-        className="grow"
-        aria-label={label}
-        type="range"
-        min={0}
-        max={100}
-        step={1}
-        value={Math.round(value * 100)}
-        onChange={(e) => onChange(+e.target.value / 100)}
-      />
-      <output>{percentage(value)}</output>
-    </label>
-  )
-}
-
-// Drafts survive navigation inside the tab, never localStorage, user settings or another project.
+// Drafts are scoped to one project in this tab and never reach localStorage.
 type Session = {
+  rewrite?: RewriteForm
   draft?: Draft
   form?: AudioForm
 }
@@ -73,678 +36,6 @@ function projectSession(id: string) {
   return value
 }
 
-function Mixer({
-  mv,
-  gain,
-  change,
-  level,
-}: {
-  mv: MusicTimeline
-  gain: number
-  change: (v: Partial<MusicTimeline>) => void
-  level: (n: number) => void
-}) {
-  const { p, inspect } = useStudio()
-  const tracks = mv.tracks
-  const duration = asset(p, p.music)?.duration || 1
-  const available = p.assets.filter(
-    (a) => a.kind === 'audio' && !a.archived && a.id !== p.music && !tracks.some((t) => t.asset === a.id),
-  )
-  const patch = (asset: string, fields: Partial<MusicTrack>) =>
-    change({ tracks: tracks.map((t) => (t.asset === asset ? { ...t, ...fields } : t)) })
-  return (
-    <section className="stack mv-block">
-      <header>
-        <h3>
-          <AudioLines /> 混音
-        </h3>
-        <small>{1 + tracks.length} 条独立音轨</small>
-      </header>
-      <div className="two">
-        <Slider label="主音乐" value={gain} onChange={(n) => level(Math.max(0.01, n))} />
-        <Slider label="镜头原声" value={mv.sourceGain} onChange={(n) => change({ sourceGain: n })} />
-      </div>
-      <small>镜头原声默认静音，已使用音乐引导的镜头始终静音。可到剪辑台试听完整混音。</small>
-      {tracks.map((t, i) => {
-        const a = asset(p, t.asset)
-        const start = Math.max(0, Math.min(1, t.at / duration))
-        const extent = Math.min(1 - start, (a?.duration || 0) / duration)
-        return (
-          <div key={t.asset} className="mv-track">
-            <div className="row">
-              <button className="link grow" onClick={() => inspect(t.asset)}>
-                <span className="ell">{a?.name}</span>
-              </button>
-              {a && <Badge value={a.review} />}
-              <label className="row">
-                <input
-                  type="checkbox"
-                  checked={t.muted}
-                  onChange={(e) => patch(t.asset, { muted: e.target.checked })}
-                />
-                静音
-              </label>
-              <button
-                className="icon"
-                aria-label={'移除音轨 ' + (i + 1)}
-                onClick={() => change({ tracks: tracks.filter((x) => x !== t) })}
-              >
-                <Trash2 />
-              </button>
-            </div>
-            <div className="mv-band">
-              <span
-                style={{ left: start * 100 + '%', width: extent * 100 + '%', opacity: t.muted ? 0.2 : 0.75 }}
-              />
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0, duration - 0.01)}
-                step={0.01}
-                aria-label={'拖动音轨 ' + (i + 1) + ' 入点'}
-                value={t.at}
-                onChange={(e) => patch(t.asset, { at: +e.target.value })}
-              />
-            </div>
-            <div className="row">
-              <label className="row">
-                入点（秒）
-                <input
-                  aria-label={'音轨 ' + (i + 1) + ' 入点'}
-                  type="number"
-                  min={0}
-                  step={0.01}
-                  value={t.at}
-                  onChange={(e) => patch(t.asset, { at: +e.target.value })}
-                />
-              </label>
-              <small>
-                {seconds(t.at)} – {seconds(Math.min(duration, t.at + (a?.duration || 0)))}
-              </small>
-              <Slider
-                label={'轨 ' + (i + 1) + ' 音量'}
-                value={t.gain}
-                onChange={(n) => patch(t.asset, { gain: n })}
-              />
-            </div>
-          </div>
-        )
-      })}
-      <select
-        aria-label="添加独立音轨"
-        value=""
-        disabled={!available.length || tracks.length >= 8}
-        onChange={(e) =>
-          change({ tracks: [...tracks, { asset: e.target.value, at: 0, gain: 0.3, muted: false }] })
-        }
-      >
-        <option value="">
-          {tracks.length >= 8
-            ? '已添加 8 条音轨'
-            : available.length
-              ? '＋ 添加独立音轨'
-              : '导入其他音频后可添加独立音轨'}
-        </option>
-        {available.map((a) => (
-          <option value={a.id} key={a.id}>
-            {a.name}
-          </option>
-        ))}
-      </select>
-    </section>
-  )
-}
-
-function SongPlayer({
-  item,
-  mv,
-  gain,
-  time,
-  position,
-  lines = [],
-}: {
-  item: Asset
-  mv?: MusicTimeline
-  gain: number
-  time: number
-  position: (n: number) => void
-  lines?: Lyric[]
-}) {
-  const { p, panel } = useStudio()
-  const audio = useRef<HTMLAudioElement>(null)
-  const layers = useLayers(p, mv?.tracks ?? [], false)
-  const { duration } = item
-  useEffect(() => {
-    const el = audio.current!
-    el.volume = gain
-    if (panel) el.pause()
-    let raf = 0,
-      last = -1
-    const tick = () => {
-      cancelAnimationFrame(raf)
-      if (el.paused) return
-      if (!el.seeking) {
-        if (Math.abs(el.currentTime - last) > 0.06) {
-          position(el.currentTime)
-          last = el.currentTime
-        }
-        layers.sync(el.currentTime, true, el)
-      }
-      raf = requestAnimationFrame(tick)
-    }
-    el.addEventListener('play', tick)
-    tick()
-    return () => {
-      cancelAnimationFrame(raf)
-      el.removeEventListener('play', tick)
-    }
-  }, [item.id, mv, gain, panel])
-  function seek(at: number) {
-    audio.current!.currentTime = at
-    position(at)
-  }
-  useEffect(() => {
-    const el = audio.current
-    if (el && Math.abs(time - el.currentTime) > (el.paused ? 0.02 : 0.2))
-      el.currentTime = Math.min(duration, Math.max(0, time))
-  }, [time, duration])
-  const step = mv && mv.bpm > 0 ? 60 / mv.bpm : 0
-  const offset = mv?.offset ?? 0
-  const width = offset < duration ? (step / (duration - offset)) * 100 : 0
-  const line = lines.findLastIndex((l) => l.at <= time + 0.001)
-  const current = lines[line]
-  return (
-    <section className="mv-player">
-      <div className="row">
-        <h2 className="ell">{item.name}</h2>
-        <Badge value={item.review} />
-      </div>
-      <div
-        className="mv-wave"
-        role="slider"
-        aria-label="音乐播放位置"
-        tabIndex={0}
-        aria-valuemin={0}
-        aria-valuemax={duration}
-        aria-valuenow={time}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-            seek(Math.max(0, Math.min(duration, time + (e.key === 'ArrowLeft' ? -1 : 1) * (step || 1))))
-        }}
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect()
-          seek((duration * (e.clientX - r.left)) / r.width)
-        }}
-      >
-        {mv && width > 0 && (
-          <div
-            className="mv-grid"
-            style={{
-              left: (offset / duration) * 100 + '%',
-              backgroundSize: width * Math.max(1, Math.ceil(0.35 / width)) + '% 100%',
-            }}
-          />
-        )}
-        <Wave file={media(p, item.id)} audio={item} />
-        {mv?.sections.map((mark, i) => (
-          <span key={i} style={{ left: (mark.at / duration) * 100 + '%' }}>
-            {mark.label}
-          </span>
-        ))}
-        <i style={{ left: (time / duration) * 100 + '%' }} />
-      </div>
-      <div className="row">
-        <small>
-          {seconds(time)} / {seconds(duration)}
-        </small>
-        <small>
-          {mv
-            ? mv.bpm + ' BPM · 每 ' + mv.beats + ' 拍'
-            : item.ace
-              ? 'ACE Flash · ' + (item.ace.bpm ?? '—') + ' BPM'
-              : item.sound
-                ? 'ChatGPT Sound · ' + audioLabels[item.sound.kind]
-                : '导入音频'}
-        </small>
-      </div>
-      {lines.length > 0 && (
-        <div className="row mv-current">
-          <button
-            className="icon"
-            aria-label="上一行歌词"
-            disabled={line <= 0}
-            onClick={() => seek(lines[line - 1].at)}
-          >
-            <ChevronLeft />
-          </button>
-          <small>{current ? (current.timed ? '' : '估算 · ') + tc(current.at) : '前奏'}</small>
-          <strong className="grow ell" title={current?.text}>
-            {current?.text || '间奏'}
-          </strong>
-          <button
-            className="icon"
-            aria-label="下一行歌词"
-            disabled={line >= lines.length - 1}
-            onClick={() => seek(lines[line + 1].at)}
-          >
-            <ChevronRight />
-          </button>
-        </div>
-      )}
-      <audio
-        ref={audio}
-        controls
-        src={media(p, item.id)}
-        preload="metadata"
-        onPause={(e) => {
-          layers.pause()
-          position(e.currentTarget.currentTime)
-        }}
-        onSeeking={() => layers.pause()}
-        onSeeked={(e) => position(e.currentTarget.currentTime)}
-      />
-      {layers.nodes}
-    </section>
-  )
-}
-
-function Timeline({
-  mv,
-  change,
-  item,
-  time,
-  position,
-}: {
-  mv: MusicTimeline
-  change: (v: Partial<MusicTimeline>) => void
-  item: Asset
-  time: number
-  position: (n: number) => void
-}) {
-  const { p, read, notify, ask } = useStudio()
-  const input = useRef<HTMLInputElement>(null)
-  const importLyrics = async (file: File) => {
-    try {
-      if (file.size > 96000) throw Error('歌词文件过大，请选择 24,000 字以内的 UTF-8 文本')
-      const lyrics = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-      if (!lyrics.trim() || lyrics.length > 24000 || /[\u0000\uFFFD]/.test(lyrics))
-        throw Error('请检查歌词长度和 UTF-8 编码')
-      if (
-        mv.lyrics.trim() &&
-        !(await ask('替换当前歌词？', '文件将载入时间轴草稿，保存后才会写入项目。', '载入歌词'))
-      )
-        return
-      change({ lyrics })
-      notify('已载入歌词草稿，请试听打点并保存时间轴')
-    } catch (e) {
-      notify((e as Error).message)
-    }
-  }
-  const exportLyrics = () => {
-    try {
-      const content = writeLrc(mv.lyrics, item.duration)
-      if (!content.trim()) throw Error('没有可导出的歌词行')
-      const url = URL.createObjectURL(new Blob([content + '\n'], { type: 'text/plain;charset=utf-8' }))
-      const a = document.createElement('a')
-      a.href = url
-      a.download =
-        (item.name
-          .replace(/\.[^.]+$/, '')
-          .replace(/[<>:"/\\|?*]/g, '-')
-          .slice(0, 100) || 'lyrics') + '.lrc'
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 10000)
-    } catch (e) {
-      notify((e as Error).message)
-    }
-  }
-  const [estimating, estimate] = useState(false)
-  const [suggestion, suggest] = useState<{ bpm: number; offset: number }>()
-  const at = +Math.min(time, item.duration - 0.001).toFixed(3)
-  const add = () =>
-    change({
-      sections: [...mv.sections, { at, label: '乐段 ' + (mv.sections.length + 1) }].sort(
-        (a, b) => a.at - b.at,
-      ),
-    })
-  const patch = (i: number, key: 'at' | 'label' | 'english', value: string | number) =>
-    change({ sections: mv.sections.map((s, k) => (k === i ? { ...s, [key]: value } : s)) })
-  const stamp = () => {
-    const field = document.getElementById('mv-lyrics') as HTMLTextAreaElement
-    const index = mv.lyrics.lastIndexOf('\n', field.selectionStart - 1) + 1
-    const after = mv.lyrics.slice(index).replace(/^\[\d+:\d+(?:\.\d+)?\]/, '')
-    const label = lyricStamp(at)
-    const pos = after.indexOf('\n')
-    change({ lyrics: mv.lyrics.slice(0, index) + label + after })
-    requestAnimationFrame(() => {
-      field.focus()
-      const caret = index + label.length + (pos < 0 ? after.length : pos + 1)
-      field.setSelectionRange(caret, caret)
-    })
-  }
-  return (
-    <section className="mv-block stack">
-      <header>
-        <h3>
-          <Clock3 /> 节拍与歌词
-        </h3>
-        <button
-          disabled={estimating}
-          onClick={async () => {
-            estimate(true)
-            try {
-              const result = await read('inspect_music', { project: p.id, asset: item.id })
-              if (result?.estimate) suggest(result.estimate)
-              else if (result) notify('节拍不够明显，请手动设置 BPM 和第一拍')
-            } finally {
-              estimate(false)
-            }
-          }}
-        >
-          {estimating ? '分析中…' : '估算节拍'}
-        </button>
-      </header>
-      {suggestion && (
-        <div className="notice row wrap">
-          <span>
-            估算 {suggestion.bpm} BPM · 首拍 {seconds(suggestion.offset)}，请试听核对
-          </span>
-          <button
-            onClick={() => {
-              change({ bpm: suggestion.bpm, offset: suggestion.offset })
-              suggest(undefined)
-            }}
-          >
-            采用估算
-          </button>
-        </div>
-      )}
-      <div className="mv-params">
-        <Field name="速度 BPM">
-          <input
-            type="number"
-            value={mv.bpm || ''}
-            min={40}
-            max={240}
-            step={0.1}
-            onChange={(e) => change({ bpm: +e.target.value })}
-          />
-        </Field>
-        <Field name="第一拍（秒）">
-          <input
-            type="number"
-            min={0}
-            max={60}
-            step={0.01}
-            value={mv.offset}
-            onChange={(e) => change({ offset: +e.target.value })}
-          />
-        </Field>
-        <Field name="每镜拍数">
-          <input
-            type="number"
-            min={1}
-            max={64}
-            disabled={mv.split !== 'beats'}
-            value={mv.beats || ''}
-            onChange={(e) => change({ beats: +e.target.value })}
-          />
-        </Field>
-      </div>
-      <div className="row wrap">
-        <label htmlFor="mv-lyrics">歌词文本或 LRC</label>
-        <button className="link" onClick={stamp}>
-          给光标所在行标记 {seconds(at)}
-        </button>
-      </div>
-      <textarea
-        id="mv-lyrics"
-        rows={5}
-        maxLength={24000}
-        value={mv.lyrics}
-        placeholder={'[Verse]\n[00:00.00]第一句\n[00:04.50]下一句'}
-        onChange={(e) => change({ lyrics: e.target.value })}
-      />
-      <div className="row wrap">
-        <input
-          ref={input}
-          type="file"
-          hidden
-          accept=".lrc,.txt,text/plain"
-          onChange={(e) => {
-            const file = e.currentTarget.files?.[0]
-            e.currentTarget.value = ''
-            if (file) void importLyrics(file)
-          }}
-        />
-        <div className="row">
-          <button onClick={() => input.current?.click()}>导入 LRC / TXT</button>
-          <button onClick={exportLyrics} disabled={!mv.lyrics.trim()}>
-            导出 LRC
-          </button>
-        </div>
-        <small>未打点的歌词按区间估排，导出含估排时间。</small>
-      </div>
-      <small>支持 UTF-8 文本和 [Verse]、[Chorus] 段落标签。可在试听时逐行打点。</small>
-      <header>
-        <h3>音乐结构</h3>
-        <button
-          onClick={add}
-          disabled={
-            mv.sections.length >= 300 ||
-            mv.sections.some((s) => Math.round(s.at * 24) === Math.round(at * 24))
-          }
-        >
-          <Plus />在 {seconds(at)} 分段
-        </button>
-      </header>
-      {mv.sections.map((s, i) => (
-        <div key={i} className="mv-mark">
-          <button className="link" onClick={() => position(s.at)}>
-            {tc(s.at)}
-          </button>
-          <input
-            type="number"
-            min={0}
-            step={0.01}
-            aria-label={'第 ' + (i + 1) + ' 段起点'}
-            value={s.at}
-            onChange={(e) => patch(i, 'at', +e.target.value)}
-          />
-          <input
-            aria-label={'第 ' + (i + 1) + ' 段名称'}
-            maxLength={60}
-            placeholder="主歌 / 副歌"
-            value={s.label}
-            onChange={(e) => patch(i, 'label', e.target.value)}
-          />
-          <button
-            className="icon"
-            aria-label={'移除第 ' + (i + 1) + ' 段'}
-            onClick={() => change({ sections: mv.sections.filter((x) => x !== s) })}
-          >
-            <Trash2 />
-          </button>
-          <input
-            aria-label={'第 ' + (i + 1) + ' 段画面'}
-            placeholder="本段英文画面描述，可选"
-            maxLength={1000}
-            value={s.english ?? ''}
-            onChange={(e) => patch(i, 'english', e.target.value)}
-          />
-        </div>
-      ))}
-    </section>
-  )
-}
-
-const ShotPlan = memo(function ShotPlan({
-  mv,
-  change,
-  dirty,
-  plan,
-  error,
-  seek,
-}: {
-  mv: MusicTimeline
-  change: (v: Partial<MusicTimeline>) => void
-  dirty: boolean
-  plan?: ReturnType<typeof planMusic>
-  error?: string
-  seek: (n: number) => void
-}) {
-  const { p, act, go, select } = useStudio()
-  const [mode, set] = useState<Mode>('text'),
-    [image, pick] = useState(''),
-    [working, start] = useState(false)
-  const approved = asset(p, p.music)?.review === 'approved'
-  let frame = 0
-  const starts = p.shots.map((s) => {
-    const start = frame
-    frame += cutFrames(s)
-    return start
-  })
-  return (
-    <>
-      <div className="stack scroll grow">
-        <header>
-          <h3>
-            <Clapperboard /> 分镜预览
-          </h3>
-          <small>24 fps</small>
-        </header>
-        <Field name="按什么切镜">
-          <select
-            value={mv.split}
-            onChange={(e) => change({ split: e.target.value as MusicTimeline['split'] })}
-          >
-            <option value="beats">节拍与段落</option>
-            <option value="lyrics">歌词行与段落</option>
-            <option value="sections">音乐结构</option>
-          </select>
-        </Field>
-        <Field
-          name="全片英文画面描述"
-          hint="留空按歌词和创意匹配本地场景，未匹配时用纸船示范。段落画面优先。"
-        >
-          <textarea
-            value={mv.visual}
-            maxLength={1000}
-            rows={3}
-            onChange={(e) => change({ visual: e.target.value })}
-            placeholder="A white paper boat drifts along a winding stream at sunrise."
-          />
-        </Field>
-        <Field name="镜头起始模式">
-          <select value={mode} onChange={(e) => set(e.target.value as Mode)}>
-            <option value="text">文生 · FL2VA</option>
-            <option value="frames">首帧 · FL2VA</option>
-            <option value="reference">多参考 · Ref2VA</option>
-          </select>
-        </Field>
-        {mode !== 'text' && (
-          <Field name="起始图片 · 生成分镜后可逐镜改">
-            <select value={image} onChange={(e) => pick(e.target.value)}>
-              <option value="">从本项目选择图片</option>
-              {p.assets
-                .filter((a) => a.kind === 'image' && !a.archived && a.review !== 'changes')
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-            </select>
-          </Field>
-        )}
-        <label className="row left">
-          <input type="checkbox" checked={mv.guide} onChange={(e) => change({ guide: e.target.checked })} />
-          将主音乐切片送入 H3
-        </label>
-        <small>可选。仅常规单采，不适用于对白、潜变量续拍、重绘和桥接。不保证演唱口型同步。</small>
-        {error ? (
-          <div className="notice error">{error}</div>
-        ) : (
-          plan && (
-            <>
-              <div className="line" />
-              <div className="row">
-                <strong>待追加 {plan.shots.length} 镜</strong>
-                <small>已编排 {seconds(plan.start / 24)}</small>
-              </div>
-              {!plan.shots.length && (
-                <p className="notice">
-                  {plan.start > plan.end
-                    ? '已有画面长于主音乐，请缩短剪辑或使用空白 MV 项目。'
-                    : '画面已覆盖整首歌曲。可在分镜中编辑镜头。'}
-                </p>
-              )}
-              {plan.shots.map((s, i) => (
-                <button
-                  className="mv-shot"
-                  key={s.start}
-                  title={s.english}
-                  onClick={() => seek(s.start / 24)}
-                >
-                  <span>
-                    {String(i + 1 + p.shots.length).padStart(2, '0')}　{tc(s.start / 24)} – {tc(s.end / 24)}
-                  </span>
-                  <strong>{s.title}</strong>
-                  <small>{s.description.split('。歌词')[0]}</small>
-                </button>
-              ))}
-              {p.shots.map((s, i) => (
-                <button
-                  className="mv-shot existing"
-                  key={s.id}
-                  onClick={() => {
-                    select(s.id)
-                    go('分镜')
-                  }}
-                >
-                  <span>
-                    已有 {String(i + 1).padStart(2, '0')}　{tc(starts[i] / 24)}
-                    {s.mv ? ' · ' + s.mv.section : ''}
-                  </span>
-                  <strong>{s.title}</strong>
-                </button>
-              ))}
-            </>
-          )
-        )}
-      </div>
-      <footer className="stack">
-        {!approved ? (
-          <small>主音乐需先通过人工审核。</small>
-        ) : (
-          dirty && <small>请先保存时间轴，再写入分镜。</small>
-        )}
-        <button
-          className="primary"
-          disabled={!approved || working || dirty || !plan?.shots.length || (mode !== 'text' && !image)}
-          onClick={async () => {
-            start(true)
-            try {
-              const result = await act(
-                'create_mv_shots',
-                { project: p.id, mode, image: mode === 'text' ? undefined : image },
-                '已追加分镜，尚未开始拍摄',
-              )
-              if (result) {
-                select(result.shots[0])
-                go('分镜')
-              }
-            } finally {
-              start(false)
-            }
-          }}
-        >
-          追加 {plan?.shots.length ?? 0} 镜 <ChevronRight />
-        </button>
-      </footer>
-    </>
-  )
-})
-
 type Draft = { mv: MusicTimeline; gain: number; saved: string }
 export function MusicDesk() {
   const { p, act, read, state, show, go, ask } = useStudio()
@@ -752,6 +43,7 @@ export function MusicDesk() {
   const latest = state.jobs.find((j) => j.project === p.id && (j.action === 'music' || j.action === 'sound'))
   const busy = !!latest && ['running', 'queued'].includes(latest.state)
   const [choice, choose] = useState(p.mv ? p.music : (candidates[0]?.id ?? ''))
+  const rewriting = choice === 'relyric'
   const [time, position] = useState(0)
   const [ace, status] = useState<Status>()
   const [session] = useState(() => projectSession(p.id))
@@ -767,6 +59,15 @@ export function MusicDesk() {
   const [saving, save] = useState(false)
   const item = candidates.find((a) => a.id === choice)
   const main = !!(p.mv && item && p.music === item.id)
+  const timed = item?.ace?.relyric?.timed || item?.ace?.lyrics
+  const audition = useMemo(() => {
+    if (!item?.ace?.relyric || main || !timed) return []
+    try {
+      return lyricLines(timed, item.duration)
+    } catch {
+      return []
+    }
+  }, [timed, item?.id, item?.duration, main])
   const mv = draft?.mv ?? p.mv
   const gain = draft?.gain ?? p.musicGain
   const snapshot = JSON.stringify([p.mv, p.music, p.musicGain])
@@ -803,7 +104,19 @@ export function MusicDesk() {
     choose(id)
     position(0)
   }
+  const startRewrite = async (target?: Asset, source?: string) => {
+    if (target || (source && source !== session.rewrite?.source)) {
+      if (
+        (session.rewrite?.lyrics || session.rewrite?.brief) &&
+        !(await ask('切换换词素材？', '将替换换词表单。已生成的歌曲和主音乐会保留。', '载入'))
+      )
+        return
+      session.rewrite = rewriteForm(source, target)
+    }
+    goTo('relyric')
+  }
   const variation = async () => {
+    if (item?.ace?.relyric) return startRewrite(item)
     const song = item?.ace ?? item?.sound
     if (!song) return
     if (
@@ -857,11 +170,15 @@ export function MusicDesk() {
           <small>{candidates.length}</small>
         </header>
         <div className="mv-actions">
-          <button className={!item ? 'primary' : ''} onClick={() => goTo('')}>
+          <button className={!item && !rewriting ? 'primary' : ''} onClick={() => goTo('')}>
             <Plus />
             创作
           </button>
           <UploadButton audio onDone={(a) => goTo(a.id)} label="导入音乐" />
+          <button className="rw-entry" aria-pressed={rewriting} onClick={() => startRewrite()}>
+            <Mic2 />
+            原曲换词
+          </button>
         </div>
         {latest && (
           <button
@@ -869,14 +186,20 @@ export function MusicDesk() {
             onClick={() =>
               latest.state === 'done' && candidates.some((a) => a.id === latest.result)
                 ? goTo(latest.result!)
-                : show('任务队列')
+                : latest.state === 'done' && latest.music?.source
+                  ? startRewrite(undefined, latest.music.source)
+                  : show('任务队列')
             }
           >
             <span>
               {busy
                 ? (latest.action === 'sound' ? 'Sound · ' : 'ACE · ') + percentage(latest.progress)
                 : latest.state === 'done'
-                  ? '试听最新候选'
+                  ? latest.music?.operation === 'analyze'
+                    ? '查看唱句参考'
+                    : latest.music?.operation === 'draft'
+                      ? '查看新词'
+                      : '试听最新候选'
                   : '查看音乐任务'}
             </span>
             <small>{latest.message}</small>
@@ -922,164 +245,189 @@ export function MusicDesk() {
           </button>
         </div>
       </aside>
-      <main className="work-area">
-        <header className="mv-head">
-          <h3>{title}</h3>
-          {main && (
-            <div className="row">
-              {draft && (
-                <button className="link" onClick={() => set(undefined)}>
-                  撤销修改
-                </button>
-              )}
-              <button
-                className="primary"
-                disabled={!draft || !!conflict || saving || !!preview.invalid}
-                onClick={async () => {
-                  if (!mv) return
-                  save(true)
-                  try {
-                    if (await act('edit_music', { project: p.id, ...base(mv), gain }, '已保存音乐时间轴'))
-                      set(undefined)
-                  } finally {
-                    save(false)
-                  }
-                }}
-              >
-                <Save />
-                {draft ? '保存时间轴' : '已保存'}
-              </button>
-            </div>
-          )}
-          {item && !main && (
-            <button
-              className="primary"
-              onClick={async () => {
-                if (
-                  (p.mv || p.music || draft) &&
-                  !(await ask(
-                    '更换主音乐？',
-                    '将重置歌词、节拍和分轨设置，保留已有素材、分镜与剪点。',
-                    '更换主音乐',
-                  ))
-                )
-                  return
-                if (await act('edit_music', { project: p.id, master: item.id }, '已设为主音乐，请试听并确认'))
-                  set(undefined)
-              }}
-            >
-              <Music2 />
-              设为主音乐
-            </button>
-          )}
-        </header>
-        <div className="scroll grow mv-body">
-          {conflict && (
-            <p className="notice error">主音乐设置已更新。请先保留草稿内容，再撤销修改以读取新版本。</p>
-          )}
-          <div hidden={!!item}>
-            <AudioComposer key={version} ace={ace} session={session} />
-          </div>
-          {item && (
-            <div className="stack">
-              <SongPlayer
-                key={item.id}
-                item={item}
-                mv={main ? mv : undefined}
-                gain={main ? gain : 1}
-                time={time}
-                position={position}
-                lines={preview.plan?.lines}
-              />
-              {item.sound && (
-                <details className="mv-info">
-                  <summary>
-                    ChatGPT Sound · {audioLabels[item.sound.kind]} · {item.sound.duration} 秒 · 种子{' '}
-                    {item.sound.seed ?? '随机'}
-                  </summary>
-                  <p>{item.sound.caption}</p>
-                  <small>{item.sound.continuation ? '已保留续作文件' : '仅保存了 WAV'}</small>
-                  <button className="link" onClick={variation}>
-                    载入创作记录
-                  </button>
-                </details>
-              )}
-              {item.ace && (
-                <details className="mv-info">
-                  <summary>
-                    创作记录 · {item.ace.bpm ?? '—'} BPM · 种子 {item.ace.seed ?? '随机'}
-                  </summary>
-                  <p>{item.ace.caption}</p>
-                  <p>{item.ace.lyrics}</p>
-                  <button className="link" onClick={variation}>
-                    载入描述和歌词，再创一版
-                  </button>
-                </details>
-              )}
-              <ReviewBar media={item} key={item.id} />
-              {main && mv && (
-                <>
-                  <Timeline
-                    key={item.id}
-                    mv={mv}
-                    change={update}
-                    item={item}
-                    time={time}
-                    position={position}
-                  />
-                  <Mixer mv={mv} change={update} gain={gain} level={(n) => update({}, n)} />
+      {rewriting ? (
+        <RelyricDesk memory={session} open={goTo} />
+      ) : (
+        <>
+          <main className="work-area">
+            <header className="mv-head">
+              <h3>{title}</h3>
+              {main && (
+                <div className="row">
+                  {draft && (
+                    <button className="link" onClick={() => set(undefined)}>
+                      撤销修改
+                    </button>
+                  )}
                   <button
-                    className="link"
+                    className="primary"
+                    disabled={!draft || !!conflict || saving || !!preview.invalid}
                     onClick={async () => {
-                      if (
-                        await ask(
-                          '退出 MV 混音？',
-                          '恢复启用 MV 前的配乐。当前歌词、结构和分轨设置将清除，素材和镜头仍保留。',
-                          '恢复原配乐',
-                          true,
-                        )
-                      ) {
-                        if (await act('leave_mv', { project: p.id }, '已恢复原配乐')) set(undefined)
+                      if (!mv) return
+                      save(true)
+                      try {
+                        if (await act('edit_music', { project: p.id, ...base(mv), gain }, '已保存音乐时间轴'))
+                          set(undefined)
+                      } finally {
+                        save(false)
                       }
                     }}
                   >
-                    退出 MV 混音并恢复原配乐
+                    <Save />
+                    {draft ? '保存时间轴' : '已保存'}
                   </button>
-                </>
+                </div>
+              )}
+              {item && !main && (
+                <button
+                  className="primary"
+                  onClick={async () => {
+                    if (
+                      (p.mv || p.music || draft) &&
+                      !(await ask(
+                        '更换主音乐？',
+                        '将重置歌词、节拍和分轨设置，保留已有素材、分镜与剪点。',
+                        '更换主音乐',
+                      ))
+                    )
+                      return
+                    if (
+                      await act(
+                        'edit_music',
+                        { project: p.id, master: item.id },
+                        '已设为主音乐，请试听并确认',
+                      )
+                    )
+                      set(undefined)
+                  }}
+                >
+                  <Music2 />
+                  设为主音乐
+                </button>
+              )}
+            </header>
+            <div className="scroll grow mv-body">
+              {conflict && (
+                <p className="notice error">主音乐设置已更新。请先保留草稿内容，再撤销修改以读取新版本。</p>
+              )}
+              <div hidden={!!item}>
+                <AudioComposer key={version} ace={ace} session={session} />
+              </div>
+              {item && (
+                <div className="stack">
+                  <SongPlayer
+                    key={item.id}
+                    item={item}
+                    mv={main ? mv : undefined}
+                    gain={main ? gain : 1}
+                    time={time}
+                    position={position}
+                    lines={preview.plan?.lines ?? audition}
+                  />
+                  {item.sound && (
+                    <details className="mv-info">
+                      <summary>
+                        ChatGPT Sound · {audioLabels[item.sound.kind]} · {item.sound.duration} 秒 · 种子{' '}
+                        {item.sound.seed ?? '随机'}
+                      </summary>
+                      <p>{item.sound.caption}</p>
+                      <small>{item.sound.continuation ? '已保留续作文件' : '仅保存了 WAV'}</small>
+                      <button className="link" onClick={variation}>
+                        载入创作记录
+                      </button>
+                    </details>
+                  )}
+                  {item.ace && (
+                    <details className="mv-info">
+                      <summary>
+                        创作记录 · {item.ace.bpm ?? '—'} BPM · 种子 {item.ace.seed ?? '随机'}
+                      </summary>
+                      {item.ace.relyric && (
+                        <>
+                          <p>
+                            原曲换词 · {asset(p, item.ace.relyric.source)?.name ?? '源素材已移除'} ·{' '}
+                            {item.ace.relyric.key} · {item.ace.relyric.meter}
+                          </p>
+                          {!!item.ace.relyric.warnings.length && (
+                            <small>有 {item.ace.relyric.warnings.length} 处唱句建议核对，请试听。</small>
+                          )}
+                        </>
+                      )}
+                      <p>{item.ace.caption}</p>
+                      <p>{item.ace.lyrics}</p>
+                      <button className="link" onClick={variation}>
+                        {item.ace.relyric ? '载入换词记录，再唱一版' : '载入描述和歌词，再创一版'}
+                      </button>
+                    </details>
+                  )}
+                  <ReviewBar media={item} key={item.id} />
+                  {main && mv && (
+                    <>
+                      <Timeline
+                        key={item.id}
+                        mv={mv}
+                        change={update}
+                        item={item}
+                        time={time}
+                        position={position}
+                      />
+                      <Mixer mv={mv} change={update} gain={gain} level={(n) => update({}, n)} />
+                      <button
+                        className="link"
+                        onClick={async () => {
+                          if (
+                            await ask(
+                              '退出 MV 混音？',
+                              '恢复启用 MV 前的配乐。当前歌词、结构和分轨设置将清除，素材和镜头仍保留。',
+                              '恢复原配乐',
+                              true,
+                            )
+                          ) {
+                            if (await act('leave_mv', { project: p.id }, '已恢复原配乐')) set(undefined)
+                          }
+                        }}
+                      >
+                        退出 MV 混音并恢复原配乐
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
             </div>
-          )}
-        </div>
-      </main>
-      <aside className="flow-detail">
-        {main && mv ? (
-          <ShotPlan
-            mv={mv}
-            change={update}
-            dirty={!!draft}
-            plan={preview.plan}
-            error={preview.error}
-            seek={position}
-          />
-        ) : (
-          <div className="scroll stack mv-steps">
-            <h3>
-              <Clapperboard /> 从歌曲到 MV
-            </h3>
-            <strong>01　选定主音乐</strong>
-            <p>先试听候选，再设为主音乐并审核通过。支持 WAV、FLAC、MP3、M4A、OGG 和 Opus。</p>
-            <strong>02　安排切点</strong>
-            <p>
-              用歌词、节拍或结构分段，预览将追加的分镜。已有 {p.shots.length} 镜会保留，完整编排可从空白 MV
-              项目开始。
-            </p>
-            <strong>03　拍摄与剪辑</strong>
-            <p>逐镜编辑画面，绑定首帧或多参考。导出使用连续主音乐，镜头原声默认静音。</p>
-            {p.shots.length > 0 && <button onClick={() => show('新建项目')}>新建空白 MV 项目</button>}
-            {p.mv && <button onClick={() => go('剪辑')}>前往剪辑台</button>}
-          </div>
-        )}
-      </aside>
+          </main>
+          <aside className="flow-detail">
+            {main && mv ? (
+              <ShotPlan
+                mv={mv}
+                change={update}
+                dirty={!!draft}
+                plan={preview.plan}
+                error={preview.error}
+                seek={position}
+              />
+            ) : item?.ace?.relyric ? (
+              <RelyricResult item={item} lines={audition} time={time} seek={position} variation={variation} />
+            ) : (
+              <div className="scroll stack mv-steps">
+                <h3>
+                  <Clapperboard /> 从歌曲到 MV
+                </h3>
+                <strong>01　选定主音乐</strong>
+                <p>先试听候选，再设为主音乐并审核通过。支持 WAV、FLAC、MP3、M4A、OGG 和 Opus。</p>
+                <strong>02　安排切点</strong>
+                <p>
+                  用歌词、节拍或结构分段，预览将追加的分镜。已有 {p.shots.length} 镜会保留，完整编排可从空白
+                  MV 项目开始。
+                </p>
+                <strong>03　拍摄与剪辑</strong>
+                <p>逐镜编辑画面，绑定首帧或多参考。导出使用连续主音乐，镜头原声默认静音。</p>
+                {p.shots.length > 0 && <button onClick={() => show('新建项目')}>新建空白 MV 项目</button>}
+                {p.mv && <button onClick={() => go('剪辑')}>前往剪辑台</button>}
+              </div>
+            )}
+          </aside>
+        </>
+      )}
     </div>
   )
 }

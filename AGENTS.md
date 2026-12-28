@@ -18,7 +18,9 @@
 
 仅工作台的「立即生成」走 studio/image-worker.ts 和 studio/codex-image.ts。MCP 处理已授权的可领取任务，勿重复执行工作台正在生成的图片。调试使用隔离数据目录，默认测试不得消耗生图额度。
 
-音频选路统一用 studio/audio-route.ts。AI 先用 inspect_music 确认用途、时长、用户指定与授权。generate_music 仅本机 ACE，generate_sound 仅已登录的 ChatGPT Sound。分开授权、各自排队，提交后不能跨工具重试。recover_sound 只查询原任务。保留人工审核，禁止记录私有回执、下载地址或提交续作文件。自动化测试使用模拟连接。
+音频选路统一用 studio/audio-route.ts。AI 先用 inspect_music 确认用途、时长、用户指定与授权。generate_music 仅本机 ACE，relyric_music 仅处理用户提供的本机素材，generate_sound 仅已登录的 ChatGPT Sound。分开授权、各自排队，提交后不能跨工具重试。recover_sound 只查询原任务。保留人工审核，禁止记录私有回执、下载地址或提交续作文件。自动化测试使用模拟连接。
+
+原曲换词的编曲与填词规则放在 skills/shotweave-relyric/references/writing.md，工作台和插件共用。转谱和演唱使用本地音乐权限。codex_relyric 仅由本人在界面触发，MCP 客户端直接读唱句、自行写词再调用 sing。勿传输源音频、ABC、原词及项目私有信息给填词模型。install_relyric 与 install_profile 一样始终询问。
 
 角色复用以 studio/casting.ts 和 casting 返回值为准。先查有效项目权限和最新索引，再用 import_global 的 matchScript 补空位。只给真正缺少的定妆或音色准备候选，不替用户确认。授权或目录变更后重读项目，不缓存全局库权限。
 
@@ -26,4 +28,4 @@
 
 不得提交 .data、模型、运行时、素材、日志、密钥、私有项目截图或本机配置。公共演示使用专门制作的样片。
 
-插件入口为 .agents/plugins/marketplace.json。发布前同步递增 package.json、package-lock.json 和 plugins/shotweave/.codex-plugin/plugin.json 的三段数字版本。npm run build 会生成允许发布的前后端代码、许可证及两份 Skills，保留这些插件文件。请勿手工编辑 plugins/shotweave/app 或插件内的 Skills 副本。执行 npm run plugin:check 和 npm run plugin:test 验证安装与发现。独立程序与插件共用升级逻辑，不能为升级增加 MCP 管理工具，也不能终止正在执行的工作。
+插件入口为 .agents/plugins/marketplace.json。发布前同步递增 package.json、package-lock.json 和 plugins/shotweave/.codex-plugin/plugin.json 的三段数字版本。npm run build 会生成允许发布的前后端代码、许可证及三份 Skills，保留这些插件文件。请勿手工编辑 plugins/shotweave/app 或插件内的 Skills 副本。执行 npm run plugin:check 和 npm run plugin:test 验证安装与发现。独立程序与插件共用升级逻辑，不能为升级增加 MCP 管理工具，也不能终止正在执行的工作。
