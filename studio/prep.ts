@@ -137,4 +137,4 @@ export function castFor(p: Project, s?: Shot) {
 export const activeImageTasks = (p: Project) =>
   (p.imageTasks || []).filter((t) => t.state === 'pending' || t.state === 'claimed')
 export const availableImageTask = (t: NonNullable<Project['imageTasks']>[number]) =>
-  t.state === 'pending' || (t.state === 'claimed' && (t.expires || 0) <= Date.now())
+  !t.scheduled && (t.state === 'pending' || (t.state === 'claimed' && (t.expires || 0) <= Date.now()))

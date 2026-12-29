@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -110,7 +110,18 @@ async function harness(t, overrides = {}) {
         bridge.submissions.push(arg.jobs[0])
         payload = { batch_id: 'batch-' + bridge.submissions.length }
         break
+      case 'tela_output_files':
+        payload = { items: [{ name: path.basename(bridge.output), absolute_path: bridge.output }] }
+        break
       case 'tela_batch_status':
+        if (bridge.output) {
+          payload = {
+            items: [
+              { id: arg.batch_id + '-job', status: 'done', result: { name: path.basename(bridge.output) } },
+            ],
+          }
+          break
+        }
         payload = {
           items: [
             {
@@ -152,15 +163,13 @@ async function harness(t, overrides = {}) {
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config))
   const port = 22000 + Math.floor(Math.random() * 32000)
   const url = 'http://127.0.0.1:' + port
-  const child = spawn(
-    process.execPath,
-    ['--import', './tests/absent-ace.mjs', path.resolve('dist/main.cjs'), 'serve'],
-    {
+  const launch = () =>
+    spawn(process.execPath, ['--import', './tests/absent-ace.mjs', path.resolve('dist/main.cjs'), 'serve'], {
       windowsHide: true,
       env: { ...process.env, SHOTWEAVE_HOME: home, SHOTWEAVE_PORT: String(port) },
       stdio: ['ignore', 'pipe', 'inherit'],
-    },
-  )
+    })
+  let child = launch()
   t.after(async () => {
     server.close()
     server.closeAllConnections()
@@ -176,33 +185,169 @@ async function harness(t, overrides = {}) {
       throw Error('server exited')
     }),
   ])
-  const { token } = JSON.parse(fs.readFileSync(path.join(home, 'bridge.json'), 'utf8'))
-  async function post(name, args = {}, agent = false) {
+  let { token } = JSON.parse(fs.readFileSync(path.join(home, 'bridge.json'), 'utf8'))
+  async function restart() {
+    const exit = once(child, 'exit')
+    child.kill()
+    await exit
+    child = launch()
+    await Promise.race([
+      once(child.stdout, 'data'),
+      once(child, 'exit').then(() => {
+        throw Error('restart failed')
+      }),
+    ])
+    token = JSON.parse(fs.readFileSync(path.join(home, 'bridge.json'), 'utf8')).token
+  }
+  async function post(name, args = {}, agent = false, space = '') {
     const r = await fetch(url + (agent ? '/agent' : '/api'), {
       method: 'POST',
       headers: { 'X-ShotWeave': '1', ...(agent ? { Authorization: 'Bearer ' + token } : {}) },
-      body: JSON.stringify({ name, args }),
+      body: JSON.stringify({ name, args, space }),
     })
     const result = await r.json()
     if (!r.ok) throw Error(result.error)
     return result
   }
   async function until(job, state) {
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 250; i++) {
       const [j] = await post('list_jobs', { job })
       if (j?.state === state) return j
       await wait(50)
     }
     assert.fail(JSON.stringify(await post('list_jobs', { job })))
   }
-  return { url, post, bridge, until, home }
+  return { url, post, bridge, until, home, restart }
 }
+test('Two consoles survive service restart; an approval resumes exactly once while another project uses a free lane', async (t) => {
+  const { bridge, post, restart, until, url } = await harness(t)
+  const consoleAt =
+    (space) =>
+    (name, args = {}, agent = true) =>
+      post(name, args, agent, space)
+  const spaceA = 'c'.repeat(32),
+    spaceB = 'd'.repeat(32)
+  const A = consoleAt(spaceA),
+    B = consoleAt(spaceB)
+  const create = (call, title, workflow) =>
+    call('create_project', {
+      title,
+      idea: '晴天',
+      workflow,
+      shots: [{ title: '远景', english: 'A boat floats in the harbor.' }],
+    })
+  const a = await create(A, '第一部'),
+    b = await create(B, '第二部', { mode: 'auto' })
+  const enqueue = (call, p) => call('generate_shot', { project: p.project, shot: p.shots[0], kind: 'video' })
+  const held = await enqueue(A, a)
+  assert.match(held.reviewWait, /剧本/)
+  const second = await enqueue(B, b)
+  assert.equal((await until(second.job, 'queued')).position, 1)
+  assert.equal((await A('list_jobs')).length, 1)
+  assert.equal((await B('list_jobs')).length, 1)
+  await restart()
+  for (const [space, project] of [
+    [spaceA, a.project],
+    [spaceB, b.project],
+  ]) {
+    const state = await (await fetch(url + '/state?space=' + space)).json()
+    assert.equal(state.project.id, project)
+    assert.equal(state.workflow.project, project)
+  }
+  bridge.budget = '16gb'
+  bridge.fail = true
+  await post('config', { paused: false })
+  await until(second.job, 'failed')
+  assert.equal(bridge.submissions.length, 1)
+  assert.match((await until(held.job, 'queued')).reviewWait, /剧本/)
+  const review = { project: a.project, revision: a.revision, keys: ['script', 'board'], decision: 'approved' }
+  await assert.rejects(A('review_workflow', review), /不支持/)
+  await A('review_workflow', review, false)
+  await assert.rejects(A('review_workflow', review, false), /已更新/)
+  // A deliberately failing mock proves dispatch without model weights, GPU work or calls to external accounts.
+  const failed = await until(held.job, 'failed')
+  assert.match(failed.message, /Test failure/)
+  assert.equal(bridge.submissions.length, 2)
+  await restart()
+  assert.equal(
+    (await A('get_workflow', { project: a.project })).items.find((x) => x.key === 'board').state,
+    'approved',
+  )
+  assert.equal((await until(held.job, 'failed')).id, held.job)
+  assert.equal(bridge.submissions.length, 2)
+})
+test('Pilot approval resumes the batch and carries the two selected takes through a real export', async (t) => {
+  const { bridge, post, restart, until, home } = await harness(t)
+  const output = path.join(home, 'take.mp4')
+  execFileSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=320x180:rate=24',
+      '-f',
+      'lavfi',
+      '-i',
+      'anullsrc=r=48000:cl=stereo',
+      '-t',
+      '1',
+      '-c:v',
+      'libx264',
+      '-c:a',
+      'aac',
+      output,
+    ],
+    { windowsHide: true },
+  )
+  bridge.budget = '16gb'
+  bridge.output = output
+  const { project, shots } = await post('create_project', {
+    title: '归航',
+    ratio: '16:9',
+    idea: '船离开码头',
+    shots: [
+      { title: '试拍', english: 'A boat floats.' },
+      { title: '远景', english: 'The boat sails away.' },
+    ],
+  })
+  const queue = (shot) => post('generate_shot', { project, shot, kind: 'video' })
+  const review = async (keys) => {
+    const { revision } = await post('get_workflow', { project })
+    await post('review_workflow', { project, revision, keys, decision: 'approved' })
+  }
+  const second = await queue(shots[1])
+  const first = await queue(shots[0])
+  await review(['script', 'board'])
+  await post('config', { paused: false })
+  await until(first.job, 'done')
+  assert.equal(bridge.submissions.length, 1)
+  assert.match((await until(second.job, 'queued')).reviewWait, /待审核/)
+  await restart()
+  assert.match((await until(second.job, 'queued')).reviewWait, /待审核/)
+  await review(['shot:' + shots[0]])
+  await until(second.job, 'done')
+  assert.equal(bridge.submissions.length, 2)
+  const film = { project, confirm: true, size: 720 }
+  await assert.rejects(post('export_film', film), /人工/)
+  await review(['shot:' + shots[1]])
+  const flow = await post('get_workflow', { project })
+  assert.deepEqual(flow.blockers, [])
+  const done = await until((await post('export_film', film)).job, 'done')
+  const ready = await post('get_project', { project })
+  assert.equal(ready.exports[0].id, done.result)
+  assert.equal(ready.shots.filter((shot) => shot.take && shot.review === 'approved').length, 2)
+  assert.equal(bridge.submissions.length, 2)
+})
 test('Paused AI jobs recheck video permission before contacting the local engine', async (t) => {
   const { post, bridge, until } = await harness(t)
   const {
     project,
     shots: [shot],
   } = await post('create_project', {
+    workflow: { mode: 'auto' },
     title: '队列权限',
     shots: [{ title: '出发', english: 'A boat leaves the harbor.' }],
   })
@@ -225,6 +370,7 @@ test('Paused AI jobs recheck video permission before contacting the local engine
 test('Long take contracts, planned cuts, protected retries and invalid combinations', async (t) => {
   const { post } = await harness(t, { engine: 'managed' })
   const { project, shots } = await post('create_project', {
+    workflow: { mode: 'auto' },
     title: '长镜头测试',
     ratio: '2.39:1',
     shots: [
@@ -327,6 +473,7 @@ test(
   async (t) => {
     const { url, post, bridge, until } = await harness(t)
     const { project, shots } = await post('create_project', {
+      workflow: { mode: 'auto' },
       title: 'Queue',
       ratio: '16:9',
       shots: ['First', 'Second'].map((title) => ({
@@ -424,6 +571,7 @@ test('Legacy Studio paths migrate without probing the bridge or changing a model
     project,
     shots: [shot],
   } = await post('create_project', {
+    workflow: { mode: 'auto' },
     title: 'Migration',
     shots: [{ english: 'A small boat moves slowly across an empty lake at dawn.' }],
   })

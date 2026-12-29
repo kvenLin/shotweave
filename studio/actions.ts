@@ -30,13 +30,16 @@ import {
   log,
   now,
   projects,
-  prefs,
+  workspace,
+  activeProject,
+  bindConsole,
   activate,
   audit,
   under,
   save,
   switchData,
 } from './base'
+import { configureWorkflow, decideWorkflow, reviewWorkflow, workflowView } from './workflow'
 import { inputs, tools, uiOnly, type ToolName } from './contracts'
 import { ImageWorker } from './image-worker'
 import { coaching, allowance, nextRetake, takeDialogue } from './practice'
@@ -45,7 +48,6 @@ import { inspectVideo } from './video-review'
 import { planRetake } from './retake'
 import {
   asset,
-  blocks,
   hasRight,
   jobScope,
   newShot,
@@ -77,6 +79,7 @@ import {
 import { setCast, transfer, unconfirm } from './characters'
 import { globalAccess, casting, reuseCast, preparePortraits } from './casting'
 import {
+  hashContext,
   requestImage,
   taskList,
   claim,
@@ -141,7 +144,7 @@ if ($dlg.ShowDialog() -eq 'OK'){Write-Output $dlg.SelectedPath}
 $dlg.Dispose()`
 const summaries = (agent = false) =>
   [...projects.values()]
-    .filter((p) => !agent || ((!cfg.activeOnly || p.id === prefs.active) && p.rights.includes('read')))
+    .filter((p) => !agent || ((!cfg.activeOnly || p.id === activeProject()) && p.rights.includes('read')))
     .map(({ id, title, ratio, rights, updated, shots }) => ({
       id,
       title,
@@ -150,31 +153,51 @@ const summaries = (agent = false) =>
       updated,
       count: shots.length,
     }))
+function imageQueue(p: Project, job?: string) {
+  const tasks = activeImageTasks(p).filter((t) => !job || t.id === job)
+  if (!tasks.length) return []
+  const hold = workflowView(p).waitFor('images')
+  return tasks.map((task) => ({
+    id: task.id,
+    project: p.id,
+    shot: task.shot,
+    action: 'image' as const,
+    target: task.target,
+    state:
+      task.scheduled || task.awaitingRenderer ? 'queued' : availableImageTask(task) ? 'pending' : 'claimed',
+    reviewWait: task.scheduled || availableImageTask(task) ? hold || undefined : undefined,
+    provider: task.provider,
+    updated: task.updated,
+  }))
+}
 export function state() {
+  const project = projects.get(activeProject())
   return {
+    workspace: workspace(),
+    workflow: project ? workflowView(project).summary : undefined,
     projects: projectSummaries(),
     shelf,
     films: library([...projects.values()]),
     publications: publisher.summary(),
-    project: projects.get(prefs.active) || null,
+    project: projects.get(activeProject()) || null,
     config: cfg,
     selfliftReady: valid('selflift'),
-    imageRuns: imageWorker.status(prefs.active),
+    imageRuns: imageWorker.status(activeProject()),
     guide,
     jobs: queueView(),
-    linkedQueue: linkedQueue(home, prefs.active),
+    linkedQueue: linkedQueue(home, activeProject()),
     audit: audit.slice(0, 80),
   }
 }
 function activeCasting() {
-  const p = projects.get(prefs.active)
+  const p = projects.get(activeProject())
   return p?.rights.includes('read') ? casting(p) : undefined
 }
 function auth(scope: Scope, p?: Project) {
   guard(cfg.agent, '工作台已暂停 AI 访问')
   if (scope === 'install') guard(cfg.allowSetup, '请在工作台的环境设置里开启 AI 安装权限')
   if (p) {
-    guard(!cfg.activeOnly || p.id === prefs.active, '只允许访问当前项目')
+    guard(!cfg.activeOnly || p.id === activeProject(), '只允许访问当前项目')
     const required = p.rights.includes('read') ? scope : 'read'
     guard(
       hasRight(p.rights, scope),
@@ -238,6 +261,7 @@ function newProject(a: any) {
     ...(a.privateCast ? { shareGlobal: false } : {}),
     exports: [],
   }
+  configureWorkflow(p, a.workflow ?? {}, false, true)
   p.shots.forEach((s) => refCheck(p, s))
   return p
 }
@@ -394,7 +418,9 @@ export async function returnPicture(current: Project, task: string, args: any, u
     const t = imageTask(current, task)
     if (upload)
       guard(
-        t.state === 'pending' || t.state === 'failed' || (t.state === 'claimed' && !t.direct),
+        (t.state === 'pending' && !t.scheduled) ||
+          t.state === 'failed' ||
+          (t.state === 'claimed' && !t.direct),
         '请先取消生成或重新登记',
       )
     else {
@@ -478,18 +504,39 @@ export async function invoke(
     }
     case 'open_studio': {
       const url = studioAddress.origin
+      const selected = a.project || activeProject()
+      if (a.project && agent) auth('read', findProject(a.project))
       if (a.shot) {
-        const active = findProject(prefs.active)
+        const active = findProject(selected)
         if (agent) auth('read', active)
         guard(
           active.shots.some((v) => v.id === a.shot),
           '当前项目没有这个镜头',
         )
       }
-      const address =
-        a.page || a.shot ? url + '/?page=' + (a.page || 'prepare') + (a.shot ? '&shot=' + a.shot : '') : url
+      const params = new URLSearchParams()
+      if (a.review) {
+        guard(a.page === 'workflow' && a.project, '请指定需要审核的项目并使用 workflow 页面')
+        const p = findProject(a.project)
+        checkRev(p, a.review.revision)
+        const { items, selectionId } = workflowView(p).summary
+        const ids = a.review.keys.map((key: string) =>
+          items.findIndex((r) => r.key === key && r.state !== 'missing'),
+        )
+        guard(
+          ids.every((i: number) => i >= 0) && new Set(ids).size === ids.length,
+          '请选择不同且已就绪的审核项',
+        )
+        params.set('pick', p.id + '.' + p.rev + '.' + selectionId + '.' + ids.join(','))
+      }
+      if (selected && (workspace() || a.project)) activate(selected)
+      else if (workspace()) bindConsole('')
+      if (a.page || a.shot) params.set('page', a.page || 'prepare')
+      if (a.shot) params.set('shot', a.shot)
+      if (workspace()) params.set('space', workspace())
+      const address = params.size ? url + '/?' + params.toString() : url
       if (a.show) open(address)
-      return { url: address, casting: activeCasting() }
+      return { url: address, workspace: workspace(), active: activeProject(), casting: activeCasting() }
     }
     case 'inspect_environment':
       return {
@@ -519,7 +566,8 @@ export async function invoke(
     }
     case 'list_projects':
       return {
-        active: prefs.active,
+        workspace: workspace(),
+        active: activeProject(),
         projects: summaries(agent),
         activeOnly: cfg.activeOnly,
         casting: activeCasting(),
@@ -557,20 +605,7 @@ export async function invoke(
       // Client-rendered images use claim leases, never a GPU queue slot or a made-up percentage.
       const images = [...projects.values()]
         .filter((p) => !allowed || allowed.has(p.id))
-        .flatMap((p) =>
-          activeImageTasks(p)
-            .filter((task) => !a.job || task.id === a.job)
-            .map((task) => ({
-              id: task.id,
-              project: p.id,
-              shot: task.shot,
-              action: 'image',
-              target: task.target,
-              state: availableImageTask(task) ? 'pending' : 'claimed',
-              provider: task.provider,
-              updated: task.updated,
-            })),
-        )
+        .flatMap((p) => imageQueue(p, a.job))
       return [...local, ...images]
     }
     case 'cancel_job': {
@@ -675,7 +710,10 @@ export async function invoke(
       return dir
     }
     case 'shutdown':
-      guard(!jobs.some(pending) && !imageWorker.busy && !publisher.busy, '任务进行中')
+      guard(
+        !jobs.some((j) => pending(j) && !j.reviewWait) && !imageWorker.busy && !publisher.busy,
+        '任务进行中',
+      )
       guard(!publisher.hasWindow, '请先关闭镜织的投稿浏览器窗口，避免丢失草稿')
       setTimeout(() => process.exit(), 300)
       return true
@@ -747,20 +785,65 @@ export async function invoke(
     }
     return { tasks: taskList(current, a.all), instructions: imageInstructions }
   }
+  if (name === 'claim_image_task') {
+    const provider = a.provider || (/codex/i.test(client) ? 'codex_imagegen' : 'client_api')
+    const until = Date.now() + 1000 * a.waitSeconds
+    for (;;) {
+      checkRev(current)
+      if (agent) authorizeImages(current)
+      guard(availableImageTask(imageTask(current, a.task)), '图片任务已被领取或已结束')
+      const reason =
+        workflowView(current).waitFor('images') ||
+        (!imageWorker.available(provider) ? '生图通道忙，请稍后用同一任务领取，勿重复登记' : '')
+      if (!reason) break
+      guard(Date.now() < until, reason)
+      await new Promise((resolve) => setTimeout(resolve, Math.min(350, until - Date.now())))
+    }
+  }
   if (name === 'complete_image_task') {
     guard(agent, '请通过生图任务的手动回填入口上传图片')
     return returnPicture(current, a.task, a)
   }
   if (name === 'switch_project') {
-    if (a.fromCover && cfg.activeOnly && current.id !== prefs.active)
+    if (a.fromCover && cfg.activeOnly && current.id !== activeProject())
       guard(!imageWorker.busy, '当前项目正在生图，请完成后再切换，以免中断任务')
     activate(current.id)
     imageWorker.recheck()
     recheckSound()
     return true
   }
+  if (name === 'get_workflow') {
+    const end = Date.now() + 1000 * a.waitSeconds
+    while (a.afterRevision === findProject(a.project).rev && Date.now() < end) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(350, end - Date.now())))
+      if (agent) auth('read', findProject(a.project))
+    }
+    const live = findProject(a.project)
+    return {
+      ...workflowView(live).summary,
+      images: imageQueue(live),
+      workspace: workspace(),
+      paused: cfg.paused,
+      queue: queueView(
+        jobs.filter((j) => j.project === live.id),
+        6,
+      ).map(({ id, shot, state, message, reviewWait, action }) => ({
+        id,
+        shot,
+        state,
+        message,
+        reviewWait,
+        action,
+      })),
+    }
+  }
   if (name === 'get_project')
-    return { ...current, inbox: inbox(current), blockers: blocks(current), casting: casting(current) }
+    return {
+      ...current,
+      inbox: inbox(current),
+      blockers: workflowView(current).summary.blockers,
+      casting: casting(current),
+    }
   if (name === 'get_direction') {
     const shots = current.shots.filter((s) => !a.shot || a.shot === s.id)
     guard(!a.shot || shots.length, '镜头不存在')
@@ -922,6 +1005,7 @@ export async function invoke(
         .map((n) => ({ ...n, shot: s.id, index: index + 1, title: s.title, needsAnswer: !n.answer })),
     )
     const images = {
+      workflow: workflowView(current).summary,
       casting: casting(current),
       imageTasks: taskList(current),
       cast: castFor(current),
@@ -1002,10 +1086,22 @@ export async function invoke(
     rev = p.rev
   const s = p.shots.find((s) => s.id === a.shot)!
   if (a.shot) guard(s, '镜头不存在')
+  const jobResult = (job: string) => {
+    const reason = jobs.find((j) => j.id === job)?.reviewWait
+    return reason ? { job, reviewWait: reason } : { job }
+  }
   let result = s?.id
   let extra: object = {}
   let direct: ReturnType<typeof claim> | undefined
   switch (name) {
+    case 'configure_workflow':
+    case 'review_workflow':
+    case 'decide_workflow': {
+      if (name === 'configure_workflow') configureWorkflow(p, a, agent)
+      else if (name === 'review_workflow') reviewWorkflow(p, a.keys, a.decision, a.note)
+      else decideWorkflow(p, a.accept)
+      break
+    }
     case 'director_budget': {
       guard(!jobs.some((j) => j.project === p.id && j.retake && pending(j)), '请先取消或等本轮补拍结束')
       p.budgetPlan = a.limit ? { id: id(), limit: a.limit, minutes: a.minutes, since: now() } : undefined
@@ -1030,7 +1126,7 @@ export async function invoke(
     }
     case 'start_imagegen': {
       authorizeImages(current)
-      guard(current.id === prefs.active, '请在当前项目内生成图片')
+      guard(current.id === activeProject(), '请在当前项目内生成图片')
       let task = a.task
       if (!task) {
         let request: string | undefined
@@ -1047,8 +1143,22 @@ export async function invoke(
       const t = imageTask(p, task)
       guard(!receiving.has(t.id), '该任务正在回填')
       if (t.state === 'failed') manage(t, 'retry')
+      const reason = workflowView(p).waitFor('images')
+      if (reason) {
+        guard(availableImageTask(t), '图片任务已被领取或已结束')
+        Object.assign(t, {
+          direct: true,
+          scheduled: true,
+          state: 'pending',
+          workspace: workspace(),
+          message: reason,
+          fingerprint: hashContext(p, t),
+        })
+        extra = { task: t.id, reviewWait: reason }
+        break
+      }
       direct = claim(p, t, 'codex_imagegen')
-      t.direct = true
+      Object.assign(t, { direct: true, awaitingRenderer: true, workspace: workspace() })
       extra = { task: t.id }
       break
     }
@@ -1257,20 +1367,20 @@ export async function invoke(
       const { project, revision, ...input } = a
       const relyric = prepareRewrite(p, input)
       return {
-        job: enqueue(actor, 'music', p, undefined, { relyric }),
+        ...jobResult(enqueue(actor, 'music', p, undefined, { relyric })),
         provider: 'ace',
         operation: input.mode,
       }
     }
     case 'generate_music': {
       const { project, revision, ...options } = a
-      return { job: enqueue(actor, 'music', p, undefined, options) }
+      return jobResult(enqueue(actor, 'music', p, undefined, options))
     }
     case 'generate_sound': {
       guard(p.id !== 'global', 'Sound 需要具体项目')
       guard(a.kind === 'instrumental' || a.bpm === undefined, '只有纯音乐可指定 BPM')
       const { project, revision, ...brief } = a
-      return { job: enqueue(actor, 'sound', p, undefined, brief), provider: 'sound' }
+      return { ...jobResult(enqueue(actor, 'sound', p, undefined, brief)), provider: 'sound' }
     }
     case 'recover_sound':
       return resumeSound(p, a.job, actor)
@@ -1358,16 +1468,16 @@ export async function invoke(
       const job = enqueue(actor, a.kind, p, s, a)
       return a.seeds
         ? {
-            job,
+            ...jobResult(job),
             jobs: jobs
               .filter((j) => j.batch?.id === job)
               .reverse()
               .map((j) => j.id),
           }
-        : { job }
+        : jobResult(job)
     }
     case 'repair_transition':
-      return { job: enqueue(actor, 'repair', p, s, a) }
+      return jobResult(enqueue(actor, 'repair', p, s, a))
     case 'export_film':
       return { job: enqueue(actor, 'export', p, undefined, a) }
     case 'rights':
@@ -1573,6 +1683,8 @@ export async function invoke(
   checkRev(current, rev)
   Object.assign(current, p)
   commit(current)
+  if (['configure_workflow', 'review_workflow', 'decide_workflow'].includes(name))
+    extra = { workflow: workflowView(current).summary }
   if (direct) void imageWorker.enqueue(direct)
   if (name === 'rights') {
     imageWorker.recheck()

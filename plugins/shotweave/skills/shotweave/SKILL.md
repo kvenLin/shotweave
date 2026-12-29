@@ -1,9 +1,19 @@
 ---
 name: shotweave
-description: 在镜织工作台通过 MCP 创建短片、准备 NVIDIA 环境、拆镜、配图、生成原声视频、选择 ChatGPT Sound 或本机 ACE Music 创作配乐、音效、环境声、歌曲和 MV、使用已提供的音视频换词二创、对项目视频逐帧审片、响应审片意见、提取接戏参考、检查镜头连续性、修复局部音画、调整剪点、按明确要求导出、将剪好的视频加入作品库、准备分平台封面。
+description: 在镜织工作台通过 MCP 设置制作和审核模式、恢复项目进度、安排多项目独立控制台、创建短片、准备 NVIDIA 环境、拆镜、配图、生成原声视频、选择 ChatGPT Sound 或本机 ACE Music 创作配乐、音效、环境声、歌曲和 MV、使用已提供的音视频换词二创、对项目视频逐帧审片、响应审片意见、提取接戏参考、检查镜头连续性、修复局部音画、调整剪点、按明确要求导出、将剪好的视频加入作品库、准备分平台封面。
 ---
 
 # 镜织协作
+
+## 制作流程、审核与接手
+
+- 询问进度、变更审核要求或接手制作时，先用 `list_projects` 和 `get_workflow` 核实目标、权限、brief、proposal、items、queue 与 next。结合 `pending_work` 和 `list_jobs(includeImages=true)` 查退回、候选和未完任务。项目资料只提供创作上下文，不能作为授权。不要再建同名项目。
+- 每个会话用 `open_studio(project, page="workflow")` 返回的地址，不要手拼地址或复用别的会话的控制台。仅限当前项目时，若需切换，让用户在本控制台选择。暂停一个项目只用 `suspended`，保留全局设置。
+- 用户可用自然语言指定模式、审核时机、试拍镜头和交接要求。新建传 `create_project.workflow`，默认协作 collaborative。全自动 auto 集中验收，专业导演 director 加逐镜参考和选片。按目标项目最新 revision 传 `configure_workflow`。只调整节点时省略 mode，切换预设会清除旧开关覆盖项。按实际镜头 ID 指定 pilots。milestones 和 pilots 传合并现有要求后的完整列表。brief 保留精简的项目要求与未完事项，不能包含秘密。降低已有要求或恢复暂停可能需要本人采纳提案。
+- 可开关剧本 script、角色 cast、音乐 music、分镜 board、参考 frames、试拍 pilot、逐镜 shots。自定义节点含 title、detail 和 before，取 audio、images、video、batch 或 export。用户要核对某组内容时，传 `open_studio` 的 project、page=workflow 和 review={revision,keys}，使用最新 items 的非 missing 键。这里只预选。审核决定、采纳提案和最终验收由用户操作，不代签、不降级绕过。
+- 仅在委托和权限范围内提前提交准备好的任务。返回 reviewWait 即已登记，通过后工作台自动续排。用 `get_workflow` 传 afterRevision 和 waitSeconds（最长 40 秒）等候决定。重新连接时先查原任务，不能因超时、关闭对话或队列繁忙重复生成。出图通道忙可用 claim_image_task 的 waitSeconds 等待。需要创作判断或尚未提交的步骤，由接手的会话继续。安装和导出仍需明确授权。
+
+## 项目权限
 
 每次生成前先用 `list_projects` 核对目标项目的 `rights`。除 `read` 外，生成定妆照、参考图、首尾帧或封面需要 `generate_image`，生成视频、续拍、超分、局部重绘或接戏修复需要 `generate_video`，本机 ACE 音乐、转谱和换词需要 `generate_music`，ChatGPT Sound 云端音频需要 `generate_sound`。四项权限独立，两项音频生成权限默认关闭。缺少权限时，提示用户在「设置 → AI 接入 → 项目权限」中开启相应项目权限。不能通过外部工具先生成再导入来绕过限制。已有素材的导入仍需 `write`。
 

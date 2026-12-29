@@ -6,6 +6,8 @@
 
 协作制作短片时先读 [镜织操作指南](skills/shotweave/SKILL.md)。已接入的 MCP 名为 shotweave。默认用 open_studio 打开界面。剧本、素材、生成结果与人工意见以工作台中的最新版本为准。
 
+制作模式与审核规则见 [分段审核与继续制作](docs/workflows.md)。项目状态写入前核对 revision，审核与采纳仅由工作台用户操作。控制台项目选择必须随会话隔离，调度器不得让待审任务占用生成资源。恢复时不重发可能已提交至账号的任务。流程变更使用 npm run test:workflow 在隔离项目验证。
+
 开发用 Node.js 22.19+ 和 npm。修改后执行 `npm run check`、`npm run build`、`npm test`。测试服务使用独立 SHOTWEAVE_HOME 与 SHOTWEAVE_PORT。真实推理前确认 GPU 空闲且没有其他用户任务。避免把用户工作目录作为测试目录。
 
 独立 Tela 引擎由 studio/engine.ts 管理。默认 managed 模式只用工作区内已自检的版本，不扫描外部应用目录，不探测桥接端口。独立引擎包和模型清单分开管理，切换引擎时保留项目、模型路径、精度和显存预算。版本检查只读，安装、升级和回退使用 install_profile 确认并排队。

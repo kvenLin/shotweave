@@ -215,7 +215,7 @@ test('A paused H3 queue survives update and the detached watcher upgrades when i
   const {
     project,
     shots: [shot],
-  } = await post('create_project', { title: '测试', idea: '雨中抬眼。' })
+  } = await post('create_project', { title: '测试', workflow: { mode: 'auto' }, idea: '雨中抬眼。' })
   const { job } = await post('generate_shot', { project, shot, kind: 'video' })
   const old = ticket()
   assert.equal((await ping()).busy, true)

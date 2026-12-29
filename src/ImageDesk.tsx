@@ -230,7 +230,7 @@ export function ImageDesk() {
           const item = t.result && asset(p, t.result)
           const open = t.state === 'claimed' || t.state === 'pending'
           const expired = t.state === 'claimed' && availableImageTask(t)
-          const stage = t.direct && t.state === 'claimed' && state.imageRuns?.[t.id]
+          const stage = t.direct && (t.scheduled || t.state === 'claimed') && state.imageRuns?.[t.id]
           const manage = async (action: 'cancel' | 'retry') => {
             if (
               action === 'cancel' &&

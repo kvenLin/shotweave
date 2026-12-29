@@ -1,7 +1,9 @@
 import path from 'node:path'
 import fs from 'node:fs'
 import {
-  prefs,
+  workspace,
+  activeProject,
+  projectChanged,
   projects,
   findProject,
   ensure,
@@ -37,7 +39,6 @@ import { upscalers } from './quality'
 import { checkMotion } from './motion-media'
 import { repair, repairPlan } from './repair'
 import {
-  blocks,
   hasRight,
   jobScope,
   asset,
@@ -48,6 +49,10 @@ import {
   type Job,
   type Action,
 } from './types'
+import { workflowView, shootKey, audioRequest } from './workflow'
+import { FairLane } from './scheduling'
+const localLane = new FairLane(),
+  soundLane = new FairLane()
 const file = path.join(home, 'jobs.json')
 export const listeners = new Set<() => void>()
 const notify = () => listeners.forEach((send) => send())
@@ -58,8 +63,72 @@ const persist = () => {
 export const pending = (j: Job) => j.state === 'queued' || j.state === 'running'
 let active: AbortController | undefined
 let cloud: { job: Job; controller: AbortController } | undefined
+const schedulable = (j: Job) => j.state === 'queued' && !j.reviewWait
+// Queued jobs carry their actual generation recipe. A held item consumes no
+// renderer. Re-evaluate when a human commits, even if the MCP client disconnected.
+function refreshHolds(pid?: string) {
+  const views = new Map<string, ReturnType<typeof workflowView>>()
+  let changed = false
+  for (const j of jobs) {
+    if (
+      j.state !== 'queued' ||
+      (!j.shot && j.action !== 'sound' && j.action !== 'music') ||
+      (pid && pid !== j.project)
+    )
+      continue
+    const p = projects.get(j.project)
+    if (!p || (j.shot && j.recipe.shootKey !== shootKey(p, j.shot))) {
+      j.state = 'failed'
+      j.message = '排队期间分镜或素材已变化，请重新预览后提交'
+      delete j.reviewWait
+      j.updated = now()
+      changed = true
+      continue
+    }
+    let view = views.get(p.id)
+    if (!view) views.set(p.id, (view = workflowView(p)))
+    const hold = (j.shot ? view.waitFor('video', j.shot) : view.waitFor('audio', j.id)) || undefined
+    if (hold === j.reviewWait) continue
+    try {
+      if (!hold && j.action === 'video' && !j.retake) {
+        // Approval can change the review component of the assessment only.
+        const shot = p.shots.find((s) => s.id === j.shot)!
+        guard(!shot.refs.some((id) => asset(p, id)?.review === 'changes'), '参考素材已退回，请重新预览')
+        j.recipe.fingerprint = assess(p, shot).fingerprint
+      }
+      if (!hold && j.action === 'repair' && j.shot) {
+        // An approval increments the project revision. Carry the original plan
+        // forward only when both source clips and both cuts are identical.
+        const next = repairPlan(p, j.shot, { ...j.recipe, revision: p.rev })
+        for (const side of ['previous', 'next'] as const)
+          guard(JSON.stringify(next[side]) === JSON.stringify(j.recipe[side]), '接点剪辑已变化，请重新检查')
+        j.recipe.revision = p.rev
+      }
+    } catch (error) {
+      j.state = 'failed'
+      j.message = (error as Error).message
+      delete j.reviewWait
+      j.updated = now()
+      changed = true
+      continue
+    }
+    j.updated = now()
+    j.reviewWait = hold
+    j.message = hold || '审核已通过，等待执行'
+    changed = true
+  }
+  return changed
+}
+projectChanged.add((pid) => {
+  if (refreshHolds(pid)) {
+    persist()
+    setImmediate(pump)
+  }
+})
 export function recover() {
   for (const j of jobs.filter(pending)) {
+    if (j.state === 'queued' && !j.started && j.resumable && !(j.action === 'sound' && j.recipe.submitted))
+      continue
     j.state = 'failed'
     j.message = '启动前任务已中断，请核对本地输出后重试'
     if (j.action === 'sound' && j.sound) {
@@ -78,7 +147,9 @@ export function recover() {
       }
     }
   }
+  refreshHolds()
   persist()
+  if (jobs.some(schedulable)) setImmediate(pump)
 }
 function registerTake(s: Shot, aid: string) {
   if (s.takes.includes(aid)) return
@@ -153,7 +224,7 @@ export function enqueue(
   }
   if (action === 'export') {
     guard(p, '请指定项目')
-    const problems = blocks(p)
+    const problems = workflowView(p).summary.blockers
     guard(!problems.length, problems.join(' · '))
     guard(!jobs.some((j) => j.project === pid && pending(j)), '请等待该项目的队列完成')
     spec = { revision: p.rev, size: opts.size }
@@ -203,7 +274,11 @@ export function enqueue(
     (s?.title ||
       p?.title ||
       (opts.engineVersion ? 'Tela ' + opts.engineVersion + ' · ' + opts.profile : opts.profile))
+
+  if (p && sid) spec.shootKey = shootKey(p, sid)
   const j: Job = {
+    workspace: workspace(),
+    resumable: !!sid || (action === 'music' && !spec.relyric?.brief) || action === 'sound',
     id: id(),
     project: pid,
     shot: sid,
@@ -231,6 +306,13 @@ export function enqueue(
         ? videoInfo(p, s, opts.quality, opts.continuity, opts.pose, opts.inference)
         : undefined,
   }
+  if (p && (sid || action === 'music' || action === 'sound')) {
+    const view = workflowView(p, [j, ...jobs])
+    const hold = sid ? view.waitFor('video', sid) : view.waitFor('audio', j.id)
+    if (hold) j.message = j.reviewWait = hold
+    // Unsubmitted Sound is safe to recover. A cloud receipt is never a new request.
+    if (j.action === 'sound' && !audioRequest(j)) j.resumable = false
+  }
   const variants = seeds?.map(
     (seed, i): Job => ({
       ...j,
@@ -249,12 +331,18 @@ export function enqueue(
 }
 export function queueView(source: Job[] = jobs, history = 120) {
   const running = source.filter((j) => j.state === 'running')
-  const waiting = source.filter((j) => j.state === 'queued').reverse()
+  const ready = source.filter(schedulable).reverse()
+  const waiting = [
+    ...localLane.preview(ready.filter((j) => j.action !== 'sound')),
+    ...soundLane.preview(ready.filter((j) => j.action === 'sound')),
+    ...source.filter((j) => j.state === 'queued' && j.reviewWait).reverse(),
+  ]
   const ended = history ? source.filter((j) => !pending(j)).slice(0, history) : []
   let position = 0,
     cloudPosition = 0
-  return [...running, ...waiting, ...ended].map(({ recipe, ...j }) => {
-    if (j.state === 'queued') j.position = j.action === 'sound' ? ++cloudPosition : ++position
+  return [...running, ...waiting, ...ended].map(({ recipe, workspace: _space, ...j }) => {
+    if (j.state === 'queued' && !j.reviewWait)
+      j.position = j.action === 'sound' ? ++cloudPosition : ++position
     if (j.started)
       j.elapsedSeconds = Math.floor(
         ((j.state === 'running' ? Date.now() : Date.parse(j.updated)) - Date.parse(j.started)) / 1000,
@@ -371,6 +459,7 @@ export function resumeSound(p: Project, job: string, actor: Actor) {
   j.state = 'queued'
   j.updated = now()
   j.sound.recoverable = false
+  j.resumable = false
   j.message = '等待查询原 Sound 任务'
   persist()
   log(actor, '查询 Sound 原任务', j.title, p.id)
@@ -388,7 +477,7 @@ export function recheckSound() {
 }
 async function pumpSound() {
   if (cloud || cfg.paused) return
-  const job = jobs.findLast((j) => j.state === 'queued' && j.action === 'sound')
+  const job = soundLane.take(jobs.filter((j) => schedulable(j) && j.action === 'sound').reverse())
   if (!job) return
   const controller = new AbortController()
   cloud = { job, controller }
@@ -403,7 +492,7 @@ export async function pump() {
   if (cfg.paused) return
   const sound = pumpSound()
   if (active) return sound
-  const j = jobs.findLast((job) => job.state === 'queued' && job.action !== 'sound')
+  const j = localLane.take(jobs.filter((j) => schedulable(j) && j.action !== 'sound').reverse())
   if (!j) return sound
   void sound.catch(() => {})
   active = new AbortController()
@@ -453,7 +542,8 @@ export async function pump() {
         guard(cfg.agent, 'AI 接入已暂停')
         if (p)
           guard(
-            (!cfg.activeOnly || p.id === prefs.active) && hasRight(p.rights, jobScope[j.action]),
+            (!cfg.activeOnly || p.id === activeProject(j.workspace || '')) &&
+              hasRight(p.rights, jobScope[j.action]),
             '此项目已切换或权限已撤销',
           )
         if (j.action === 'install') guard(cfg.allowSetup, '安装授权已撤销')
@@ -461,11 +551,19 @@ export async function pump() {
       return p
     }
     let p = checkedProject()
+    const checkGate = (project: Project | undefined) => {
+      if (!project || !j.shot || !j.resumable) return
+      guard(shootKey(project, j.shot) === j.recipe.shootKey, '镜头已变更，请重新确认')
+      const reason = workflowView(project).waitFor('video', j.shot)
+      guard(!reason, reason)
+    }
+    checkGate(p)
     const cacheOnly = !!p && j.action === 'music' && cachedAnalysis(p, j.recipe.relyric)
     if (generating && !cacheOnly) {
       releaseGpu = await reserveGenerator(ctx, j.action === 'music', checkedProject)
       if (j.action === 'music') await waitForBridge(ctx)
       p = checkedProject()
+      checkGate(p)
       meter = monitor(j)
     }
     if (j.action === 'install') {

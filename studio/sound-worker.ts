@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { cfg, commit, dirOf, ensure, findProject, guard, log, now, prefs, under } from './base'
+import { cfg, commit, dirOf, ensure, findProject, guard, log, now, activeProject, under } from './base'
 import { hasRight, type Job, type Project } from './types'
 import { inspect, ingest } from './media'
 import { withSound, SoundError } from './codex-sound'
@@ -20,7 +20,9 @@ export function soundProject(j: Job) {
   const p = findProject(j.project)
   if (
     j.actor === 'agent' &&
-    (!cfg.agent || (cfg.activeOnly && prefs.active !== p.id) || !hasRight(p.rights, 'generate_sound'))
+    (!cfg.agent ||
+      (cfg.activeOnly && activeProject(j.workspace || '') !== p.id) ||
+      !hasRight(p.rights, 'generate_sound'))
   )
     throw new SoundError('项目已切换或 Sound 权限已撤销，已停止处理。')
   return p

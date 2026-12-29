@@ -34,7 +34,9 @@ test('Advanced inference is opt-in, guarded, and retry preserves the submitted p
   const pre = await inspect({ inference })
   assert.deepEqual(inferenceArgs(pre.video.inference), ['--spectral', 'speed', '--decode=off'])
   await assert.rejects(generate({ inference }), /revision/)
-  const job = await generate({ revision: pre.revision, expectedPrompt: pre.prompt, inference })
+  const queued = await generate({ revision: pre.revision, expectedPrompt: pre.prompt, inference })
+  assert.match(queued.reviewWait, /分镜/)
+  const job = { job: queued.job }
   const [first] = await call('list_jobs', job)
   assert.equal(first.video.budget, '16gb')
   assert.deepEqual(first.video.inference, pre.video.inference)

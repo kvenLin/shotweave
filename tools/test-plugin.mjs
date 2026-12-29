@@ -85,6 +85,8 @@ async function discover() {
       'recover_sound',
       'inspect_music',
       'edit_music',
+      'get_workflow',
+      'configure_workflow',
       'create_mv_shots',
     ])
       assert(m.tools[name], name)
@@ -134,6 +136,8 @@ try {
   assert.match(client.getInstructions(), /镜织短片导演/)
   assert.match(client.getInstructions(), /真人表演的默认拍法/)
   for (const name of [
+    'review_workflow',
+    'decide_workflow',
     'delete_project',
     'delete_projects',
     'delete_takes',
@@ -153,7 +157,11 @@ try {
     if (r.isError) throw Error(r.content[0].text)
     return JSON.parse(r.content[0].text)
   }
-  app = (await call('open_studio', { show: false })).url
+  const consoleInfo = await call('open_studio', { show: false })
+  app = new URL(consoleInfo.url).origin
+  const suffix = '&space=' + consoleInfo.workspace
+  assert.match(consoleInfo.workspace, /^[0-9a-f]{32}$/)
+  assert.equal(consoleInfo.url, app + '/?space=' + consoleInfo.workspace)
   assert.equal(app, JSON.parse(fs.readFileSync(path.join(home, 'bridge.json'))).url)
   assert.equal((await (await fetch(app + '/ping')).json()).version, version)
   const {
@@ -164,7 +172,8 @@ try {
     ratio: '2.39:1',
     shots: [{ title: '递信', dialogue: '甲：终于等到你了。' }],
   })
-  assert.equal((await call('open_studio', { page: 'music', show: false })).url, app + '/?page=music')
+  assert.equal((await call('open_studio', { page: 'music', show: false })).url, app + '/?page=music' + suffix)
+  assert.equal((await call('get_workflow', { project })).mode, 'collaborative')
   const music = await call('inspect_music', { project })
   assert.equal(music.master, '')
   assert.equal(typeof music.ace.installed, 'boolean')
@@ -196,7 +205,10 @@ try {
   assert.equal(video.steps, 6)
   assert.equal(video.sampling.decoder, 'int8')
   assert.equal((await call('inspect_prompt', { project, shot, quality: 'draft' })).video.size, '608x256')
-  assert.equal((await call('open_studio', { show: false, page: 'projects' })).url, app + '/?page=projects')
+  assert.equal(
+    (await call('open_studio', { show: false, page: 'projects' })).url,
+    app + '/?page=projects' + suffix,
+  )
   const direction = await call('get_direction', { project })
   assert.equal(direction.shots[0].title, '递信')
   assert.equal(direction.manual.trim(), fs.readFileSync('skills/shotweave-director/SKILL.md', 'utf8').trim())
@@ -231,7 +243,7 @@ try {
   assert.equal(p.casting.globalAvailable, false)
   assert.equal(
     (await call('open_studio', { show: false, page: 'global_cast' })).url,
-    app + '/?page=global_cast',
+    app + '/?page=global_cast' + suffix,
   )
   // Use the isolated human UI endpoint once. A new Codex process must see the
   // current library on list_projects, without another grant or a manual search.
@@ -299,6 +311,42 @@ try {
   assert.equal(Object.keys(entry.covers).length, 4)
   assert.deepEqual(entry.covers, posters.covers)
   assert(!tools.some((t) => t.name.startsWith('publish_') && t.name !== 'publish_global'))
+  // Real plugin transports use one shared service. Reopening the same thread
+  // must restore its binding without overwriting the first transport's project.
+  const primary = (await call('list_projects')).active
+  let bound
+  for (const reconnect of [false, true]) {
+    const other = new Client({ name: 'codex-shotweave-reconnect', version: '1' })
+    const remote = async (name, args = {}) => {
+      const result = await other.callTool({ name, arguments: args })
+      assert(!result.isError, result.content[0].text.slice(0, 200))
+      return JSON.parse(result.content[0].text)
+    }
+    try {
+      await other.connect(
+        new StdioClientTransport({
+          ...transport,
+          env: { ...env, CODEX_THREAD_ID: 'shotweave-reconnect-fixture' },
+          cwd: transport.cwd,
+        }),
+      )
+      if (!reconnect) {
+        const { project, revision } = await remote('create_project', { title: '独立会话项目' })
+        await remote('configure_workflow', { project, revision, brief: '保留空镜，先核对天色。' })
+        bound = await remote('open_studio', { project, page: 'workflow', show: false })
+        assert.notEqual(bound.workspace, consoleInfo.workspace)
+        assert.notEqual(bound.active, primary)
+      }
+      const state = await remote('list_projects')
+      assert.equal(state.workspace, bound.workspace)
+      assert.equal(state.active, bound.active)
+      assert.equal((await remote('get_workflow', { project: bound.active })).brief, '保留空镜，先核对天色。')
+      assert.equal((await call('list_projects')).active, primary)
+    } finally {
+      await other.close()
+    }
+  }
+  console.log('Two independent installed MCP transports and same-thread reconnection verified.')
   console.log('Real MCP film and four covers across three platforms verified without publishing')
   console.log(
     'Installed ' +

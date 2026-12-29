@@ -5,6 +5,8 @@ import type { Project, Asset, LibraryItem, Config, Entry, Job, Review, Shot } fr
 import type { ProjectSummary } from '../studio/project-manager'
 export type State = {
   release?: string
+  workspace?: string
+  workflow?: ReturnType<typeof import('../studio/workflow').workflowView>['summary']
   shelf: Project
   films: LibraryItem[]
   publications?: import('../studio/publication').PublishSummary[]
@@ -20,6 +22,7 @@ export type State = {
 }
 export type Page = '剧本' | '音乐 MV' | '分镜' | '素材准备' | '视频生成' | '剪辑' | '作品库'
 export type Panel =
+  | '制作流程'
   | '动作拆镜'
   | '素材库'
   | '镜头备注'
@@ -64,7 +67,22 @@ export const media = (p: Project, id: string, thumb = false) =>
   '/media/' + p.id + '/' + id + (thumb ? '?thumb' : '')
 export const pad = (x: number) => String(x).padStart(2, '0')
 export const num = (n: number) => +n.toFixed(3)
+const space = new URLSearchParams(location.search).get('space') || ''
+export async function openConsole(project: string) {
+  const key = crypto.randomUUID().replaceAll('-', '')
+  const tab = window.open('about:blank', '_blank')
+  if (!tab) throw Error('请允许工作台打开新标签页')
+  try {
+    tab.opener = null
+    await request('/api', JSON.stringify({ name: 'switch_project', args: { project }, space: key }))
+    tab.location.replace('/?page=workflow&space=' + key)
+  } catch (err) {
+    tab.close()
+    throw err
+  }
+}
 export async function request(route: string, body?: BodyInit) {
+  if (space && route === '/state') route += '?space=' + encodeURIComponent(space)
   const res = await fetch(
     route,
     body ? { method: 'POST', headers: { 'X-ShotWeave': '1' }, body } : { cache: 'no-store' },
@@ -73,7 +91,7 @@ export async function request(route: string, body?: BodyInit) {
   if (!res.ok) throw Error(result.error)
   return result
 }
-export const api = (name: string, args: any = {}) => request('/api', JSON.stringify({ name, args }))
+export const api = (name: string, args: any = {}) => request('/api', JSON.stringify({ name, args, space }))
 export function Field({ name, children, hint }: { name: string; children: ReactNode; hint?: string }) {
   return (
     <label className="field">

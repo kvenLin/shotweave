@@ -222,7 +222,11 @@ test('restart interrupts only direct generation and retains independent client c
   const { api, p, worker, project, request } = await setup(t)
   for (const target of ['first', 'last']) {
     const { task } = await api.invoke('agent', 'request_image', { project, ...request, target })
-    await api.invoke('agent', 'claim_image_task', { project, task, provider: 'codex_imagegen' })
+    await api.invoke('agent', 'claim_image_task', {
+      project,
+      task,
+      provider: target === 'last' ? 'codex_imagegen' : 'client_api',
+    })
   }
   p.imageTasks[0].direct = true
   api.recoverImages()

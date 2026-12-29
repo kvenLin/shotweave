@@ -55,7 +55,7 @@ export type ProjectSummary = Pick<Project, 'id' | 'title' | 'ratio' | 'rights' |
   auditCount: number
   pendingCount: number
 }
-const claimed = (t: ImageTask) => t.state === 'claimed' && !availableImageTask(t)
+const claimed = (t: ImageTask) => t.scheduled || (t.state === 'claimed' && !availableImageTask(t))
 export function projectSummaries(): ProjectSummary[] {
   const rows = new Map<string, ProjectSummary>()
   for (const p of projects.values()) {

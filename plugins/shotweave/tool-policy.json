@@ -1,4 +1,6 @@
 {
+  "get_workflow": "read",
+  "configure_workflow": "change",
   "open_studio": "open",
   "inspect_environment": "read",
   "setup_plan": "read",

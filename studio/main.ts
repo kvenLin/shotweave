@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import http, { type ServerResponse, type IncomingMessage } from 'node:http'
 import { pipeline } from 'node:stream/promises'
 import fs from 'node:fs'
@@ -17,6 +18,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import {
   cfg,
+  projects,
+  withWorkspace,
   configFile,
   migrateEngine,
   guard,
@@ -48,7 +51,11 @@ let inFlight = 0
 let retiring = false
 // A visible creator page can contain an unfinished form. Let the user close it before handing off the profile.
 const busy = () =>
-  inFlight > 0 || jobs.some(pending) || imageWorker.busy || publisher.busy || publisher.hasWindow
+  inFlight > 0 ||
+  jobs.some((j) => pending(j) && !j.reviewWait) ||
+  imageWorker.busy ||
+  publisher.busy ||
+  publisher.hasWindow
 const staticFiles = new Map<string, Buffer>()
 const files: Record<string, string> = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css' }
 function json(res: ServerResponse, data: unknown, status = 200) {
@@ -156,7 +163,8 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (route === '/ping') return json(res, { app: 'shotweave', pid: process.pid, version, busy: busy() })
     if (route === '/queue-events' && req.method === 'GET') return queueStream(res)
-    if (route === '/state') return json(res, { ...state(), release: version })
+    if (route === '/state')
+      return withWorkspace(q.get('space') || '', () => json(res, { ...state(), release: version }))
     const cover = /^\/publication-cover\/([\w-]+)\/([a-f0-9-]{36})$/.exec(route)
     if (cover) return stream(req, res, coverFile(findProject(cover[1]).id, cover[2]))
     const film = /^\/film\/([\w-]+)\/([\w-]+)$/.exec(route)
@@ -205,7 +213,7 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
     guard(len <= (ai ? 33 * 1024 ** 2 : 4e6), '请求过大')
     chunks.push(b)
   }
-  const { name, args, client } = JSON.parse(Buffer.concat(chunks).toString())
+  const { name, args, client, space } = JSON.parse(Buffer.concat(chunks).toString())
   if (name === 'start_imagegen') guard(!ai && req.headers.origin === url, '请从本机镜织工作台发起生图')
   guard(typeof name === 'string', '操作名称无效')
   if (name.startsWith('publish_') && name !== 'publish_global')
@@ -216,7 +224,7 @@ async function handler(req: IncomingMessage, res: ServerResponse, token: string,
       ? holdProject(args.project)
       : undefined
   try {
-    json(res, await invoke(ai ? 'agent' : 'human', name, args, client))
+    json(res, await withWorkspace(space, () => invoke(ai ? 'agent' : 'human', name, args, client)))
   } finally {
     release?.()
   }
@@ -251,6 +259,7 @@ async function serve() {
   try {
     switchData()
     recoverImages()
+    for (const pid of projects.keys()) imageWorker.resume(pid)
     recover()
     save(ticket, { pid: process.pid, token, url, version })
     console.log('ShotWeave ' + url)
@@ -259,13 +268,19 @@ async function serve() {
     throw e
   }
 }
+// Stable for a Codex thread when supplied by the host; otherwise isolate
+// each stdio connection. A console URL also survives a service restart.
+const transportSpace = createHash('sha256')
+  .update(process.env.CODEX_THREAD_ID || id())
+  .digest('hex')
+  .slice(0, 32)
 async function rpc(name: string, args: any, gui = false, client?: string) {
   const { token, url, version: serving } = await launch()
   const r = await fetch(url + (gui ? '/api' : '/agent'), {
     method: 'POST',
     redirect: 'error',
     headers: { 'X-ShotWeave': '1', Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, args, client }),
+    body: JSON.stringify({ name, args, client, space: gui ? undefined : transportSpace }),
   })
   const data = (await r.json()) as any
   if (!r.ok && newer(version, serving) && data.error?.includes('该入口不支持'))
@@ -278,7 +293,7 @@ async function mcp() {
     { name: 'shotweave', version },
     {
       instructions:
-        '用 open_studio 打开工作台。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。核对目标项目 rights，生成图片或封面需 generate_image，生成视频、超分或修复接戏需 generate_video。权限不足提示用户在「AI 接入」开启对应项目权限。' +
+        '用 open_studio(page=workflow) 打开当前会话的独立制作控制台。先 get_workflow 读交接，按用户要求 configure_workflow，默认协作。待审核任务会自动续排，请勿重复提交或代审。用 get_workflow(afterRevision,waitSeconds) 等待人工决定。每次创作先查 list_projects、pending_work 和 get_cast 的 casting。核对目标项目 rights，生成图片或封面需 generate_image，生成视频、超分或修复接戏需 generate_video。权限不足提示用户在「AI 接入」开启对应项目权限。' +
         ' 原曲换词和恶搞用 shotweave-relyric 技能。只取用户提供的音视频。inspect_music 传 source 检查本机环境。relyric_music 先 analyze，list_jobs 完成后重读 inspect_music(source).relyric.guide，按唱句自行写新词，再 sing 生成候选，需 generate_music 权限。' +
         ' 原创音频用 open_studio(page=music)。先 inspect_music 传 intent={kind,duration,provider:"auto"}，按用户指定和 route.ready 选择 route.tool。纯音乐 instrumental、音效 effect 和环境声 ambience 优先 generate_sound（ChatGPT Sound，需同名项目权限），本机、演唱 vocals 或超过 180 秒的音乐选 generate_music（ACE，需独立权限）。只写必要声音描述，不传剧本或私有数据。list_jobs 跟踪，sound.recoverable 才用 recover_sound 查原任务，拦截或结果不明时不重发、不换工具。用 inspect_voice 试听，edit_music 混音、create_mv_shots 拆镜。保持主音乐连续，音频引导不保证口型同步。' +
         '优先复用已确认角色，用 import_global(matchScript=true) 补齐，不重做待确认项。只给 missingPortraits 和 missingVoices 补缺。生图用 list_image_tasks → claim_image_task → 调用客户端生图工具 → complete_image_task。' +

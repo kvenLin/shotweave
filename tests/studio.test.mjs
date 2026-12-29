@@ -11,11 +11,12 @@ const file = path.resolve('dist/main.cjs')
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'shotweave-test-'))
 const env = { SHOTWEAVE_HOME: home, SHOTWEAVE_PORT: String(22000 + Math.floor(Math.random() * 32000)) }
 const base = 'http://127.0.0.1:' + env.SHOTWEAVE_PORT
+let space
 async function post(name, args = {}, headers = {}) {
   const r = await fetch(base + '/api', {
     method: 'POST',
     headers: { 'X-ShotWeave': '1', ...headers },
-    body: JSON.stringify({ name, args }),
+    body: JSON.stringify({ name, args, space }),
   })
   const data = await r.json()
   if (!r.ok) throw Error(data.error)
@@ -59,6 +60,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     const { tools } = await client.listTools()
     assert.deepEqual(tools.map((t) => t.name).sort(), Object.keys(policy).sort())
     const reads = new Set([
+      'get_workflow',
       'inspect_environment',
       'setup_plan',
       'list_projects',
@@ -137,6 +139,8 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       'manage_image_task',
       'config',
       'rights',
+      'review_workflow',
+      'decide_workflow',
       'switch_project',
       'remove_shot',
       'edit_film',
@@ -147,7 +151,10 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       'pick',
     ])
       assert(!result.tools.find((t) => t.name === name))
-    assert.equal((await ai('open_studio', { show: false })).url, base)
+    const consoleInfo = await ai('open_studio', { show: false })
+    space = consoleInfo.workspace
+    assert.match(space, /^[0-9a-f]{32}$/)
+    assert.equal(consoleInfo.url, base + '/?space=' + space)
     assert.equal((await ai('list_projects')).projects.length, 0)
     for (const profile of ['cuda128', 'cuda134']) {
       const { items } = await ai('setup_plan', { profile })
@@ -161,7 +168,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     await assert.rejects(ai('setup_plan', { ...engine, engineVersion: '../bad' }))
     assert.equal(
       (await ai('open_studio', { show: false, page: 'environment' })).url,
-      base + '/?page=environment',
+      base + '/?page=environment&space=' + space,
     )
     const preview = await ai('setup_plan', engine)
     assert.equal(preview.items.length, 1)
@@ -179,7 +186,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
   const get = () => ai('get_project', { project })
   await t.test('Linked shoots are local read-only UI progress scoped to the current project', async () => {
     const file = path.join(home, 'linked-queue-' + project + '.json')
-    const current = async () => (await (await fetch(base + '/state')).json()).linkedQueue
+    const current = async () => (await (await fetch(base + '/state?space=' + space)).json()).linkedQueue
     const job = {
       id: crypto.randomUUID(),
       title: '补拍测试',
@@ -214,7 +221,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
   await t.test('Open the exact preparation page and shot', async () => {
     assert.equal(
       (await ai('open_studio', { show: false, page: 'prepare', shot })).url,
-      base + '/?page=prepare&shot=' + shot,
+      base + '/?page=prepare&shot=' + shot + '&space=' + space,
     )
   })
   await t.test('Chinese screenplay rules, dialogue order and missing take gate', async () => {
@@ -330,7 +337,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
       const shotBefore = (await ai('get_project', { project })).shots.find((v) => v.id === shot)
       const {
         config: { models },
-      } = await (await fetch(base + '/state')).json()
+      } = await (await fetch(base + '/state?space=' + space)).json()
       await post('config', { models: path.join(home, 'empty-models') })
       const set = (split) =>
         ai('edit_shot', { ...ref, values: { mode: 'text', model: 'nv', tuning: { preset: 'turbo', split } } })
@@ -584,7 +591,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     'Image round trip, character approvals, reference order and isolated shared copies',
     async (t) => {
       const { spawnSync } = await import('node:child_process')
-      const cfg = (await (await fetch(base + '/state')).json()).config
+      const cfg = (await (await fetch(base + '/state?space=' + space)).json()).config
       if (
         [cfg.ffmpeg, path.join(path.dirname(cfg.ffmpeg), 'ffprobe.exe')].some(
           (exe) => spawnSync(exe, ['-version'], { windowsHide: true }).status !== 0,
@@ -833,7 +840,7 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     'Per-take observations never approve or recut. Switching takes restores each cut and gain',
     async (t) => {
       const { spawnSync } = await import('node:child_process')
-      const { config: cfg } = await (await fetch(base + '/state')).json()
+      const { config: cfg } = await (await fetch(base + '/state?space=' + space)).json()
       if (
         [cfg.ffmpeg, path.join(path.dirname(cfg.ffmpeg), 'ffprobe.exe')].some(
           (exe) => spawnSync(exe, ['-version'], { windowsHide: true }).status !== 0,
@@ -844,7 +851,11 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
         project,
         shots: [shot, other],
         inbox,
-      } = await ai('create_project', { title: '版本试剪', shots: [{ title: '答话' }, { title: '离岸' }] })
+      } = await ai('create_project', {
+        workflow: { mode: 'auto' },
+        title: '版本试剪',
+        shots: [{ title: '答话' }, { title: '离岸' }],
+      })
       const ref = { project, shot }
       const get = async () => (await ai('get_project', { project })).shots[0]
       const make = async (filename, hz) => {

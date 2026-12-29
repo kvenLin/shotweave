@@ -708,9 +708,9 @@ export function LinkedQueue() {
   )
 }
 export function Export() {
-  const { p, act, show, go } = useStudio()
+  const { p, act, show, go, state } = useStudio()
   const [size, set] = useState(1080)
-  const blocked = blocks(p)
+  const blocked = state.workflow?.blockers ?? blocks(p)
   return (
     <Modal title="导出成片">
       <h3>{p.title}</h3>
@@ -725,6 +725,11 @@ export function Export() {
       </Field>
       {blocked.length > 0 ? (
         <div className="warn">
+          {state.workflow && (
+            <button className="link" onClick={() => show('制作流程')}>
+              集中审核与批量通过
+            </button>
+          )}
           {blocked.map((t) => (
             <div key={t}>{t}</div>
           ))}

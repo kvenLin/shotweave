@@ -361,7 +361,40 @@ export const inputs = z
   })
   .partial()
   .strict()
+const workflowOptions = {
+  suspended: z.boolean().optional().describe('暂停本项目新任务，不中断运行中的生成。其他项目不受影响'),
+  mode: z
+    .enum(['collaborative', 'auto', 'director'])
+    .optional()
+    .describe('协作（默认）、全自动、专业导演。切换预设时清空旧的节点覆盖项'),
+  checkpoints: z
+    .strictObject({
+      script: z.boolean().optional(),
+      cast: z.boolean().optional(),
+      music: z.boolean().optional(),
+      board: z.boolean().optional(),
+      frames: z.boolean().optional(),
+      pilot: z.boolean().optional(),
+      shots: z.boolean().optional(),
+    })
+    .optional()
+    .describe('逐项覆盖预设，最终人工验收与导出授权始终保留'),
+  milestones: z
+    .array(
+      z.strictObject({
+        title: z.string().trim().min(1).max(60),
+        before: z.enum(['audio', 'images', 'video', 'batch', 'export']),
+        detail: z.string().trim().max(1000).optional(),
+      }),
+    )
+    .max(20)
+    .optional()
+    .describe('自定义节点完整列表。每项指定审核时机、标题和具体要求'),
+  brief: z.string().trim().max(4000).optional().describe('用户要求与跨会话交接说明，不含授权或口令'),
+}
+const workflowRevision = { ...pid, revision: z.number().int().nonnegative() }
 const create = z.object({
+  workflow: z.strictObject(workflowOptions).optional(),
   privateCast: z.boolean().optional().describe('为此项目禁用全局库，默认继承工作台权限'),
   title,
   ratio: set(ratios).default('9:16'),
@@ -377,13 +410,44 @@ const tool = <T extends z.ZodRawShape>(scope: Scope, desc: string, shape: z.ZodO
 })
 const inboxName = z.string().trim().min(1).max(160)
 export const tools = {
+  get_workflow: tool(
+    'read',
+    '读取当前制作模式、待审核节点、退回意见、交接要求与自动续跑状态。等待时传 afterRevision 和 waitSeconds，超时请检查状态，不得代审。',
+    z.object({
+      ...pid,
+      afterRevision: z.number().int().nonnegative().optional(),
+      waitSeconds: z.number().int().min(0).max(40).default(0),
+    }),
+  ),
+  configure_workflow: tool(
+    'write',
+    '按用户明确描述调整本项目的制作模式、节点、试拍镜头与交接说明。放宽已有审核须用户在控制台采纳。不会通过审核或授权。',
+    z.object({
+      ...workflowRevision,
+      ...workflowOptions,
+      pilots: z.array(key).max(12).optional().describe('试拍镜头 ID。空数组表示默认首镜。'),
+    }),
+  ),
   open_studio: tool(
     'read',
-    '启动镜织并返回地址。原创音乐与 MV 用 page=music，项目管理用 page=projects，按项目或全部查看任务与操作记录用 page=queue，独立引擎、安装或升级用 page=environment。',
+    '打开会话独立控制台并返回地址。制作流程、恢复与审核用 page=workflow，可传 review 预选。原创音乐与 MV 用 page=music，项目管理用 page=projects，按项目或全部查看任务与操作记录用 page=queue，独立引擎、安装或升级用 page=environment。',
     z.object({
       show: z.boolean().default(true),
+      review: z
+        .strictObject({
+          revision: z.number().int().nonnegative(),
+          keys: z.array(z.string().min(1).max(200)).min(1).max(500),
+        })
+        .optional()
+        .describe(
+          '配合 project、page=workflow 使用，按 get_workflow 的 revision 和 keys 为用户预选审核项。仅勾选，不作决定。',
+        ),
+      project: key
+        .optional()
+        .describe('将此会话的独立控制台绑定到已可访问项目。仅当前项目模式下切换需用户在该控制台选择。'),
       page: z
         .enum([
+          'workflow',
           'script',
           'music',
           'board',
@@ -857,7 +921,12 @@ export const tools = {
   claim_image_task: tool(
     'generate_image',
     '领取生图任务，获得备注、参考图路径、上下文、lease 和回填入口。Codex 默认使用内置 image_gen，其他客户端用用户已授权的生图 API。',
-    z.object({ ...pid, task: key, provider: z.enum(['codex_imagegen', 'client_api']).optional() }),
+    z.object({
+      ...pid,
+      task: key,
+      provider: z.enum(['codex_imagegen', 'client_api']).optional(),
+      waitSeconds: z.number().int().min(0).max(40).default(0),
+    }),
   ),
   complete_image_task: tool(
     'generate_image',
@@ -1068,6 +1137,13 @@ const publishDraft = {
   }),
 }
 export const uiOnly = {
+  review_workflow: z.strictObject({
+    ...workflowRevision,
+    keys: z.array(z.string().min(1).max(200)).min(1).max(2000),
+    decision: z.enum(['approved', 'changes', 'pending']),
+    note: z.string().trim().max(1600).default(''),
+  }),
+  decide_workflow: z.strictObject({ ...workflowRevision, accept: z.boolean() }),
   publish_state: z.strictObject(publishTarget),
   publish_draw_cover: z
     .strictObject({

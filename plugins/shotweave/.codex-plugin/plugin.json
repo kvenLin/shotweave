@@ -1,7 +1,7 @@
 {
   "name": "shotweave",
-  "version": "1.0.0",
-  "description": "在本地视频工作台编写剧本、按用途选用 ChatGPT Sound 或本机 ACE 创作音频与 MV，为用户提供的歌曲和视频转谱、填词和演唱，生成分镜、导演 MiniMax H3 对白、逐条评片、导出和导入成片，准备各平台封面。投稿由本人发起。",
+  "version": "1.1.0",
+  "description": "默认协作模式，可用自然语言设置制作流程、试拍和审核节点，分会话独立操作项目。在本地视频工作台编写剧本、按用途选用 ChatGPT Sound 或本机 ACE 创作音频与 MV，为用户提供的歌曲和视频转谱、填词和演唱，生成分镜、导演 MiniMax H3 对白、逐条评片、导出和导入成片，准备各平台封面。投稿由本人发起。",
   "author": { "name": "kvenLin", "url": "https://github.com/kvenLin" },
   "homepage": "https://github.com/kvenLin/shotweave",
   "skills": "./skills/",
@@ -9,14 +9,14 @@
   "interface": {
     "displayName": "镜织 · ShotWeave",
     "shortDescription": "本机拍摄与剪辑短片，按原曲填词、演唱和制作 MV",
-    "longDescription": "与 Codex 协作写剧本、画分镜、准备定妆和音色。可为配乐、音效、环境声和演唱自动选择 ChatGPT Sound 或本机 ACE，两项生成权限单独开启。原曲换词由本机 MERT 与 SheetSage2 转谱，可用 Codex 填词、校准分句和调整读音。人物表演优先用多参考和原生大画幅，由镜织管理独立 Tela 引擎，复用本地模型和 NVIDIA 显卡。可搜索管理项目，按项目查看任务与操作记录，在时间线上逐条对比、退回修改。通过人工审核并明确发起导出后才合成。适用于 Windows 和 Node.js 22.19 或更高版本。",
+    "longDescription": "选择全自动、协作或专业导演模式，集中审核后继续已提交任务，重开项目可读取交接。与 Codex 协作写剧本、画分镜、准备定妆和音色。可为配乐、音效、环境声和演唱自动选择 ChatGPT Sound 或本机 ACE，两项生成权限单独开启。原曲换词由本机 MERT 与 SheetSage2 转谱，可用 Codex 填词、校准分句和调整读音。人物表演优先用多参考和原生大画幅，由镜织管理独立 Tela 引擎，复用本地模型和 NVIDIA 显卡。可搜索管理项目，按项目查看任务与操作记录，在时间线上逐条对比、退回修改。通过人工审核并明确发起导出后才合成。适用于 Windows 和 Node.js 22.19 或更高版本。",
     "developerName": "kvenLin",
     "category": "Productivity",
     "brandColor": "#0C8669",
     "composerIcon": "./assets/shotweave.svg",
     "logo": "./assets/shotweave.svg",
     "defaultPrompt": [
-      "打开镜织工作台，先检查本机环境。",
+      "打开我的独立制作控制台，按协作模式继续上次的项目，告诉我哪些需要审核。",
       "用镜织把我提供的歌曲改成搞笑独白，按原曲转谱、填词并用本机 ACE 唱一版。",
       "用镜织读取待办，逐镜看画面、听原声并写入评片建议。"
     ]

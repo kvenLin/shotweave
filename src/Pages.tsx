@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { modes, type ModeName } from '../studio/workflow-model'
 import { FrameReview } from './FrameReview'
 import { Plus, WandSparkles, Check, ArrowRight, NotebookPen, PenTool } from 'lucide-react'
 import { useStudio, Modal, Field, Badge, ReviewBar, UploadButton, media } from './ui'
@@ -38,6 +39,7 @@ export function Welcome() {
 }
 export function Create() {
   const { act, go, show, state, page } = useStudio()
+  const [mode, setMode] = useState<ModeName>('collaborative')
   const [privateCast, isolate] = useState(false)
   const [musicProject, blank] = useState(page === '音乐 MV')
   const [title, name] = useState(''),
@@ -53,6 +55,15 @@ export function Create() {
           placeholder="给故事取个名字"
           onChange={(e) => name(e.target.value)}
         />
+      </Field>
+      <Field name="制作模式" hint="在「流程」里设置试拍镜头、审核节点和交接要求。">
+        <select aria-label="制作模式" value={mode} onChange={(e) => setMode(e.target.value as ModeName)}>
+          {Object.entries(modes).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
       </Field>
       <Field name="画幅">
         <div className="ratios">
@@ -94,6 +105,7 @@ export function Create() {
                 ratio,
                 idea,
                 privateCast,
+                workflow: { mode },
                 ...(musicProject ? { shots: [] } : {}),
               })
             ) {

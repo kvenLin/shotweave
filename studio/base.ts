@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -153,6 +154,33 @@ export function collection(pid: string) {
   return pid === 'global' ? shelf : findProject(pid)
 }
 export const prefs = { active: '' }
+// Only UI project switches and explicit workspace opens bind a console. Never
+// trust project names or client labels as session identifiers.
+const spaceStore = new AsyncLocalStorage<string>()
+const spacesFile = path.join(home, 'workspaces.json')
+const spaces = read<Record<string, string>>(spacesFile, {})
+export const workspace = () => spaceStore.getStore() || ''
+export function withWorkspace<T>(space: unknown, run: () => T): T {
+  guard(
+    space === undefined || space === '' || (typeof space === 'string' && /^[a-f0-9]{32}$/.test(space)),
+    '控制台标识无效',
+  )
+  return spaceStore.run(space || '', run)
+}
+export function activeProject(space = workspace()) {
+  if (!space || !Object.hasOwn(spaces, space)) return prefs.active
+  const bound = spaces[space]
+  return projects.has(bound) ? bound : ''
+}
+export function bindConsole(pid: string) {
+  const key = workspace()
+  if (key && spaces[key] !== pid) {
+    save(spacesFile, { ...spaces, [key]: pid })
+    spaces[key] = pid
+  }
+}
+export const projectChanged = new Set<(pid: string) => void>()
+
 export const jobs: Job[] = read(path.join(home, 'jobs.json'), [])
 export const audit: Entry[] = read(path.join(home, 'activity.json'), [])
 export function log(actor: Actor, action: string, detail: string, project = '') {
@@ -214,6 +242,8 @@ export function switchData() {
 }
 export function activate(pid: string) {
   findProject(pid)
+  bindConsole(pid)
+  if (workspace() && prefs.active) return
   prefs.active = pid
   save(path.join(home, 'active.json'), pid)
 }
@@ -223,6 +253,7 @@ export function commit(p: Project) {
   save(fileOf(p.id), p)
   if (p.id === 'global') shelf = p
   else projects.set(p.id, p)
+  for (const fn of projectChanged) fn(p.id)
 }
 export function mediaPath(p: Project, aid: string, thumb = false) {
   const a = p.assets.find((x) => x.id === aid)

@@ -20,7 +20,7 @@ export const inbox = (p: Project) => ensure(path.join(dirOf(p.id), 'inbox'))
 export function taskList(p: Project, all = false) {
   return (p.imageTasks || [])
     .filter((t) => all || !['returned', 'cancelled'].includes(t.state))
-    .map(({ leaseHash, ...t }) => ({
+    .map(({ leaseHash, workspace: _space, ...t }) => ({
       ...t,
       available: availableImageTask(t),
       title: p.shots.find((s) => s.id === t.shot)?.title || t.role || p.title,
@@ -113,6 +113,9 @@ function brief(p: Project, t: ImageTask) {
   }
 }
 function release(t: ImageTask) {
+  delete t.workspace
+  delete t.scheduled
+  delete t.awaitingRenderer
   delete t.leaseHash
   delete t.expires
   t.updated = now()
@@ -143,7 +146,8 @@ export function claim(p: Project, t: ImageTask, provider: 'codex_imagegen' | 'cl
     lease,
     expires: t.expires,
     provider,
-    instructions: provider === 'codex_imagegen' ? imageInstructions + '\n\n' + imageRealism : imageInstructions,
+    instructions:
+      provider === 'codex_imagegen' ? imageInstructions + '\n\n' + imageRealism : imageInstructions,
     inbox: inbox(p),
     suggestedFilename: 'shotweave-' + t.id + '.png',
   }

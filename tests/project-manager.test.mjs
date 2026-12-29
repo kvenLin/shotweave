@@ -279,6 +279,7 @@ test('Workstation project management', { timeout: 45000 }, async (t) => {
         shots: [shot],
       } = await post('create_project', {
         title,
+        workflow: { mode: 'auto' },
         idea: '路灯亮起。',
         shots: [{ title: '街头', mode: 'text', english: 'A street light turns on.' }],
       })

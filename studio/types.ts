@@ -72,6 +72,9 @@ export type ImageTask = {
   updated: string
   provider?: 'codex_imagegen' | 'client_api' | 'manual'
   direct?: boolean
+  workspace?: string
+  scheduled?: boolean
+  awaitingRenderer?: boolean
   expires?: number
   leaseHash?: string
   result?: string
@@ -220,6 +223,7 @@ export type LibraryItem = Film & {
   bytes: number
 }
 export type Project = {
+  workflow?: import('./workflow-model').Workflow
   budgetPlan?: { id: string; limit: number; minutes: number; since: string }
   playbook?: { id: string; lesson: import('./contracts').Lesson; at: string }[]
   id: string
@@ -251,6 +255,9 @@ export type RetakeRecord = {
   estimated: number
 }
 export type Job = {
+  workspace?: string
+  reviewWait?: string
+  resumable?: boolean
   sound?: { kind: import('./audio-route').SoundBrief['kind']; seconds?: number; recoverable?: boolean }
   retake?: RetakeRecord
   id: string

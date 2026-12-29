@@ -11,7 +11,8 @@ import { Library } from './Assets'
 import { ImageDesk } from './ImageDesk'
 import { activeImageTasks } from '../studio/prep'
 import { Production } from './Production'
-import { Video } from 'lucide-react'
+import { WorkflowDesk } from './WorkflowDesk'
+import { Video, ListChecks, SquareArrowOutUpRight } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -32,7 +33,7 @@ import {
   Power,
 } from 'lucide-react'
 import { asset } from '../studio/types'
-import { Studio, request, api, Empty, Add, type Page, type State, type Panel } from './ui'
+import { Studio, request, api, Empty, Add, openConsole, type Page, type State, type Panel } from './ui'
 import { Editor } from './Editor'
 import { AssetInfo, Create, Script, Welcome, Music } from './Pages'
 import { Prompt } from './Generator'
@@ -44,6 +45,7 @@ import './pages.css'
 import './workflow.css'
 import './assets.css'
 import './projects.css'
+import './workflow-desk.css'
 function Logo() {
   return (
     <div className="logo">
@@ -125,11 +127,15 @@ function App() {
     }
   }, [])
   const p = state?.project!
+  useEffect(() => {
+    document.title = p?.title ? p.title + ' · 镜织' : '镜织 · ShotWeave'
+  }, [p?.title])
   const entry = useRef(new URLSearchParams(location.search))
   const keepFilms = useRef('')
   useEffect(() => {
     const key = entry.current.get('page') || ''
     const library = {
+      workflow: '制作流程',
       assets: '素材库',
       cast: '角色音色',
       global_cast: '全局角色',
@@ -189,7 +195,8 @@ function App() {
     if (result && name === 'create_project' && args.shots?.length === 0)
       entry.current = new URLSearchParams({ page: 'music' })
     await refresh()
-    if (result && msg) notify(msg)
+    if (result?.reviewWait) notify(result.reviewWait + '，通过后自动继续')
+    else if (result && msg) notify(msg)
     return result
   }
   const inspect = (id: string) => {
@@ -197,10 +204,11 @@ function App() {
     show('素材详情')
   }
   const shared = state.linkedQueue && !state.linkedQueue.stale ? state.linkedQueue.jobs : []
-  const running = state.jobs.find((j) => j.state === 'running') ?? shared.find((j) => j.state === 'running')
+  const localJobs = state.workspace ? state.jobs.filter((j) => !j.project || j.project === p?.id) : state.jobs
+  const running = localJobs.find((j) => j.state === 'running') ?? shared.find((j) => j.state === 'running')
   const count =
     shared.filter((j) => j.state === 'queued').length +
-    state.jobs.filter((j) => ['queued', 'running'].includes(j.state)).length +
+    localJobs.filter((j) => ['queued', 'running'].includes(j.state)).length +
     (p ? activeImageTasks(p).length : 0)
   const target = p && asset(p, aid)
   const icon = {
@@ -222,7 +230,12 @@ function App() {
           <div className="left row">
             <Logo />
             <span className="divider" />
-            <button className="switcher" aria-expanded={menu} onClick={() => toggle(!menu)}>
+            <button
+              title={state.workspace ? '独立控制台 · ' + state.workspace.slice(0, 6) : '切换项目'}
+              className="switcher"
+              aria-expanded={menu}
+              onClick={() => toggle(!menu)}
+            >
               <span className="ell">{p?.title || '项目'}</span>
               <ChevronDown />
             </button>
@@ -242,6 +255,12 @@ function App() {
                     新建项目
                   </button>
                 </div>
+                {p && (
+                  <button onClick={() => void openConsole(p.id).catch((e) => notify(e.message))}>
+                    <SquareArrowOutUpRight />
+                    在独立控制台打开
+                  </button>
+                )}
                 <QuickProjects close={() => toggle(false)} />
                 <div className="line" />
                 <button onClick={() => show('工作目录')}>
@@ -278,6 +297,18 @@ function App() {
               ))}
           </nav>
           <div className="row actions">
+            {p && state.workflow && (
+              <button
+                className="flow-entry"
+                data-hint={'制作流程 · ' + state.workflow.next}
+                aria-label="制作流程"
+                onClick={() => show('制作流程')}
+              >
+                <ListChecks />
+                <span>流程</span>
+                {!!state.workflow.pendingCount && <b>{state.workflow.pendingCount}</b>}
+              </button>
+            )}
             <button
               className="icon"
               data-hint="素材库与角色档案"
@@ -336,6 +367,7 @@ function App() {
           </Empty>
         )}
         {['环境中心', '双采权重', '工作目录', 'AI 接入'].includes(panel) && <Settings />}
+        {panel === '制作流程' && p && state.workflow && <WorkflowDesk key={p.id} />}
         {panel === '动作拆镜' && p && <MotionDesk key={p.id} />}
         {panel === '编辑分镜' && s && <EditShot key={s.id} />}
         {panel === '镜头备注' && s && <Notes key={s.id} />}
@@ -345,7 +377,9 @@ function App() {
         {panel === '生图任务' && p && <ImageDesk />}
         {panel === '新建项目' && <Create />}
         {panel === '项目管理' && <Projects />}
-        {panel === '任务队列' && <Queue />}
+        {panel === '任务队列' && (
+          <Queue key={state.workspace ? p?.id : ''} project={state.workspace ? p?.id : undefined} />
+        )}
         {panel === '导演助手' && s && <DirectorPanel key={s.id} />}
         {panel === '导出成片' && p && <Export />}
         {['提示词', '经验库', '创作请求'].includes(panel) && p && <Prompt />}

@@ -15,7 +15,7 @@ codex plugin add shotweave@shotweave
 
 > 打开镜织，写一部 20 秒的短片。先做分镜和选角，试拍最难的一镜，听原声、看动作后给我审片。
 
-插件通过 [Codex 插件清单](../plugins/shotweave/.codex-plugin/plugin.json) 注册 `shotweave` 和三份 Skills。要指定指导内容，可以点选 `shotweave:shotweave`、`shotweave:shotweave-director` 或 [`shotweave:shotweave-relyric`](relyric.md)。MCP 连接说明和 `get_direction` 也提供导演手册。工具由当前会话的 AI 按需求调用。工作台不会在后台自行发起创作。
+插件通过 [Codex 插件清单](../plugins/shotweave/.codex-plugin/plugin.json) 注册 `shotweave` 和三份 Skills。要指定指导内容，可以点选 `shotweave:shotweave`、`shotweave:shotweave-director` 或 [`shotweave:shotweave-relyric`](relyric.md)。MCP 连接说明和 `get_direction` 也提供导演手册。工具由当前会话的 AI 按需求调用。工作台会在审核放行后继续已提交的任务。新创意和未提交的制作仍由用户或接手的 Codex 会话发起。
 
 **旧版用户**　从已有工作台目录运行更新后的 `Connect-Codex.cmd`。脚本会安装 GitHub 插件，关联本目录的 `.data`，再把旧版启动器添加的同名 MCP 切换到插件。安装失败时保留原注册，检测到其他路径或自定义权限会停止迁移。安装插件前已有手动设置时，请先核对 `codex mcp get shotweave`。避免重复注册同名服务。
 
@@ -96,6 +96,10 @@ codex mcp add shotweave -- (Get-Command node.exe).Source (Resolve-Path dist/main
 5. 下载清单见 [catalog.json](../studio/catalog.json)。断线可重试继续下载。已有文件先看体积，点击校验与配置后核 SHA-256。文件不匹配会保留旧文件，下载校验失败会隔离。默认从 GitHub 和 Hugging Face 获取，镜像可在界面选择。升级只修改清单中已验证的版本，禁止将任意安装命令传给 AI。
 6. 需要 AI 帮忙时，在「环境中心」打开安装授权并保存。可直接对 Codex 说「用 shotweave 检查 NVIDIA 和缺失依赖，按我选的精度安装多参考，验证后告诉我结果」。模型授权条款由各发布方提供，请按相应范围使用。
 
+## 制作流程与审核
+
+在顶栏「制作流程」切换模式、选择试拍镜头、添加审核节点、批量通过或退回。默认协作，审核通过后已提交的任务自动续排。可以让 Codex 按自然语言调整设置、打开独立控制台和预选审核项。详见[分段审核、并行项目与断点恢复](workflows.md)。
+
 ## 统一生成队列
 
 在「环境中心」选择默认精度和显存预算并保存。每镜可以跟随工作台，也可以单独选精度。文生和首尾帧用 FL2VA，多参考用 Ref2VA。更改精度不会自动下载权重，安装也不会改动精度。已有文件按清单复用，下载时显示字节数、速度及当前文件的预计剩余时间，重试安装会尝试断点续传并校验 SHA-256。
@@ -106,7 +110,7 @@ codex mcp add shotweave -- (Get-Command node.exe).Source (Resolve-Path dist/main
 | NVFP4 | `nv` | `nv` | `ref_nv` |
 | INT8 | `int8` | `int8` | `ref_int8` |
 
-- 桌面端和 MCP 共用队列。ACE 原创音乐、原曲换词、视频、超分、接戏修复、安装与导出按入队顺序串行执行。图片也在队列中展示，由接入的 AI 领取、制作和回填。查询时用 `list_jobs` 的 `includeImages=true` 同时查看未完成的图片。外部生成器没有提供百分比时只显示领取状态。
+- 桌面端和 MCP 共用队列。ACE 原创音乐、原曲换词、视频、超分、接戏修复、安装与导出按项目轮转串行执行，同项目内优先执行先入队且已就绪的任务。图片也在队列中展示，由接入的 AI 领取、制作和回填。查询时用 `list_jobs` 的 `includeImages=true` 同时查看未完成的图片。外部生成器没有提供百分比时只显示领取状态。
 - 每镜先用 `inspect_prompt` 看原文及 video 参数，再用 `generate_shot` 传同一 quality、expectedPrompt 和 kind。新人物多参考默认 large，常规空镜、文生与首尾帧默认 standard。可选 draft，另有 wide 提供 1536×864 和 864×1536。镜织会保存原始提示词、素材顺序、权重、种子、步数、尺寸和预算。不要在队列外执行 CLI 或另行向 Tela 提交批次。
 - 点击顶栏进度打开任务队列，或调用 `open_studio` 并传 `page="queue"`。浏览器通过 SSE 接收运行状态。AI 用 `list_jobs` 可查排队位置、阶段、耗时、实际路径、设备显存与负载。CLI 步数来自 Tela 的实时输出，总百分比按阶段估算，剩余采样时间根据多步耗时估计。MCP 路径显示桥接服务报告的阶段和进度。
 - 预算原样传给 Tela，用于指导内存调度。显卡读数包括其他应用，可能和设置不同。默认由独立引擎执行。高级设置中如选外部桥接，镜织会检查预设的预算和精度。显存不足时不自动降低预算或重复提交。
@@ -346,7 +350,8 @@ AI 先调用 `inspect_prompt`，核对 video.continuity、refs 与提示词，�
 
 | 主要入口 | 用途 |
 | --- | --- |
-| open_studio、list_projects、get_project、pending_work | 打开界面、读取授权范围、反馈和阻碍 |
+| open_studio、list_projects、get_project、pending_work | 打开独立控制台、读取授权范围、反馈和阻碍 |
+| get_workflow、configure_workflow | 查询进度、等待审核结果，按需求配置模式、审核节点、试拍和交接说明 |
 | get_direction、record_take_review | 读取相邻镜头、试读与音色次序、逐版本记录观察及剪辑建议 |
 | inspect_environment、setup_plan、install_profile | 检测、列安装清单、按授权安装 |
 | create_project、edit_project、add_shot、edit_shot、arrange_shots | 项目和分镜写入，支持 revision 冲突检查 |

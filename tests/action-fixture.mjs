@@ -20,7 +20,7 @@ export async function actionFixture(t, saved = {}, soundRpc) {
   await build({
     stdin: {
       contents: `
-        export {invoke,imageWorker,coverImages} from './studio/actions'
+        export {invoke,imageWorker,coverImages,state} from './studio/actions'
         export {readPlans,readOverview,recentIdeas} from './studio/cover-director'
         export {coverCast} from './studio/cover-cast'
         export {moments,neighbors} from './studio/cover-frames'
@@ -28,9 +28,11 @@ export async function actionFixture(t, saved = {}, soundRpc) {
         export {Publisher} from './studio/publisher'
         export {composePost,splitTags,newDraft} from './studio/publication'
         export {recoverImages} from './studio/image-worker'
+        export {workflowView} from './studio/workflow'
+        export {FairLane} from './studio/scheduling'
         export {imageTurn} from './studio/codex-image'
         export {finish} from './studio/images'
-        export {cfg, switchData, findProject, dirOf, commit, jobs, audit, home, reserveData, save} from './studio/base'
+        export {withWorkspace,activeProject,cfg, switchData, findProject, dirOf, commit, jobs, audit, home, reserveData, save} from './studio/base'
         export {takeNumber,blocks,duration} from './studio/types'
         export {newTimeline,musicSpan,editMusic,planMusic,lyricLines,writeLrc,sourceLevel,sequenceFrames} from './studio/music'
         export {prepareMusicGuide,musicMix,estimateBeat} from './studio/music-media'

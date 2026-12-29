@@ -24,6 +24,7 @@ const progress = { running: '执行中', queued: '等待中', failed: '失败', 
 const stages = { running: 0, queued: 1, failed: 2, done: 2, cancelled: 2 }
 function phase(t: Task) {
   if ('action' in t) return t.state
+  if (t.scheduled || t.awaitingRenderer) return 'queued'
   if (t.state === 'pending' || t.state === 'claimed') return t.available ? 'queued' : 'running'
   return t.state === 'returned' ? 'done' : t.state
 }
@@ -44,7 +45,7 @@ function JobRow({ j, owner }: { j: LocalJob; owner: string }) {
               failed: '失败',
               cancelled: '已取消',
               running: '执行中',
-              queued: '排队第 ' + j.position + ' 位',
+              queued: j.reviewWait ? '等待审核' : '排队第 ' + j.position + ' 位',
             }[j.state]
           }
         </small>
@@ -61,6 +62,11 @@ function JobRow({ j, owner }: { j: LocalJob; owner: string }) {
           </button>
         )}
       </div>
+      {j.reviewWait && p?.id === j.project && (
+        <button className="link" onClick={() => show('制作流程')}>
+          {j.reviewWait} <ChevronRight />
+        </button>
+      )}
       <TaskStatus j={j} />
       {j.action === 'sound' && p?.id === j.project && j.sound?.recoverable && j.state === 'failed' && (
         <button
@@ -153,17 +159,25 @@ function PictureRow({ t, owner }: { t: Picture; owner: string }) {
       <div className="row">
         <strong className="grow">{t.title}</strong>
         <small className={t.state === 'failed' ? 'danger' : ''}>
-          {t.available
-            ? '待 AI 领取'
-            : t.state === 'claimed'
-              ? state.imageRuns?.[t.id] || 'AI 制作中'
-              : t.state === 'returned'
-                ? '已回填'
-                : progress[phase(t)]}
+          {t.scheduled
+            ? '等待审核'
+            : t.available
+              ? '待 AI 领取'
+              : t.state === 'claimed'
+                ? state.imageRuns?.[t.id] || 'AI 制作中'
+                : t.state === 'returned'
+                  ? '已回填'
+                  : progress[phase(t)]}
         </small>
       </div>
       {t.note && <p>{t.note}</p>}
       {t.message && <p>{t.message}</p>}
+      {t.scheduled && p?.id === t.project && (
+        <button className="link" onClick={() => show('制作流程')}>
+          查看审核
+          <ChevronRight />
+        </button>
+      )}
       <div className="row wrap">
         <small>{new Date(t.created).toLocaleString()}</small>
         {p?.id === t.project && (
@@ -340,7 +354,7 @@ export function Queue({
             {current && p && <ImageLink />}
             <button className="link" onClick={() => act('config', { paused: !paused })}>
               {paused ? <Play /> : <Pause />}
-              {paused ? '继续排队' : '暂停取新任务'}
+              {paused ? '继续全局队列' : '暂停全局队列'}
             </button>
           </div>
         )}
