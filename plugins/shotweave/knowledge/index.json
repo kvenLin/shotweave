@@ -1,0 +1,37 @@
+[
+  {
+    "id": "guide",
+    "title": "镜织使用指南",
+    "tags": "安装 插件 权限 环境 接入 导演 生成 剪辑"
+  },
+  {
+    "id": "workflows",
+    "title": "制作流程与独立控制台",
+    "tags": "审核 三种模式 并发 调度 暂停 恢复"
+  },
+  {
+    "id": "art-direction",
+    "title": "电影美术与风格库",
+    "tags": "个人风格库 真人 画面参考 MJ 图像质检 重试 分镜"
+  },
+  {
+    "id": "quality",
+    "title": "画质与拍摄设置",
+    "tags": "分辨率 NVFP4 精度 显存 尺寸"
+  },
+  {
+    "id": "music",
+    "title": "音乐制作与 MV",
+    "tags": "Sound ACE 歌曲 音轨 BPM 音频"
+  },
+  {
+    "id": "relyric",
+    "title": "原曲换词",
+    "tags": "MERT SheetSage2 歌词 演唱 发音"
+  },
+  {
+    "id": "publishing",
+    "title": "作品与发布",
+    "tags": "封面 B站 抖音 投稿 作品库"
+  }
+]

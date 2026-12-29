@@ -11,6 +11,10 @@ import { Library } from './Assets'
 import { ImageDesk } from './ImageDesk'
 import { activeImageTasks } from '../studio/prep'
 import { Production } from './Production'
+import { ArtDesk } from './ArtDesk'
+import { GuideDesk } from './GuideDesk'
+import './art-desk.css'
+import { Palette, BookOpen } from 'lucide-react'
 import { WorkflowDesk } from './WorkflowDesk'
 import { Video, ListChecks, SquareArrowOutUpRight } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -136,6 +140,8 @@ function App() {
     const key = entry.current.get('page') || ''
     const library = {
       workflow: '制作流程',
+      art: '美术指导',
+      docs: '使用指南',
       assets: '素材库',
       cast: '角色音色',
       global_cast: '全局角色',
@@ -261,6 +267,18 @@ function App() {
                     在独立控制台打开
                   </button>
                 )}
+                <div className="row">
+                  {p && (
+                    <button onClick={() => show('美术指导')}>
+                      <Palette />
+                      美术指导
+                    </button>
+                  )}
+                  <button onClick={() => show('使用指南')}>
+                    <BookOpen />
+                    使用指南
+                  </button>
+                </div>
                 <QuickProjects close={() => toggle(false)} />
                 <div className="line" />
                 <button onClick={() => show('工作目录')}>
@@ -367,6 +385,8 @@ function App() {
           </Empty>
         )}
         {['环境中心', '双采权重', '工作目录', 'AI 接入'].includes(panel) && <Settings />}
+        {panel === '使用指南' && <GuideDesk />}
+        {panel === '美术指导' && p && <ArtDesk key={p.id} />}
         {panel === '制作流程' && p && state.workflow && <WorkflowDesk key={p.id} />}
         {panel === '动作拆镜' && p && <MotionDesk key={p.id} />}
         {panel === '编辑分镜' && s && <EditShot key={s.id} />}

@@ -28,6 +28,10 @@ const files = [
 const pairs = files.map((f) => ['dist/' + f, 'app/' + f])
 for (const f of [
   'shotweave/SKILL.md',
+  'shotweave-art-director/SKILL.md',
+  'shotweave-art-director/agents/openai.yaml',
+  'shotweave-art-director/references/review.md',
+  'shotweave-art-director/references/visual-design.md',
   'shotweave-relyric/SKILL.md',
   'shotweave-relyric/agents/openai.yaml',
   'shotweave-relyric/references/writing.md',
@@ -46,6 +50,24 @@ for (const f of [
   'shotweave-director/agents/openai.yaml',
 ]) {
   pairs.push(['skills/' + f, 'skills/' + f])
+}
+// Only reviewed, public Markdown is eligible. A new file under docs/ must not
+// accidentally publish project notes, artwork, private paths or generated data.
+const guides = read('studio/docs-index.json')
+assert.deepEqual(guides.map((g) => g.id).sort(), [
+  'art-direction',
+  'guide',
+  'music',
+  'publishing',
+  'quality',
+  'relyric',
+  'workflows',
+])
+pairs.push(['studio/docs-index.json', 'knowledge/index.json'])
+for (const { id } of guides) {
+  const src = 'docs/' + id + '.md'
+  assert(fs.lstatSync(src).isFile(), 'Guide must be a regular file')
+  pairs.push([src, 'knowledge/' + id + '.md'])
 }
 for (const [src, target] of pairs) {
   const dest = path.join(root, target)

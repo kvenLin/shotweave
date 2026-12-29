@@ -1,3 +1,4 @@
+import { profileSchema, stagingSchema, findingSchema } from './art-schema'
 import { topics, facialActions, scales, moves, skinStates, reviewLabels } from './acting'
 import { qualities } from './video'
 import {
@@ -370,6 +371,7 @@ const workflowOptions = {
   checkpoints: z
     .strictObject({
       script: z.boolean().optional(),
+      art: z.boolean().optional(),
       cast: z.boolean().optional(),
       music: z.boolean().optional(),
       board: z.boolean().optional(),
@@ -409,7 +411,61 @@ const tool = <T extends z.ZodRawShape>(scope: Scope, desc: string, shape: z.ZodO
   shape: shape.strict(),
 })
 const inboxName = z.string().trim().min(1).max(160)
+const artTarget = { ...pid, asset: key, shot: key.optional() }
+const artInput = {
+  ...workflowRevision,
+  style: profileSchema.optional(),
+  preset: z.enum(['film', 'east', 'couture', 'epic', 'live']).optional(),
+  libraryStyle: key.optional(),
+  libraryRevision: z.number().int().optional(),
+  shot: key.optional(),
+  staging: stagingSchema.optional(),
+}
 export const tools = {
+  list_docs: tool('read', '列出本机插件同版本公共指南与章节，不扫描用户目录。', z.object({})),
+  search_docs: tool(
+    'read',
+    '按关键词检索镜织的公开指南，返回章节号和片段。',
+    z.strictObject({
+      query: z.string().trim().min(1).max(120),
+      limit: z.number().int().min(1).max(20).default(8),
+    }),
+  ),
+  read_doc: tool(
+    'read',
+    '按 list_docs 返回的文档 ID 和章节号读取。可用 nextOffset 继续翻页。',
+    z.strictObject({
+      id: z.string().regex(/^[a-z-]{1,40}$/),
+      section: z.number().int().positive().optional(),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(128).max(8000).optional(),
+    }),
+  ),
+  get_art_direction: tool(
+    'read',
+    '查询全片美术设定、个人风格库权限、分镜调度、图像质检与待修正项。',
+    z.strictObject({ ...pid, shot: key.optional() }),
+  ),
+  configure_art: tool(
+    'write',
+    '按要求选一份 preset、style 或 libraryStyle（带 libraryRevision），或为具体 shot 设置 staging。个人库保存、审图授权和重试预算由用户在美术指导面板确认。',
+    z.strictObject(artInput),
+  ),
+  inspect_art: tool(
+    'read',
+    '读取实际图片和关联身份对照图，返回审图凭据。用于判断身份、手部、站位、受力、光线和质感。',
+    z.strictObject(artTarget),
+  ),
+  record_art_review: tool(
+    'write',
+    '只记录本轮看到实际图像后的美术质检，不作人工通过。通过无需修正内容，缺陷用 fix，不可判断用 uncertain。',
+    z.strictObject({
+      ...artTarget,
+      revision: workflowRevision.revision,
+      ticket: key,
+      finding: findingSchema,
+    }),
+  ),
   get_workflow: tool(
     'read',
     '读取当前制作模式、待审核节点、退回意见、交接要求与自动续跑状态。等待时传 afterRevision 和 waitSeconds，超时请检查状态，不得代审。',
@@ -430,9 +486,20 @@ export const tools = {
   ),
   open_studio: tool(
     'read',
-    '打开会话独立控制台并返回地址。制作流程、恢复与审核用 page=workflow，可传 review 预选。原创音乐与 MV 用 page=music，项目管理用 page=projects，按项目或全部查看任务与操作记录用 page=queue，独立引擎、安装或升级用 page=environment。',
+    '打开会话独立控制台并返回地址。电影美术、风格库与审图用 page=art，镜织指南用 page=docs。制作流程、恢复与审核用 page=workflow，可传 review 预选。原创音乐与 MV 用 page=music，项目管理用 page=projects，按项目或全部查看任务与操作记录用 page=queue，独立引擎、安装或升级用 page=environment。',
     z.object({
       show: z.boolean().default(true),
+      doc: z
+        .strictObject({
+          id: z.string().regex(/^[a-z-]{1,40}$/),
+          section: z.number().int().positive().optional(),
+        })
+        .optional()
+        .describe('配合 page=docs 使用，按搜索结果打开本版本文档及章节。'),
+      artTab: z
+        .enum(['style', 'shot', 'checks', 'library'])
+        .optional()
+        .describe('配合 page=art 使用。可另传 shot 定位当前分镜或待检图片。'),
       review: z
         .strictObject({
           revision: z.number().int().nonnegative(),
@@ -448,6 +515,8 @@ export const tools = {
       page: z
         .enum([
           'workflow',
+          'art',
+          'docs',
           'script',
           'music',
           'board',
@@ -547,7 +616,7 @@ export const tools = {
         .max(topics.length)
         .optional()
         .describe(
-          '按需附带导演专题。写实生图选 image-realism，电影创作与终剪选 film-production，表演可选 microacting、skin-realism、performance-review。与 screen 分开请求。',
+          '按需附带导演专题。美术参考与画面设计选 visual-design，实图复核选 art-review，写实生图选 image-realism，电影创作与终剪选 film-production，表演可选 microacting、skin-realism、performance-review。与 screen 分开请求。',
         ),
     }),
   ),
@@ -1137,6 +1206,26 @@ const publishDraft = {
   }),
 }
 export const uiOnly = {
+  art_options: z.strictObject({
+    ...workflowRevision,
+    autoCheck: z.boolean(),
+    retries: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+  }),
+  art_disable: z.strictObject(workflowRevision),
+  art_library: z.strictObject({
+    ...workflowRevision,
+    libraryRevision: z.number().int().nonnegative(),
+    style: profileSchema.optional(),
+    remove: key.optional(),
+    replace: key.optional(),
+  }),
+  art_analyze: z.strictObject({ ...workflowRevision, assets: z.array(key).min(1).max(4) }),
+  art_check: z.strictObject({ ...artTarget, revision: workflowRevision.revision }),
+  art_manual: z.strictObject({
+    ...artTarget,
+    revision: workflowRevision.revision,
+    evidence: z.string().trim().min(4).max(600),
+  }),
   review_workflow: z.strictObject({
     ...workflowRevision,
     keys: z.array(z.string().min(1).max(200)).min(1).max(2000),

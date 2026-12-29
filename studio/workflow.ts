@@ -1,3 +1,4 @@
+import { artHolds, reviewBrief } from './art'
 import { createHash } from 'node:crypto'
 import { guard, now, jobs } from './base'
 import { asset, blocks, type Project, type Job, type Review } from './types'
@@ -101,6 +102,7 @@ export function shootKey(p: Project, id: string) {
   if (!s) return ''
   return hash([
     p.script,
+    ...(p.art ? [p.art.style, s.art] : []),
     p.look,
     p.ratio,
     p.music,
@@ -168,6 +170,7 @@ export function workflowView(p: Project, queue: Job[] = jobs) {
     s.style,
     s.notes,
     s.acting,
+    ...(p.art ? [s.art] : []),
     s.roles,
     s.prompt,
   ])
@@ -187,6 +190,7 @@ export function workflowView(p: Project, queue: Job[] = jobs) {
     note: p.scriptNote,
     required: on('script') && !!(p.script || p.idea || p.look),
   })
+  if (on('art') && p.art) add('art', 'art', 'images', checkpoints.art, reviewBrief(p), p.art.style)
   if (on('cast'))
     for (const [i, c] of (p.cast ?? []).entries()) {
       const media = [c.portrait, c.audio].filter((id): id is string => !!id)
@@ -322,6 +326,7 @@ export function workflowView(p: Project, queue: Job[] = jobs) {
       missing ? { state: 'missing' } : {},
     )
   }
+  const artWait = artHolds(p)
   const pending = rows.filter((r) => r.state !== 'approved')
   const batchGate = on('pilot') || w.milestones.some((m) => m.before === 'batch')
   const order = batchGate
@@ -344,6 +349,13 @@ export function workflowView(p: Project, queue: Job[] = jobs) {
       if (r.pilot && !pilot) return true
       return on('shots') && (ranks.get(r.shot) ?? -1) < index
     })
+    if (
+      before === 'video' &&
+      shot &&
+      artWait.has(shot) &&
+      (!item || item.before === 'batch' || item.gate === 'frames')
+    )
+      return artWait.get(shot)!
     if (!item) return ''
     return (
       (item.state === 'changes' ? '退回修改 · ' : item.state === 'missing' ? '等待选片 · ' : '待审核 · ') +
@@ -352,8 +364,9 @@ export function workflowView(p: Project, queue: Job[] = jobs) {
   }
   const blockers = [
     ...blocks(p),
+    ...artWait.values(),
     ...pending
-      .filter((r) => r.required && ['custom', 'cast', 'board', 'frames'].includes(r.gate))
+      .filter((r) => r.required && ['custom', 'art', 'cast', 'board', 'frames'].includes(r.gate))
       .map((r) => '待审核 · ' + r.title),
   ]
   const next =
@@ -372,18 +385,22 @@ export function workflowView(p: Project, queue: Job[] = jobs) {
     proposal: w.proposal,
     history: w.history.slice(0, 12),
     items: visible,
+    artWait: Object.fromEntries(artWait),
     blockers,
     next: w.suspended
       ? '本项目已暂停'
-      : next
-        ? (next.state === 'missing'
-            ? next.pilot
-              ? '等待试拍 · '
-              : '等待选片 · '
-            : next.state === 'changes'
-              ? '退回修改 · '
-              : '待审核 · ') + next.title
-        : blockers[0] || '审核完成，可明确发起导出',
+      : artWait.size &&
+          (!next || next.before === 'batch' || next.before === 'export' || next.gate === 'frames')
+        ? [...artWait.values()][0]
+        : next
+          ? (next.state === 'missing'
+              ? next.pilot
+                ? '等待试拍 · '
+                : '等待选片 · '
+              : next.state === 'changes'
+                ? '退回修改 · '
+                : '待审核 · ') + next.title
+          : blockers[0] || '审核完成，可明确发起导出',
     pendingCount: pending.filter((r) => r.state !== 'missing').length,
   }
   return { rows, waitFor, summary }

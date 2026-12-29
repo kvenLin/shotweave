@@ -2,6 +2,8 @@
 
 拍摄前读取 get_direction 的 coach、实发参考与当前版本。回填后据 pending_work.unreviewedTakes 逐条用 get_direction 的 screen 看样听声，record_take_review 写入证据和 lesson。优先试剪。获准补拍且项目开启预算后，才用同一 retake 预览和提交。保留人选版本、审核与剪点。全局记忆由用户挑选，严禁将私人案例提交到仓库。
 
+分镜调度、视觉参考提炼、个人风格与实图检查使用[电影美术指导](skills/shotweave-art-director/SKILL.md)。在 `studio/docs-index.json` 维护插件导览，仅允许公开文档。`npm run test:art` 在隔离项目验证美术工作台和知识库。
+
 短片创作、评片与补拍同时使用[短片导演手册](skills/shotweave-director/SKILL.md)。情绪戏按[表演与拆镜指南](skills/shotweave-director/references/performance.md)逐镜安排念法、动作和时长。通过 MCP 调用 get_direction 也能拿到同版手册，传 performance=true 附带情绪指南。
 
 协作制作短片时先读 [镜织操作指南](skills/shotweave/SKILL.md)。已接入的 MCP 名为 shotweave。默认用 open_studio 打开界面。剧本、素材、生成结果与人工意见以工作台中的最新版本为准。
@@ -30,4 +32,4 @@
 
 不得提交 .data、模型、运行时、素材、日志、密钥、私有项目截图或本机配置。公共演示使用专门制作的样片。
 
-插件入口为 .agents/plugins/marketplace.json。发布前同步递增 package.json、package-lock.json 和 plugins/shotweave/.codex-plugin/plugin.json 的三段数字版本。npm run build 会生成允许发布的前后端代码、许可证及三份 Skills，保留这些插件文件。请勿手工编辑 plugins/shotweave/app 或插件内的 Skills 副本。执行 npm run plugin:check 和 npm run plugin:test 验证安装与发现。独立程序与插件共用升级逻辑，不能为升级增加 MCP 管理工具，也不能终止正在执行的工作。
+插件入口为 .agents/plugins/marketplace.json。发布前同步递增 package.json、package-lock.json 和 plugins/shotweave/.codex-plugin/plugin.json 的三段数字版本。npm run build 会生成允许发布的前后端代码、许可证及四份 Skills 及审核过的七份公共文档，保留这些插件文件。请勿手工编辑 plugins/shotweave/app 或插件内的 Skills 副本。执行 npm run plugin:check 和 npm run plugin:test 验证安装与发现。独立程序与插件共用升级逻辑，不能为升级增加 MCP 管理工具，也不能终止正在执行的工作。

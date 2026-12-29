@@ -60,6 +60,9 @@ export type Character = Voice & {
   description?: string
 }
 export type ImageTask = {
+  artAttempt?: number
+  repairOf?: string
+  artRoot?: string
   id: string
   shot?: string
   role?: string
@@ -157,6 +160,7 @@ export type Asset = {
   seed?: number
 }
 export type Shot = {
+  art?: import('./art-model').Staging
   mv?: import('./music').MusicCue
   acting?: import('./contracts').Acting | null
   tuning?: import('./contracts').Tuning
@@ -223,6 +227,8 @@ export type LibraryItem = Film & {
   bytes: number
 }
 export type Project = {
+  art?: import('./art-model').ArtPlan
+  artStyles?: import('./art-model').SavedStyle[]
   workflow?: import('./workflow-model').Workflow
   budgetPlan?: { id: string; limit: number; minutes: number; since: string }
   playbook?: { id: string; lesson: import('./contracts').Lesson; at: string }[]

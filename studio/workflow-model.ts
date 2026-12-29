@@ -4,6 +4,7 @@ export const modes = { collaborative: '协作模式', auto: '全自动模式', d
 export type ModeName = keyof typeof modes
 export const checkpoints = {
   script: '剧本与创意',
+  art: '美术方向',
   cast: '角色与造型',
   music: '音乐与音轨',
   board: '分镜设计',

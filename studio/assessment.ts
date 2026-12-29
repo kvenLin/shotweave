@@ -1,3 +1,4 @@
+import { artPrompt, artWarnings } from './art-model'
 import { asset, cutInfo, cutReferences, type Project, type Shot, type Target, type ImageTask } from './types'
 import { portraitSkin, skinCue, usesSkin, closingStates } from './acting'
 import { compose, shotLook } from './prompts'
@@ -23,6 +24,7 @@ export function stillPlan(p: Project, s: Shot, target: Target = 'reference') {
   const prompt = [
     p.ratio + ' · ' + s.style + ' · ' + purpose,
     shotLook(p.look),
+    artPrompt(p, s),
     s.description || s.english,
     s.acting?.blocking,
     s.acting?.light,
@@ -37,7 +39,7 @@ export function stillPlan(p: Project, s: Shot, target: Target = 'reference') {
   ]
     .filter(Boolean)
     .join('\n')
-  return { refs, cast, prompt, warn: [] as string[], engine: 'client_image_tool' }
+  return { refs, cast, prompt, warn: artWarnings(p, s), engine: 'client_image_tool' }
 }
 
 // The preview and the actual submission must agree on which images leave the machine.
@@ -57,6 +59,7 @@ export function picturePlan(p: Project, t: Pick<ImageTask, 'shot' | 'role' | 'ta
       p.ratio,
       shotLook(p.look),
       subject,
+      artPrompt(p),
       cast[0]?.description,
       t.role && p.shots.some((x) => usesSkin(x, t.role!)) && portraitSkin,
     ]
@@ -217,6 +220,7 @@ export function assess(p: Project, s: Shot) {
     last = check('last')
   const hash = fingerprint([
     p.script,
+    ...(p.art ? [p.art.style, s.art] : []),
     p.look,
     p.ratio,
     snippet(previous),

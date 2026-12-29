@@ -42,10 +42,10 @@ async function discover() {
     )
     assert.equal(
       ours.length,
-      3,
+      4,
       'Missing plugin skills: ' + JSON.stringify(skills.data.flatMap((d) => d.errors)).slice(0, 300),
     )
-    for (const name of ['shotweave', 'shotweave-director', 'shotweave-relyric'])
+    for (const name of ['shotweave', 'shotweave-director', 'shotweave-relyric', 'shotweave-art-director'])
       assert(ours.some((s) => s.enabled && s.name.split(':').at(-1) === name))
     const start = await request('thread/start', { cwd: profile, ephemeral: true })
     let m
@@ -68,6 +68,13 @@ async function discover() {
     )
     assert(m && m.tools.get_direction && m.tools.open_studio)
     for (const name of [
+      'list_docs',
+      'search_docs',
+      'read_doc',
+      'configure_art',
+      'get_art_direction',
+      'inspect_art',
+      'record_art_review',
       'import_film',
       'set_film_covers',
       'capture_reference',
@@ -136,6 +143,12 @@ try {
   assert.match(client.getInstructions(), /镜织短片导演/)
   assert.match(client.getInstructions(), /真人表演的默认拍法/)
   for (const name of [
+    'art_library',
+    'art_options',
+    'art_manual',
+    'art_analyze',
+    'art_check',
+    'art_disable',
     'review_workflow',
     'decide_workflow',
     'delete_project',
@@ -157,6 +170,15 @@ try {
     if (r.isError) throw Error(r.content[0].text)
     return JSON.parse(r.content[0].text)
   }
+  const help = await call('list_docs')
+  assert.equal(help.version, version)
+  assert.equal(help.docs.length, 7)
+  const artDoc = (await call('search_docs', { query: '个人风格库' })).items.find(
+    (r) => r.id === 'art-direction',
+  )
+  assert(artDoc)
+  assert((await call('read_doc', { id: artDoc.id, section: artDoc.section })).text.includes('风格库'))
+  assert(fs.existsSync(path.join(result.installedPath, 'knowledge', 'art-direction.md')))
   const consoleInfo = await call('open_studio', { show: false })
   app = new URL(consoleInfo.url).origin
   const suffix = '&space=' + consoleInfo.workspace
@@ -333,11 +355,17 @@ try {
       if (!reconnect) {
         const { project, revision } = await remote('create_project', { title: '独立会话项目' })
         await remote('configure_workflow', { project, revision, brief: '保留空镜，先核对天色。' })
+        const art = await remote('get_art_direction', { project })
+        await remote('configure_art', { project, revision: art.revision, preset: 'film' })
         bound = await remote('open_studio', { project, page: 'workflow', show: false })
         assert.notEqual(bound.workspace, consoleInfo.workspace)
         assert.notEqual(bound.active, primary)
       }
       const state = await remote('list_projects')
+      assert.equal(
+        (await remote('get_art_direction', { project: bound.active })).style.name,
+        '电影级真人实拍',
+      )
       assert.equal(state.workspace, bound.workspace)
       assert.equal(state.active, bound.active)
       assert.equal((await remote('get_workflow', { project: bound.active })).brief, '保留空镜，先核对天色。')

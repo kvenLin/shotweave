@@ -1,3 +1,4 @@
+import { Palette } from 'lucide-react'
 import { useState, useMemo, useEffect } from 'react'
 import {
   Search,
@@ -167,6 +168,23 @@ export function Board() {
               <ArrowRight />
             </button>
           </div>
+        </div>
+        <div className="art-entry row">
+          <Palette />
+          <span className="grow ell">
+            {p.art ? '全片美术 · ' + p.art.style.name : '设定全片色调、镜头调度和图片质检'}
+          </span>
+          {p.art && (
+            <span className="art-mini">
+              {p.art.style.palette.map((c, i) => (
+                <i key={i} style={{ background: c }} />
+              ))}
+            </span>
+          )}
+          <button onClick={() => show('美术指导')}>
+            美术指导
+            <ArrowRight />
+          </button>
         </div>
         {batches.map(({ batch, at, pending }) => (
           <div className="row assessment-batch" key={batch}>

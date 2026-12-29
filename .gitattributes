@@ -5,3 +5,4 @@
 *.jpg binary
 plugins/shotweave/app/** linguist-generated=true
 plugins/shotweave/skills/** linguist-generated=true
+plugins/shotweave/knowledge/** linguist-generated=true

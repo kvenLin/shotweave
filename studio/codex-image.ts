@@ -83,9 +83,13 @@ export type AskVision = (brief: object, images: Buffer[], schema: object) => Pro
 
 // A separate thread with ImageGen disabled inspects only the sampled stills.
 // Never pass the gallery, raw movie or unrelated thread history to the image renderer.
-export async function withVision<T>(signal: AbortSignal, work: (ask: AskVision) => Promise<T>) {
+export async function withVision<T>(
+  signal: AbortSignal,
+  work: (ask: AskVision) => Promise<T>,
+  instructions = visionInstructions,
+) {
   return withCodex(signal, async (cwd, rpc, listen) => {
-    const thread = await startThread(cwd, rpc, visionInstructions)
+    const thread = await startThread(cwd, rpc, instructions)
     return work(async (brief, images, schema) => {
       signal.throwIfAborted()
       const input = [
@@ -99,7 +103,7 @@ export async function withVision<T>(signal: AbortSignal, work: (ask: AskVision) 
       try {
         return JSON.parse(item.text)
       } catch {
-        throw Error('Codex 没有返回有效的封面方案，已停止生成。')
+        throw Error('Codex 没有返回有效的视觉分析结果，已停止。')
       }
     })
   })

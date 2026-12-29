@@ -23,6 +23,8 @@ export type State = {
 export type Page = '剧本' | '音乐 MV' | '分镜' | '素材准备' | '视频生成' | '剪辑' | '作品库'
 export type Panel =
   | '制作流程'
+  | '美术指导'
+  | '使用指南'
   | '动作拆镜'
   | '素材库'
   | '镜头备注'
@@ -229,6 +231,7 @@ export function UploadButton({
   shot,
   label = '导入素材',
   audio = false,
+  imagesOnly = false,
   songSource = false,
   onDone,
 }: {
@@ -237,6 +240,7 @@ export function UploadButton({
   shot?: string
   label?: string
   audio?: boolean
+  imagesOnly?: boolean
   songSource?: boolean
   onDone?: (a: Asset) => void
 }) {
@@ -251,7 +255,7 @@ export function UploadButton({
         hidden
         multiple={!audio && !task && !songSource}
         accept={
-          task
+          task || imagesOnly
             ? 'image/png,image/webp,image/jpeg'
             : songSource
               ? 'audio/*,video/*'

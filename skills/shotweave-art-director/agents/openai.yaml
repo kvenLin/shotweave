@@ -1,0 +1,4 @@
+interface:
+  display_name: "镜织电影美术指导"
+  short_description: "提炼参考图的美术风格，设计分镜光线与人物站位，复核实图并定位返工原因"
+  default_prompt: "用 $shotweave-art-director 分析参考图的配色和摄影语言，保留原角色身份，为当前项目设置美术方向并检查关键分镜。"

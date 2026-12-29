@@ -2,9 +2,17 @@
 
 [返回首页](../README.md) · [安装与更新](#安装-codex-插件) · [独立使用](#独立使用) · [制作一条片子](#制作一条片子) · [角色与素材](#全局角色一次授权) · [导演助手](#导演助手) · [逐帧审片](#逐帧审片) · [音乐与 MV](music.md) · [画质与超分](quality.md) · [封面与发布](publishing.md) · [MCP 与权限](#mcp-与权限) · [开发与验证](#开发与验证)
 
+## 离线知识库与美术指导
+
+从项目菜单打开「使用指南」，输入「个人风格库」「审核」「试拍」「H3」等关键词。选择章节后可逐节阅读。工作台与 Codex 使用同一版本的指南、制作流程、电影美术、画质、音乐、原曲换词和发布说明。只检索插件随附的公开文档，不搜索用户目录、私人笔记或项目素材。
+
+向 Codex 询问镜织用法时，它可以用 `list_docs` 查目录、`search_docs` 按关键词检索、`read_doc` 按 id 和 section 读取原文。响应中的 version 标示本机服务版本。长文用 nextOffset 分页。可让 Codex 用 `open_studio` 指定 `page=docs` 和 `doc={id,section}`，直接打开对应章节。文档检索在本机完成，视觉分析和模型调用需要相应权限。
+
+使用「分镜 → 美术指导」选择全片风格、提炼参考图、管理个人库、编辑调度和检查图片。各模式如何接入审核与返工，见[电影美术指导与个人风格库](art-direction.md)。
+
 ## 安装 Codex 插件
 
-Windows 11 x64 用户先确认 `node --version` 至少为 22.19，且 Codex 能找到 `node`。插件包含已构建的界面、MCP 和三份创作指南，首次打开无需 npm 安装或编译。模型、CUDA、FFmpeg 和个人项目单独管理。插件安装不会自动下载模型。
+Windows 11 x64 用户先确认 `node --version` 至少为 22.19，且 Codex 能找到 `node`。插件包含已构建的界面、MCP 和四份创作指南和七份可检索文档，首次打开无需 npm 安装或编译。模型、CUDA、FFmpeg 和个人项目单独管理。插件安装不会自动下载模型。
 
 **新用户**　在 PowerShell 中执行以下两条命令，然后开一个新 Codex 对话。
 
@@ -15,7 +23,7 @@ codex plugin add shotweave@shotweave
 
 > 打开镜织，写一部 20 秒的短片。先做分镜和选角，试拍最难的一镜，听原声、看动作后给我审片。
 
-插件通过 [Codex 插件清单](../plugins/shotweave/.codex-plugin/plugin.json) 注册 `shotweave` 和三份 Skills。要指定指导内容，可以点选 `shotweave:shotweave`、`shotweave:shotweave-director` 或 [`shotweave:shotweave-relyric`](relyric.md)。MCP 连接说明和 `get_direction` 也提供导演手册。工具由当前会话的 AI 按需求调用。工作台会在审核放行后继续已提交的任务。新创意和未提交的制作仍由用户或接手的 Codex 会话发起。
+插件通过 [Codex 插件清单](../plugins/shotweave/.codex-plugin/plugin.json) 注册 `shotweave` 和四份 Skills。要指定指导内容，可以点选 `shotweave:shotweave`、`shotweave:shotweave-director`、[`shotweave:shotweave-art-director`](art-direction.md) 或 [`shotweave:shotweave-relyric`](relyric.md)。MCP 连接说明和 `get_direction` 也提供导演手册。工具由当前会话的 AI 按需求调用。工作台会在审核放行后继续已提交的任务。新创意和未提交的制作仍由用户或接手的 Codex 会话发起。
 
 **旧版用户**　从已有工作台目录运行更新后的 `Connect-Codex.cmd`。脚本会安装 GitHub 插件，关联本目录的 `.data`，再把旧版启动器添加的同名 MCP 切换到插件。安装失败时保留原注册，检测到其他路径或自定义权限会停止迁移。安装插件前已有手动设置时，请先核对 `codex mcp get shotweave`。避免重复注册同名服务。
 
@@ -40,7 +48,7 @@ codex plugin add shotweave@shotweave
 
 | 范围 | 一次授权后的行为 |
 | --- | --- |
-| 当前 52 项常规操作 | 跨对话生效。包括打开界面、读取项目、编辑剧本和分镜、导入素材、生图任务回填、按项目授权使用本机 ACE、ChatGPT Sound、视频生成和超分、取消有权管理的 AI 任务、调整剪辑、逐帧审片、提取接戏参考、检查切点及生成修复候选。本机生成占用显卡，Sound 可能使用账号额度。 |
+| 常规创作操作 | 跨对话生效。包括打开界面、检索本版指南、读取项目、编辑剧本和分镜、设置美术风格、看图与记录质检、导入素材、生图任务回填、按项目授权使用本机 ACE、ChatGPT Sound、视频生成和超分、取消有权管理的 AI 任务、调整剪辑、逐帧审片、提取接戏参考、检查切点及生成修复候选。本机生成占用显卡，Sound 可能使用账号额度。 |
 | 安装模型和依赖 `install_profile` | 每次向 Codex 请求确认，仍需开启工作台安装权限。 |
 | 导出 `export_film` | 每次向 Codex 请求确认，仍需明确的导出要求、项目导出权限和人工审核。 |
 | 将来新增的工具 | 默认询问。只有再次授权后，新增的常规操作才可自动执行。 |
@@ -396,7 +404,7 @@ npm run package
 
 打包使用本机 Node.js Windows x64 和许可证，输出到 artifacts，默认不含模型、项目或 FFmpeg。通过环境中心安装媒体工具即可。关闭浏览器不会停止后台任务。默认数据入口在 .data，可在启动前设置 SHOTWEAVE_HOME 和 SHOTWEAVE_PORT，同一数据目录只运行一个服务。
 
-`npm run build` 将发布所需文件同步到 `plugins/shotweave`。每次发布需同时递增 package.json、package-lock.json 和插件清单的三段数字版本号。版本相同时会复用服务。`npm run plugin:test` 使用临时配置目录调用 Codex CLI 和 app-server，验证三份 Skills、工具发现、MCP 连接、剧本读写及人工审核限制。它还用本机模拟的 Responses 事件触发真实工具调用，检查常规操作、反复安装和导出请求的确认次数。测试不会下载模型或渲染成片。可用 `SHOTWEAVE_CODEX` 指定 Codex 可执行文件。`node tools/test-plugin.mjs kvenLin/shotweave` 从 GitHub 验证已发布版本。开发时可以运行 `./tools/connect.ps1 -Local` 使用本地市场。
+`npm run build` 将发布所需文件同步到 `plugins/shotweave`。每次发布需同时递增 package.json、package-lock.json 和插件清单的三段数字版本号。版本相同时会复用服务。`npm run plugin:test` 使用临时配置目录调用 Codex CLI 和 app-server，验证四份 Skills、版本化文档、工具发现、MCP 连接、剧本读写及人工审核限制。它还用本机模拟的 Responses 事件触发真实工具调用，检查常规操作、反复安装和导出请求的确认次数。测试不会下载模型或渲染成片。可用 `SHOTWEAVE_CODEX` 指定 Codex 可执行文件。`node tools/test-plugin.mjs kvenLin/shotweave` 从 GitHub 验证已发布版本。开发时可以运行 `./tools/connect.ps1 -Local` 使用本地市场。
 
 `npm test` 使用隔离目录和官方 MCP 客户端，不运行推理。若已准备好 Chrome 和独立测试工程，可按下面的方式验证真实生成与编码，需本地 GPU、可用权重与空间。脚本会写入专用测试目录，测试前在隔离工作区安装所需的独立引擎。
 

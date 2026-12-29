@@ -1,6 +1,6 @@
 {
   "name": "shotweave",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,6 +13,7 @@
     "test": "node --test tests/*.test.mjs",
     "test:publish": "node tools/publish-ui-test.mjs",
     "test:music": "node tools/music-ui-test.mjs",
+    "test:art": "node tools/art-ui-test.mjs",
     "test:workflow": "node tools/workflow-ui-test.mjs",
     "test:review": "node tools/review-ui-test.mjs",
     "test:explorer": "node tools/explorer-ui-test.mjs",

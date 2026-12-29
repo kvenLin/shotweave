@@ -1,3 +1,4 @@
+import { artWarnings } from './art-model'
 import { asset, cutReferences, newShot, type Project, type Shot } from './types'
 import { bindingOf, linesOf, castFor } from './prep'
 import { directionNotes, handoff, stage } from './acting'
@@ -174,7 +175,7 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
       warn: [...new Set([...directionNotes(p, s), ...phases.flatMap((v) => v.warn)])],
     }
   }
-  const warn: string[] = directionNotes(p, s)
+  const warn: string[] = [...directionNotes(p, s), ...artWarnings(p, s)]
   if (
     !s.prompt.trim() &&
     !s.motion &&
@@ -351,7 +352,10 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
     definitions.push(
       'Keep distant figures distinct, at their original scale with readable silhouettes and continuous limbs.',
     )
-  const look = styles[s.style] + (projectLook && !cjk.test(projectLook) ? ' ' + projectLook : '')
+  const look =
+    styles[s.style] +
+    (projectLook && !cjk.test(projectLook) ? ' ' + projectLook : '') +
+    (p.art?.style.video ? ' ' + p.art.style.video : '')
   const summary = describe || 'A quiet moment with one clear intention and a single natural action.'
   const blocking = motion ? actionPrompt(motion) : fightBlocking(visual)
   const plan = delivery({ ...s, seconds: frames / 24 })
@@ -410,6 +414,7 @@ export function compose(p: Project, s: Shot, frames = framesFor(s)): { prompt: s
       's. One continuous take. ' +
       summary +
       ' ' +
+      (p.art && s.art?.video ? s.art.video + ' ' : '') +
       (design ? design + ' ' : '') +
       (performance && !design
         ? 'Let the gaze respond to the action. Keep weight shifts grounded and let movement settle naturally. '

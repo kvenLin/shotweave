@@ -39,6 +39,8 @@ export const topics = [
   'cinematography',
   'performance-review',
   'film-production',
+  'visual-design',
+  'art-review',
 ] as const
 export const reviewLabels = {
   trigger: '反应时机',

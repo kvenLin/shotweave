@@ -1,4 +1,11 @@
 {
+  "list_docs": "read",
+  "search_docs": "read",
+  "read_doc": "read",
+  "get_art_direction": "read",
+  "configure_art": "change",
+  "inspect_art": "read",
+  "record_art_review": "change",
   "get_workflow": "read",
   "configure_workflow": "change",
   "open_studio": "open",

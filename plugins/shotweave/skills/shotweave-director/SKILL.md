@@ -7,6 +7,12 @@ description: 用镜织 MCP 为电影、剧情短片编剧和设计分镜，安�
 
 接手先查 `get_workflow` 的模式、试拍镜头、审核项与退回意见。协作模式优先试拍指定镜头，未指定时从首镜开始。专业导演模式还需逐镜核对参考和选片。全自动模式仍保留最终人工验收。准备好的已委托镜头可按各自预览提交，遇到 reviewWait 交由工作台等待放行，不重复提交。用户要指定试拍、增加审核或集中看样时，按镜织协作 Skill 使用 configure_workflow 和 open_studio 的预选功能。AI 的看片记录不等同于人工批准。
 
+## 美术与分镜协作
+
+有参考图、统一视觉风格、人物接触、多人站位或审图需求时同时读[电影美术指导](../shotweave-art-director/SKILL.md)。仅 MCP 接入时可用 get_direction 的 topics=["visual-design","art-review"]。先查 get_art_direction，根据镜头要讲的事确定视觉重点、前后遮挡、主光来源和材质响应。用 configure_art 写入本镜 staging，明确画面左右和人物自己的左右手，给接触点留下可见空间。需要 H3 执行的动作应写入 staging.video、english 或 acting 之一，避免重复。检查 inspect_prompt 的实际内容，保留用户锁定的原文。
+
+用 inspect_art 查看真实候选与定妆对照。构图看起来好看但关键动作不成立时，记录具体缺陷和修改范围。不要把静帧检查当成动作连续性的证明。get_workflow 返回 artWait 时先处理对应镜头的实发图，不重复入队。检查与返工细节可用 read_doc 读 art-direction。
+
 ## 电影与剧情短片
 
 遇到整片创作、剧本重写、电影分镜或成片改剪，先读[从故事到终剪](references/film-production.md)。仅通过 MCP 工作且已有项目时，给 `get_direction` 传 `topics=["film-production"]`，与 `screen` 分开请求。只做当前委托的阶段，用户要求先看大纲时先交大纲。单镜试验、限定预算、指定时长或一镜到底沿用原约束。

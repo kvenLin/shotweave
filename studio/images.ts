@@ -14,7 +14,7 @@ const ttl = 20 * 60 * 1000
 const digest = (s: string) => createHash('sha256').update(s).digest('hex')
 const names = { first: '首帧', last: '尾帧', reference: '参考图', portrait: '定妆照' }
 export const imageInstructions =
-  'Codex 请先确认本会话有内置 image_gen，再用它生图。其他客户端使用用户授权的生图 API。先查看真实参考图，遵守用户备注与已确认定妆。无可用工具请 fail_image_task，禁止改用 H3 或自行切换付费接口。出图后用 complete_image_task 回填，保留原图，交给用户选择。'
+  'Codex 请先确认本会话有内置 image_gen，再用它生图。其他客户端使用用户授权的生图 API。先查看真实参考图，遵守用户备注与已确认定妆。无可用工具请 fail_image_task，禁止改用 H3 或自行切换付费接口。出图后用 complete_image_task 回填，保留原图，交给用户选择。项目启用美术指导时，回填后使用 inspect_art 查看图片并用 record_art_review 记录真实结果。'
 export const inbox = (p: Project) => ensure(path.join(dirOf(p.id), 'inbox'))
 
 export function taskList(p: Project, all = false) {

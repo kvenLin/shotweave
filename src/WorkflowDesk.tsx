@@ -1,3 +1,5 @@
+import { shotArtText } from '../studio/art-model'
+import { Palette, BookOpen } from 'lucide-react'
 import { useState } from 'react'
 import {
   ArrowUpRight,
@@ -236,7 +238,15 @@ function Preview({ item: r }: { item: ReviewItem }) {
               {i + 1}　{s.title} · {s.seconds} 秒
             </strong>
             <p>
-              {[s.description, s.dialogue, s.acting?.blocking, s.notes, s.english, s.prompt]
+              {[
+                s.description,
+                s.dialogue,
+                s.acting?.blocking,
+                p.art && shotArtText(s),
+                s.notes,
+                s.english,
+                s.prompt,
+              ]
                 .filter(Boolean)
                 .join('\n')}
             </p>
@@ -268,7 +278,8 @@ function Preview({ item: r }: { item: ReviewItem }) {
           className="link"
           onClick={() => {
             if (shot) select(shot.id)
-            if (r.gate === 'cast') show('角色音色')
+            if (r.gate === 'art') show('美术指导')
+            else if (r.gate === 'cast') show('角色音色')
             else {
               show('')
               go(
@@ -541,7 +552,7 @@ function ReviewList({ flow }: { flow: Summary }) {
   )
 }
 export function WorkflowDesk() {
-  const { state, p, act } = useStudio()
+  const { state, p, act, show } = useStudio()
   const flow = state.workflow!
   const [setup, toggle] = useState(false)
   const done = flow.items.filter((r) => r.state === 'approved').length
@@ -582,6 +593,22 @@ export function WorkflowDesk() {
         </div>
         {!setup && (
           <div className="flow-meter">
+            <div className="art-workflow row wrap">
+              <button className="link" onClick={() => show('美术指导')}>
+                <Palette />
+                美术指导
+              </button>
+              {p.art && (
+                <span className="ell">
+                  {p.art.style.name} · {Object.keys(flow.artWait || {}).length} 镜待查
+                </span>
+              )}
+              <div className="grow" />
+              <button className="link" onClick={() => show('使用指南')}>
+                <BookOpen />
+                使用指南
+              </button>
+            </div>
             <p>
               <span className="ell">{flow.next}</span>
               <small>

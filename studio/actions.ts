@@ -1,3 +1,17 @@
+import { listDocs, searchDocs, readDoc } from './knowledge'
+import {
+  artOverview,
+  configureArt,
+  libraryChange,
+  recordFinding,
+  frameInputs,
+  issueTicket,
+  recordTicket,
+  artEntry,
+  reviewBrief,
+} from './art'
+import { artInput, analyzeStyle, checkArt } from './art-vision'
+import { artWarnings } from './art-model'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
@@ -176,7 +190,7 @@ export function state() {
     workspace: workspace(),
     workflow: project ? workflowView(project).summary : undefined,
     projects: projectSummaries(),
-    shelf,
+    shelf: project && globalAccess(project) ? shelf : { ...shelf, artStyles: undefined },
     films: library([...projects.values()]),
     publications: publisher.summary(),
     project: projects.get(activeProject()) || null,
@@ -456,7 +470,11 @@ export async function returnPicture(current: Project, task: string, args: any, u
       picture.name,
       current.id,
     )
-    return { ...result, revision: current.rev }
+    return {
+      ...result,
+      revision: current.rev,
+      artReview: current.art ? { asset: picture.id, shot: result.shot, next: 'inspect_art' } : undefined,
+    }
   } finally {
     receiving.delete(task)
   }
@@ -485,6 +503,12 @@ export async function invoke(
     return name === 'publish_state' ? { ...result, designs: coverImages.list(a.project, a.film) } : result
   }
   switch (name) {
+    case 'list_docs':
+      return listDocs()
+    case 'search_docs':
+      return searchDocs(a.query, a.limit)
+    case 'read_doc':
+      return readDoc(a)
     case 'delete_takes':
       return deleteTakes(a)
     case 'project_history':
@@ -515,6 +539,12 @@ export async function invoke(
         )
       }
       const params = new URLSearchParams()
+      if (a.doc) {
+        guard(a.page === 'docs', '文档章节只能在使用指南中打开')
+        readDoc({ id: a.doc.id, section: a.doc.section ?? 1, limit: 128 })
+      }
+      if (a.artTab) guard(a.page === 'art', '美术标签只能在美术指导面板打开')
+      if (a.page === 'art') guard(selected, '请先选择一个项目')
       if (a.review) {
         guard(a.page === 'workflow' && a.project, '请指定需要审核的项目并使用 workflow 页面')
         const p = findProject(a.project)
@@ -533,6 +563,11 @@ export async function invoke(
       else if (workspace()) bindConsole('')
       if (a.page || a.shot) params.set('page', a.page || 'prepare')
       if (a.shot) params.set('shot', a.shot)
+      if (a.doc) {
+        params.set('doc', a.doc.id)
+        params.set('section', String(a.doc.section ?? 1))
+      }
+      if (a.artTab) params.set('artTab', a.artTab)
       if (workspace()) params.set('space', workspace())
       const address = params.size ? url + '/?' + params.toString() : url
       if (a.show) open(address)
@@ -721,6 +756,71 @@ export async function invoke(
   const current = agent ? findProject(a.project) : collection(a.project)
   if (agent && tool) auth(tool.scope, current)
   checkRev(current, a.revision)
+  if (
+    [
+      'get_art_direction',
+      'configure_art',
+      'inspect_art',
+      'record_art_review',
+      'art_library',
+      'art_check',
+      'art_analyze',
+      'art_options',
+      'art_manual',
+      'art_disable',
+    ].includes(name)
+  )
+    guard(current.id !== 'global', '请在普通项目中使用美术指导')
+  if (name === 'get_art_direction') return artOverview(current, globalAccess(current), a.shot)
+  if (name === 'art_library') {
+    guard(globalAccess(current), '本项目没有个人风格库权限')
+    checkRev(shelf, a.libraryRevision)
+    libraryChange(shelf, a)
+    commit(shelf)
+    log('human', '个人风格库', a.remove ? '移除风格' : a.replace ? '更新风格' : '保存风格', current.id)
+    return { libraryRevision: shelf.rev }
+  }
+  if (name === 'inspect_art') {
+    const rev = current.rev
+    const result = await artInput(current, a, () => {
+      checkRev(current, rev)
+      if (agent) auth('read', current)
+    })
+    return {
+      report: {
+        revision: rev,
+        plan: result.plan,
+        ticket: issueTicket(current, result.fingerprint),
+        format: 'jpeg',
+        instructions:
+          '图 1 是待审图，其余图按 references 顺序作身份对照。写明可见依据，不确定处用 uncertain。',
+      },
+      images: result.images.map((b) => b.toString('base64')),
+    }
+  }
+  if (name === 'art_check' || name === 'art_analyze') {
+    authorizeImages(current)
+    guard(imageWorker.available('codex_imagegen'), '图像通道忙，请等待当前任务结束')
+    let output: unknown
+    await imageWorker.scheduleVision(id(), current.id, async (signal, _render, authorize) => {
+      const check = () => {
+        signal.throwIfAborted()
+        checkRev(current, a.revision)
+        guard(authorize() === current, '项目已变动')
+      }
+      check()
+      if (name === 'art_analyze') {
+        const draft = await analyzeStyle(current, a.assets, signal, check)
+        output = { draft, revision: current.rev }
+      } else {
+        const row = await checkArt(current, a, signal, check)
+        commit(current)
+        log('human', '美术检查', row.verdict, current.id)
+        output = { row, revision: current.rev }
+      }
+    })
+    return output
+  }
   if (name === 'import_global' && a.matchScript) {
     guard(!a.role && !a.asset && !a.asRole, '整片匹配不可同时指定单份素材')
     guard(globalAccess(current), '本项目尚未授权读取全局库')
@@ -859,6 +959,7 @@ export async function invoke(
     return {
       revision: current.rev,
       manual: directorGuide,
+      art: current.art?.style,
       continuity: a.continuity ? continuityGuide : undefined,
       performance: a.performance ? performanceGuide : undefined,
       topics:
@@ -866,6 +967,9 @@ export async function invoke(
       casting: casting(current, a.shot ? shots[0] : undefined),
       shots: shots.map((s) => ({
         ...direction(current, s),
+        artDirection: current.art
+          ? { brief: reviewBrief(current, s), warnings: artWarnings(current, s) }
+          : undefined,
         coach: coaching(current, s, library),
         allowance: allowance(current, s, jobs),
       })),
@@ -1094,6 +1198,44 @@ export async function invoke(
   let extra: object = {}
   let direct: ReturnType<typeof claim> | undefined
   switch (name) {
+    case 'configure_art':
+      configureArt(p, a, globalAccess(current))
+      extra = { style: p.art!.style, staging: s?.art }
+      break
+    case 'art_options':
+      guard(p.art, '先应用一份美术设定')
+      guard(!a.retries || a.autoCheck, '自动修正需要开启出图质检')
+      if (a.autoCheck) authorizeImages(current)
+      p.art.autoCheck = a.autoCheck
+      p.art.retries = a.retries
+      break
+    case 'art_disable':
+      guard(
+        !jobs.some((j) => j.project === p.id && pending(j)) && !activeImageTasks(p).some((t) => t.direct),
+        '请先结束本项目排队或生成中的任务',
+      )
+      p.art = undefined
+      break
+    case 'record_art_review':
+      guard(agent, '请从当前会话查看实际图片并记录结果')
+      extra = { review: recordTicket(p, a, a.ticket, a.finding) }
+      break
+    case 'art_manual': {
+      guard(
+        ['pending', 'uncertain'].includes(artEntry(p, a).status),
+        '已有明确结论。请先修正问题或重新检查图片',
+      )
+      extra = {
+        review: recordFinding(
+          p,
+          a,
+          { verdict: 'pass', issues: [], fix: '', evidence: a.evidence },
+          frameInputs(p, a).fingerprint,
+          'human',
+        ),
+      }
+      break
+    }
     case 'configure_workflow':
     case 'review_workflow':
     case 'decide_workflow': {

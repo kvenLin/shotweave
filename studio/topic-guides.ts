@@ -7,6 +7,8 @@ import guide4 from '../skills/shotweave-director/references/spatial-direction.md
 import guide5 from '../skills/shotweave-director/references/cinematography.md'
 import guide6 from '../skills/shotweave-director/references/performance-review.md'
 import filmProduction from '../skills/shotweave-director/references/film-production.md'
+import visualDesign from '../skills/shotweave-art-director/references/visual-design.md'
+import artReview from '../skills/shotweave-art-director/references/review.md'
 import type { topics } from './acting'
 export const topicGuides: Record<(typeof topics)[number], string> = {
   microacting: guide0,
@@ -18,4 +20,6 @@ export const topicGuides: Record<(typeof topics)[number], string> = {
   cinematography: guide5,
   'performance-review': guide6,
   'film-production': filmProduction,
+  'visual-design': visualDesign,
+  'art-review': artReview,
 }

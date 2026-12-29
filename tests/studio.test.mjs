@@ -60,6 +60,11 @@ test('ShotWeave integration', { timeout: 90000 }, async (t) => {
     const { tools } = await client.listTools()
     assert.deepEqual(tools.map((t) => t.name).sort(), Object.keys(policy).sort())
     const reads = new Set([
+      'list_docs',
+      'read_doc',
+      'search_docs',
+      'get_art_direction',
+      'inspect_art',
       'get_workflow',
       'inspect_environment',
       'setup_plan',

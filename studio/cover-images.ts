@@ -84,7 +84,7 @@ export class CoverImages {
       release = holdProject(project)
     for (const item of items) this.watching.set(item, key)
     const pending = () => items.filter(designing)
-    const job = this.worker.scheduleCover(key, project, async (signal, _render, authorized) => {
+    const job = this.worker.scheduleVision(key, project, async (signal, _render, authorized) => {
       const check = () => {
         const p = authorized()
         if (a.useCast) guard(p.rev === a.filmRevision, '项目已变化，请重新确认成片与定妆')
@@ -277,7 +277,7 @@ export class CoverImages {
     for (const item of items) {
       const release = holdProject(project)
       const persist = () => save(file, this.history(project))
-      const done = this.worker.scheduleCover(item.id, project, async (signal, render, authorized) => {
+      const done = this.worker.scheduleVision(item.id, project, async (signal, render, authorized) => {
         if (!designing(item)) return
         const selected = item.watchFilm ? refs.get(item) : fixed
         const inputs = item.inputs

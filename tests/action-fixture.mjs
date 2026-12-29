@@ -27,6 +27,9 @@ export async function actionFixture(t, saved = {}, soundRpc) {
         export {requestedFormats,requestedBiliRatio,coverPrompt} from './studio/publication'
         export {Publisher} from './studio/publisher'
         export {composePost,splitTags,newDraft} from './studio/publication'
+        export {artVision} from './studio/art-vision'
+        export {artEntry,artBindings} from './studio/art'
+        export {picturePlan} from './studio/assessment'
         export {recoverImages} from './studio/image-worker'
         export {workflowView} from './studio/workflow'
         export {FairLane} from './studio/scheduling'
@@ -48,7 +51,7 @@ export async function actionFixture(t, saved = {}, soundRpc) {
         export {connectSound} from './studio/codex-sound'
         ${soundRpc ? "export {setRpc} from './studio/codex-session'" : ''}
         export {gpuLease} from './studio/lease'
-        export {projectSummaries} from './studio/project-manager'
+        export {projectSummaries,checkedSelection} from './studio/project-manager'
         export {addMedia, choose} from './studio/queue'
         export {readHistory,storeLatent,cleanLatents,latentPath} from './studio/latent'
         export {resolveInference,inferenceArgs,comparePerformance} from './studio/inference'
@@ -76,6 +79,7 @@ export async function actionFixture(t, saved = {}, soundRpc) {
             export function setRpc(fn){ rpc=fn }
             export async function codexSession(feature,problem,signal,work) {
               if(feature==='lyrics'&&rpc?.writer)return work('isolated',rpc.writer,rpc.listen)
+              if(feature==='image'&&rpc?.vision)return work('isolated',rpc.vision,rpc.listen)
               if(feature!=='sound'||typeof rpc!=='function') throw Error('Unexpected Codex session')
               return work('',(method,params)=>rpc(method,params,signal))
             }

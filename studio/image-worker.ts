@@ -1,3 +1,6 @@
+import { artEntry } from './art'
+import { holdProject } from './project-manager'
+import { afterArtDraw } from './art-vision'
 import { FairLane } from './scheduling'
 import { workflowView } from './workflow'
 import { commit, findProject, log, projects, workspace, withWorkspace, guard, projectChanged } from './base'
@@ -108,10 +111,10 @@ export class ImageWorker {
   }
   cancel(task: string) {
     this.jobs.get(task)?.ctl.abort(Error('已取消本次生成'))
-    this.covers.get(task)?.ctl.abort(Error('已取消本次封面生成'))
+    this.covers.get(task)?.ctl.abort(Error('已取消本次图片操作'))
   }
   // Share the serial ImageGen lane. Cover candidates have a separate history, no shot or MCP lease.
-  scheduleCover(
+  scheduleVision(
     task: string,
     project: string,
     work: (signal: AbortSignal, render: ImageRenderer, check: () => Project) => Promise<void>,
@@ -136,10 +139,9 @@ export class ImageWorker {
         this.covers.delete(task)
       }
     })
-    this.tail = Promise.all([
-      this.tail,
-      job.catch(() => console.error('无法保存封面任务，请检查工作目录。')),
-    ]).then(() => {})
+    this.tail = Promise.all([this.tail, job.catch(() => console.error('图片分析或生成任务未完成。'))]).then(
+      () => {},
+    )
     return job
   }
   recheck() {
@@ -147,12 +149,14 @@ export class ImageWorker {
       try {
         withWorkspace(space, () => this.authorize(findProject(project)))
       } catch {
-        ctl.abort(Error('项目或生图授权已变化，已停止封面生成。'))
+        ctl.abort(Error('项目或生图授权已变化，已中止图片操作。'))
       }
     }
     for (const job of this.jobs.values()) {
       try {
-        this.check(job)
+        if (job.stage === '美术检查')
+          withWorkspace(job.space, () => this.authorize(findProject(job.plan.project)))
+        else this.check(job)
       } catch {
         job.ctl.abort(Error('任务或项目授权已变更，请重新核对。'))
       }
@@ -186,6 +190,19 @@ export class ImageWorker {
       try {
         job.ctl.signal.throwIfAborted()
         const queued = this.check(job)
+        if (queued.t.artAttempt) {
+          const { p, t } = queued
+          guard(
+            p.art?.autoCheck &&
+              p.art.retries >= queued.t.artAttempt &&
+              t.source &&
+              t.repairOf &&
+              imageTask(p, t.repairOf).result === t.source &&
+              p.assets.some((a) => a.id === t.source && !a.archived && a.review === 'pending') &&
+              artEntry(p, { asset: t.source, shot: t.shot }).status === 'fix',
+            '返工授权、原图状态或审核结论已变更，本次未生成',
+          )
+        }
         const reason = workflowView(queued.p).waitFor('images')
         if (reason) {
           manage(queued.t, 'cancel')
@@ -209,7 +226,22 @@ export class ImageWorker {
         job.ctl.signal.throwIfAborted()
         const { p } = this.check(job)
         job.stage = '校验与回填'
-        await this.accept(p, plan.task, { ...picture, lease: plan.lease })
+        // Accepting the result releases the claim before the asynchronous inspection ends.
+        // Keep the project alive across that boundary, including a revoked or failed inspection.
+        const release = holdProject(plan.project)
+        try {
+          await this.accept(p, plan.task, { ...picture, lease: plan.lease })
+          clearInterval(heartbeat)
+          if (p.art?.autoCheck) {
+            job.stage = '美术检查'
+            await afterArtDraw(p, plan.task, job.ctl.signal, () => {
+              guard(p === findProject(plan.project), '项目已更新')
+              withWorkspace(job.space, () => this.authorize(p))
+            })
+          }
+        } finally {
+          release()
+        }
       } catch (e) {
         // Never let a stale completion overwrite a cancellation or a new lease.
         let current
