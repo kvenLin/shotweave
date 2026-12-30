@@ -152,6 +152,8 @@ codex mcp add shotweave -- (Get-Command node.exe).Source (Resolve-Path dist/main
 4. 打开 **项目素材 → 角色档案 → 剧本匹配**，查看每个人的定妆和音色。旧项目、新会话及改稿后重新计算，只查看不改动项目。点「复用并补齐分镜」或请 AI 准备素材，可复用目前确认的匹配。保留已选资料、原始首尾帧模式、手写提示词和已有成片。重名歧义、待确认、退回或文件失效会提示核对。
 5. 「登记缺图」只创建尚未准备的角色定妆任务。接入的 AI 按授权领取、生成并回填。缺音色时优先使用已有干净录音，或请 AI 从试听过的单人 H3 原声镜头截取候选。候选需由你确认。浏览素材和创建项目不会自动花费生图额度、启动视频推理或导出。
 
+在「剧本匹配」里，「等待出图」表示已登记或正在生成，「待确认」表示有可审核的候选。看到「生图失败」时，到「生图任务」查看原因，再决定是否重试。「登记缺图」会跳过失败任务。如果同一角色已有待确认的定妆候选，后续尝试失败也不会影响原候选的审核。
+
 **给接入的 AI**　`open_studio`、`list_projects`、`get_project`、`pending_work`、`get_cast` 和 `get_direction` 会随当前可读项目返回 `casting`。有全局权限时包含角色索引和库版本。按 `reuse`、`needsReview`、`missingPortraits`、`missingVoices` 分别处理。复用时向 `import_global` 传 `matchScript: true`、项目 ID、当前 revision 和 libraryRevision。批量补图用 `request_image` 的 `target: "missing_portraits"` 和 note。音色截取用 `attach_media` 的 `voiceFrom`，其中 role 为角色名，take 为本项目视频 ID，time 和 seconds 为起点和时长，单位为秒。操作细节见[创作指南](../skills/shotweave/SKILL.md)。
 
 ## 先定角色，再让 AI 按备注出图

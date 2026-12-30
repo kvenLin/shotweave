@@ -1,6 +1,6 @@
 {
   "name": "shotweave",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "提供电影美术指导、个人风格库、逐图质检及本版文档检索。默认协作模式，可用自然语言设置制作流程、试拍和审核节点，分会话独立操作项目。在本地视频工作台编写剧本、按用途选用 ChatGPT Sound 或本机 ACE 创作音频与 MV，为用户提供的歌曲和视频转谱、填词和演唱，生成分镜、导演 MiniMax H3 对白、逐条评片、导出和导入成片，准备各平台封面。投稿由本人发起。",
   "author": { "name": "kvenLin", "url": "https://github.com/kvenLin" },
   "homepage": "https://github.com/kvenLin/shotweave",

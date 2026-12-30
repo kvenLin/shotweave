@@ -143,6 +143,7 @@
 .match-list [data-source='project'] {
   color: var(--green);
 }
+.match-list [data-source='failed'],
 .match-list [data-source='review'],
 .match-list [data-source='missing'] {
   color: #eac68e;

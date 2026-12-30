@@ -431,6 +431,8 @@ const sourceText = {
   project: '项目已确认',
   global: '全局可复用',
   pending: '待确认',
+  requested: '等待出图',
+  failed: '生图失败',
   missing: '缺少',
   review: '需核对',
   unused: '无需准备',
@@ -516,6 +518,7 @@ function CastMatches({ owner }: { owner: Project }) {
       </div>
       <small>
         保留已有选择、首尾帧和已拍镜头。
+        {!!report.failedPortraits?.length && '生图失败的角色请在「生图任务」查看原因，登记缺图不会自动重试。'}
         {report.needsReview.length > 0 && '待确认项请在项目或全局角色档案核对。'}
         {report.missingVoices.length > 0 && '缺音色时可让 AI 从单人对白镜头准备原声候选。'}
       </small>

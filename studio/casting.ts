@@ -79,7 +79,7 @@ function scriptRoles(p: Project, shared: Character[], only?: Shot) {
 }
 
 type Slot = 'portrait' | 'voice'
-type Source = 'project' | 'global' | 'pending' | 'review' | 'missing' | 'unused'
+type Source = 'project' | 'global' | 'pending' | 'review' | 'missing' | 'unused' | 'requested' | 'failed'
 const keyOf = (slot: Slot) => (slot === 'portrait' ? 'portrait' : 'audio')
 const confirmation = (slot: Slot) => (slot === 'portrait' ? 'portraitConfirmed' : 'voiceConfirmed')
 const origin = (a: Asset) => a.origin || a.id
@@ -125,17 +125,19 @@ export function casting(p: Project, only?: Shot) {
         )
           return 'pending'
         if (
-          p.imageTasks?.some(
-            (t) => t.role === role && t.target === 'portrait' && !['cancelled', 'returned'].includes(t.state),
-          )
-        )
-          return 'pending'
-        if (
           p.assets.some(
             (a) => a.role === role && a.target === 'portrait' && !a.archived && a.review !== 'changes',
           )
         )
           return 'pending'
+        // Only real candidates await approval. A failed request must not trigger a bulk retry.
+        const tasks = p.imageTasks?.filter((t) => t.role === role && t.target === 'portrait') || []
+        if (tasks.some((t) => t.state === 'pending' || t.state === 'claimed')) return 'requested'
+        const latest = tasks.reduce<(typeof tasks)[number] | undefined>(
+          (last, t) => (!last || t.updated > last.updated ? t : last),
+          undefined,
+        )
+        if (latest?.state === 'failed') return 'failed'
       }
       if (there?.[k]) {
         const a = asset(shelf, there[k]!)
@@ -184,6 +186,7 @@ export function casting(p: Project, only?: Shot) {
       : {}),
     roles,
     reuse: select((r) => r.portrait === 'global' || r.voice === 'global'),
+    failedPortraits: select((r) => r.portrait === 'failed'),
     missingPortraits: select((r) => r.portrait === 'missing'),
     missingVoices: select((r) => r.voice === 'missing'),
     needsReview: select((r) => [r.portrait, r.voice].some((s) => s === 'pending' || s === 'review')),

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import metadata from '../package.json' with { type: 'json' }
 import { deskFixture } from './desk-fixture.mjs'
 await deskFixture(
   'art',
@@ -110,7 +111,7 @@ await deskFixture(
     assert.equal((await info()).retries, 1)
     await button('使用指南').click()
     const guide = page.locator('.guide-desk')
-    await guide.getByText(/本地文档.*v1\.1\.1/).waitFor()
+    await guide.getByText('本地文档 v' + metadata.version, { exact: true }).waitFor()
     const input = guide.getByLabel('搜索插件文档')
     await input.fill('个人风格库')
     await guide.getByRole('heading', { name: '个人风格库', exact: true }).waitFor()
