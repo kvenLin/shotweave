@@ -51,6 +51,15 @@ for (const f of [
 ]) {
   pairs.push(['skills/' + f, 'skills/' + f])
 }
+// Catch new skills omitted from the reviewed file list without publishing arbitrary files.
+for (const dir of fs.readdirSync('skills', { withFileTypes: true })) {
+  if (!dir.isDirectory()) continue
+  const entry = 'skills/' + dir.name + '/SKILL.md'
+  assert(
+    pairs.some(([src]) => src === entry),
+    'Review and add the missing plugin skill: ' + entry,
+  )
+}
 // Only reviewed, public Markdown is eligible. A new file under docs/ must not
 // accidentally publish project notes, artwork, private paths or generated data.
 const guides = read('studio/docs-index.json')

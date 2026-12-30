@@ -18,6 +18,24 @@ function Get-ShotWeaveMcp {
     $registered = Invoke-ShotWeaveCodex mcp list --json | ConvertFrom-Json
     return $registered | Where-Object { $_.name -eq 'shotweave' }
 }
+function Get-ShotWeaveMarketplace {
+    $markets = Invoke-ShotWeaveCodex plugin marketplace list --json | ConvertFrom-Json
+    return $markets.marketplaces | Where-Object { $_.name -eq 'shotweave' }
+}
+function Get-ShotWeaveSkillNames([string]$PluginRoot) {
+    $manifest = Get-Content -LiteralPath (Join-Path $PluginRoot '.codex-plugin\plugin.json') -Encoding UTF8 -Raw | ConvertFrom-Json
+    if (!$manifest.skills) { throw 'Missing skills path in plugin manifest.' }
+    $folder = Join-Path $PluginRoot $manifest.skills
+    $dirs = @(Get-ChildItem -LiteralPath $folder -Directory)
+    if (!$dirs.Count) { throw "No skills found in $folder." }
+    foreach ($dir in $dirs) {
+        $file = Join-Path $dir.FullName 'SKILL.md'
+        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or !(Get-Item -LiteralPath $file).Length) {
+            throw "Missing or empty $($dir.Name)/SKILL.md in $folder."
+        }
+        $dir.Name
+    }
+}
 $entry = Get-ShotWeaveMcp
 $legacy = Join-Path $root 'dist\main.cjs'
 $old = $false
@@ -32,8 +50,7 @@ if ($entry) {
     }
 }
 
-$market = (Invoke-ShotWeaveCodex plugin marketplace list --json | ConvertFrom-Json).marketplaces |
-    Where-Object { $_.name -eq 'shotweave' }
+$market = Get-ShotWeaveMarketplace
 if ($Local) {
     if ($market -and $market.root -ne $root) { throw 'Another ShotWeave marketplace is already configured.' }
     if (!$market) { Invoke-ShotWeaveCodex plugin marketplace add $root }
@@ -44,8 +61,17 @@ if ($Local) {
 }
 $install = Invoke-ShotWeaveCodex plugin add shotweave@shotweave --json | ConvertFrom-Json
 $installed = $install.installedPath
-foreach ($part in @('mcp.cjs','app\main.cjs','skills\shotweave-director\SKILL.md','skills\shotweave-relyric\SKILL.md','skills\shotweave\SKILL.md','.mcp.json')) {
+foreach ($part in @('mcp.cjs','app\main.cjs','.mcp.json')) {
     if (!(Test-Path -LiteralPath (Join-Path $installed $part) -PathType Leaf)) { throw "Missing plugin file $part." }
+}
+# The portable bundle may be older than the marketplace snapshot just installed.
+$market = Get-ShotWeaveMarketplace
+if (!$market.root) { throw 'Cannot locate the updated ShotWeave marketplace.' }
+$expected = @(Get-ShotWeaveSkillNames (Join-Path $market.root 'plugins\shotweave'))
+$skills = @(Get-ShotWeaveSkillNames $installed)
+foreach ($difference in (Compare-Object $expected $skills -CaseSensitive)) {
+    if ($difference.SideIndicator -eq '<=') { throw "Missing installed skill: $($difference.InputObject)." }
+    throw "Unexpected installed skill: $($difference.InputObject)."
 }
 $workspace = Join-Path $root '.data'
 if (Test-Path -LiteralPath (Join-Path $workspace 'config.json')) {
@@ -72,4 +98,4 @@ if ($AuthorizeCreation) {
     & $node (Join-Path $installed 'approvals.mjs') --enable
     if ($LASTEXITCODE) { throw 'Plugin installed. Could not verify creation permissions.' }
 }
-Write-Output "ShotWeave $($install.version) installed. MCP and all three skills are enabled. Open a new Codex chat."
+Write-Output "ShotWeave $($install.version) installed. MCP enabled. Skills verified: $($skills.Count). Open a new Codex chat."

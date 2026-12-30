@@ -26,6 +26,12 @@ const run = (...args) => runCodex(args, { env, cwd: profile, timeout: 90000 })
 const plugin = 'shotweave@shotweave'
 const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
 const market = process.argv[2] || process.cwd()
+const expectedSkills = fs
+  .readdirSync('skills', { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .map((d) => d.name)
+  .sort()
+assert(expectedSkills.length > 0, 'No source skills found')
 
 async function discover() {
   await withCodex({ env, cwd: profile }, async (request) => {
@@ -40,13 +46,13 @@ async function discover() {
       'Codex skills:',
       ours.map((s) => [s.name, s.enabled, s.pluginId]),
     )
-    assert.equal(
-      ours.length,
-      4,
-      'Missing plugin skills: ' + JSON.stringify(skills.data.flatMap((d) => d.errors)).slice(0, 300),
+    assert.deepEqual(
+      ours.map((s) => s.name.split(':').at(-1)).sort(),
+      expectedSkills,
+      'Codex skill discovery differs from source: ' +
+        JSON.stringify(skills.data.flatMap((d) => d.errors)).slice(0, 300),
     )
-    for (const name of ['shotweave', 'shotweave-director', 'shotweave-relyric', 'shotweave-art-director'])
-      assert(ours.some((s) => s.enabled && s.name.split(':').at(-1) === name))
+    for (const skill of ours) assert(skill.enabled, 'Disabled skill: ' + skill.name)
     const start = await request('thread/start', { cwd: profile, ephemeral: true })
     let m
     for (let retry = 0; retry < 12; retry++) {
